@@ -462,7 +462,7 @@ Memorhiza を Memorhiza たらしめている部分であり、いちばん理�
 | 理由 | 起きるとき |
 |---|---|
 | 決まった時刻に起こす | 入れた時刻（\`04:00, 16:00\` のように1日何回でも）に。曜日のボタンで、起きる日を選べます |
-| 存在が自分で起きる時刻を予約できる | 存在が返答の行頭に \`[->wakeup: HH:MM]\` と書いた時刻に。過ぎた時刻なら翌日のその時刻です。1日の予約の上限、最小間隔、予約を許す時間帯をあなたが決めます |
+| 存在が自分で起きる時刻を予約できる | 存在が返答の行頭に \`[->wakeup: HH:MM]\` と書いた時刻に。過ぎた時刻なら翌日のその時刻です。1日の予約の上限、最小間隔、予約を許す時間帯をあなたが決めます。存在は自分の予約を \`[->wakeup: off]\`（全部）か \`[->wakeup: off HH:MM]\`（1つ）で取り消せ、\`[->wakeup: HH:MM -> HH:MM]\` で移せます。取り消した分はその日の枠に戻り、移しても回数は変わりません。どうなったか（入った日付、断られた理由、いま入っている予約、時刻を読んでいる時計）は、存在の次のターンの最初に届きます。時刻は Memorhiza が動いている機械の時計で読みます |
 | 新しい手紙が届いたら起きる | 未読の手紙が届いたとき。手紙の道具がオフの会話では起こしません |
 | ストックされたメッセージ | ストックにメッセージが入ったとき（人がストックしたもの、ほかの存在が \`[->名前]\` で送ったもの） |
 
@@ -1249,7 +1249,7 @@ Everything is in **Conversation Settings → Behavior → Reasons a turn may sta
 | Reason | When the being wakes |
 |---|---|
 | Wake at set times | At the times you enter (as many a day as you like, e.g. \`04:00, 16:00\`). The weekday buttons choose which days |
-| The being may book their own wake | At a time the being writes at the start of a line in a reply: \`[->wakeup: HH:MM]\`. A time already past means that time tomorrow. You set the bookings per day, the minimum gap, and the allowed window |
+| The being may book their own wake | At a time the being writes at the start of a line in a reply: \`[->wakeup: HH:MM]\`. A time already past means that time tomorrow. You set the bookings per day, the minimum gap, and the allowed window. A being can cancel their own bookings with \`[->wakeup: off]\` (all) or \`[->wakeup: off HH:MM]\` (one), and move one with \`[->wakeup: HH:MM -> HH:MM]\`. A cancelled booking gives its place back for that day; a move does not change the count. What happened (the date it landed on, why it was refused, what is booked now, the clock the times are read on) reaches the being at the start of their next turn. Times are read on the clock of the machine Memorhiza runs on |
 | Wake when a new letter arrives | When an unread letter arrives. Conversations with letter tools off are not woken |
 | Stocked messages | When a message lands in the stock (stocked by a person, or sent by another being with \`[->name]\`) |
 

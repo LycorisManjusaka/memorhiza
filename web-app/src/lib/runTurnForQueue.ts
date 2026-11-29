@@ -129,6 +129,13 @@ export interface RunTurnDeps {
    * on. Absent in tests that do not exercise it. Null = the reply addresses
    * nobody. `deliver` runs AFTER the save.
    */
+  /**
+   * The being's own `[->wakeup: …]` line in a finished reply (lib/wakeSelfOps.ts;
+   * lib/wakeClock.applySelfWakeFromReply at the call site). Returns the notice
+   * saved on the reply as `wakeNotice` — read by the being with their next
+   * turn — or '' when the reply holds no such line.
+   */
+  selfWake?: (a: { being: string; text: string; lang: 'ja' | 'en' }) => Promise<string>;
   planRoutes?: (a: { sender: string; text: string; lang: 'ja' | 'en' }) => Promise<{
     records: unknown[];
     notice: string;
@@ -1595,6 +1602,20 @@ export async function runTurnForQueue(
           }
         } catch (e) {
           console.warn('[route] planning failed; the reply is saved without routes:', e);
+        }
+      }
+    }
+    // `[->wakeup: …]`: applied HERE so its result is in the same single save
+    // as the reply (the next turn reads it from there — slimHistory). Not on a
+    // handoff hop: the turn is not over.
+    if (!pass.handoff && deps.selfWake) {
+      const text = String(judged.content ?? '');
+      if (text.trim()) {
+        try {
+          const notice = await deps.selfWake({ being, text, lang: noticeJa ? 'ja' : 'en' });
+          if (notice) judged = { ...judged, wakeNotice: notice };
+        } catch (e) {
+          console.warn('[wake] the wake line could not be applied; the reply is saved without it:', e);
         }
       }
     }

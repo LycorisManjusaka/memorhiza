@@ -427,8 +427,8 @@ export function buildSelfWakeLine(lang: WakeLang, w: WakeSettings, remainingToda
     bounds.push(ja ? `許可する時間帯: ${w.self.windowFrom}〜${w.self.windowTo}` : `allowed window: ${w.self.windowFrom}–${w.self.windowTo}`);
   }
   return ja
-    ? `・次の起床予約：行頭に \`[->wakeup: HH:MM]\` と書くことで、次の自律起床を1つ予約できます（${bounds.join(' ／ ')}）。条件外の時刻は無視されます。`
-    : `・Next wake booking: write \`[->wakeup: HH:MM]\` at the start of a line to book one autonomous wake (${bounds.join(' / ')}). A time outside these bounds is ignored.`;
+    ? `・次の起床予約：行頭に \`[->wakeup: HH:MM]\` と書くことで、次の自律起床を1つ予約できます（${bounds.join(' ／ ')}）。過ぎた時刻は翌日になります。自分の予約は \`[->wakeup: off]\`（全部）か \`[->wakeup: off HH:MM]\`（1つ）で取り消せ、\`[->wakeup: HH:MM -> HH:MM]\` で移せます。結果は次のターンの最初に届きます。`
+    : `・Next wake booking: write \`[->wakeup: HH:MM]\` at the start of a line to book one autonomous wake (${bounds.join(' / ')}). A time already past lands on the next day. Your own bookings can be cancelled with \`[->wakeup: off]\` (all) or \`[->wakeup: off HH:MM]\` (one), and moved with \`[->wakeup: HH:MM -> HH:MM]\`. The result arrives at the start of your next turn.`;
 }
 
 export function describeRejection(lang: WakeLang, r: { hhmm: string; reason: WakeRejectReason; detail?: string }): string {

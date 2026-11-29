@@ -37,6 +37,7 @@ import { conversationToolsEnabled } from '@/lib/agentCapabilities';
 import { unreadFor } from '@/lib/letters';
 import { autoTurnsHeldForLog } from '@/lib/autoHold';
 import { autoSoulUpdateEnabled } from '@/lib/autoSoulUpdate';
+import { parseWakeupOp, applyWakeupOp, describeWakeResult } from './wakeSelfOps';
 import { autoGapStatusFor } from '@/lib/autoGap';
 import {
   parseWakeSettings, dueAdminSlots, dueSelfSlots, pruneBookings, validateBooking, parseWakeupDirective,
@@ -123,7 +124,7 @@ export async function runsClockOrClaims(selfId: string, dataDir = DATA_DIR): Pro
 
 export interface WakeEvent {
   at: number;
-  kind: 'fired' | 'booked' | 'rejected' | 'no-conversation' | 'no-letters' | 'context-full' | 'error' | 'admin-removed' | 'admin-moved';
+  kind: 'fired' | 'booked' | 'rejected' | 'no-conversation' | 'no-letters' | 'context-full' | 'error' | 'admin-removed' | 'admin-moved' | 'self-cancelled' | 'self-moved';
   hhmm?: string;
   source?: 'admin' | 'self' | 'mail' | 'manual';
   convoId?: string;
@@ -195,6 +196,45 @@ export async function recordSelfWakeFromReply(being: string, replyText: string, 
     });
   } catch (e) {
     console.warn(`[wake] self-booking for ${being} failed:`, e);
+  }
+}
+
+/**
+ * The being's own wake line in a finished reply — book, cancel or move
+ * (lib/wakeSelfOps.ts) — applied, and answered with the notice they read with
+ * their next turn. '' when the reply holds no wakeup line. Never throws.
+ *
+ * Replaces recordSelfWakeFromReply at the runner's call site: that one stored
+ * a refusal for the next WAKE only, so a being woken by a person never learnt
+ * that their booking had been refused or had landed on tomorrow.
+ */
+export async function applySelfWakeFromReply(being: string, replyText: string, beingSettings: Record<string, unknown> | null | undefined, lang: WakeLang, now = Date.now(), dataDir = DATA_DIR): Promise<string> {
+  try {
+    const op = parseWakeupOp(replyText);
+    if (!op) return '';
+    const w = parseWakeSettings(beingSettings?.wake);
+    return await withLock(being, async () => {
+      const s = await readWakeState(being, dataDir);
+      s.bookings = pruneBookings(s.bookings, now);
+      const { bookings, result } = applyWakeupOp(w, op, now, s.bookings);
+      s.bookings = bookings;
+      // The notice below says it on the very next turn; an older stored
+      // refusal would only repeat a stale one in the next wake's text.
+      s.rejection = undefined;
+      switch (result.kind) {
+        case 'booked': s.history.push({ at: now, kind: 'booked', hhmm: result.booking.hhmm, source: 'self' }); break;
+        case 'rejected': s.history.push({ at: now, kind: 'rejected', hhmm: result.hhmm, reason: result.reason, detail: result.detail }); break;
+        case 'cancelled': for (const b of result.removed) s.history.push({ at: now, kind: 'self-cancelled', hhmm: b.hhmm, source: 'self' }); break;
+        case 'moved': s.history.push({ at: now, kind: 'self-moved', hhmm: result.booking.hhmm, source: 'self', detail: result.from.hhmm }); break;
+        case 'move-rejected': s.history.push({ at: now, kind: 'rejected', hhmm: result.hhmm, reason: result.reason, detail: result.detail }); break;
+        default: break;
+      }
+      await writeWakeState(being, s, dataDir);
+      return describeWakeResult(lang, result, now, s.bookings);
+    });
+  } catch (e) {
+    console.warn(`[wake] self wake line for ${being} failed:`, e);
+    return '';
   }
 }
 

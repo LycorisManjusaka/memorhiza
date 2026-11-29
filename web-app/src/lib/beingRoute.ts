@@ -190,6 +190,15 @@ export function buildRouteNotice(records: RouteRecord[], lang: RouteLang): strin
  * The route notice that travels with the newest user turn: the one stored on
  * the reply right before the trailing run of user messages.
  */
+/** Same carrier for any notice stored on that reply under `field` (e.g. `wakeNotice`). */
+export function replyNoticeFor(messages: ReadonlyArray<object>, newestUserIdx: number, field: string): string {
+  const at = (k: number) => messages[k] as Record<string, unknown> | undefined;
+  let i = newestUserIdx;
+  while (i >= 0 && at(i)?.role === 'user') i--;
+  const t = i >= 0 ? at(i)?.[field] : '';
+  return typeof t === 'string' ? t.trim() : '';
+}
+
 export function routeNoticeFor(messages: Array<{ role?: string; routeNotice?: string | null }>, newestUserIdx: number): string {
   let i = newestUserIdx;
   while (i >= 0 && messages[i]?.role === 'user') i--;

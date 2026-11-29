@@ -1160,7 +1160,23 @@ export function splitLeadingTurn(items: QueueItem[]): { take: QueueItem[]; rest:
   // reason than a command: it carries a SECOND text (payload.fullText) that
   // belongs to exactly one user message. Merged with a person's message, the
   // covenant would either be dropped or be attributed to them.
-  if (isStandaloneKind(items[0].kind)) return { take: [items[0]], rest: items.slice(1) };
+  if (isStandaloneKind(items[0].kind)) {
+    // ── A WAKE waiting in front takes the messages behind it along ──────────
+    // 2026-11-29, トカゲくん: a letter wake was held by the minimum interval;
+    // he wrote a message meanwhile; his send started the turn — and the turn
+    // took the wake ALONE (the rule above), leaving the very message that
+    // started it in the stock. Same meaning as the [user, user, wake] case
+    // below, other order of arrival: one turn, the wake LAST (its full text
+    // belongs on the newest message — lib/slimHistory.wireContent). A
+    // non-prefix take, so `rest` is computed here and nowhere else.
+    // Only a wake: ζ (soul surgery) still stands alone.
+    if ((items[0].payload as { purpose?: unknown } | null)?.purpose === 'wake') {
+      let m = 1;
+      while (m < items.length && !isCommandKind(items[m].kind) && !isStandaloneKind(items[m].kind)) m++;
+      if (m > 1) return { take: [...items.slice(1, m), items[0]], rest: items.slice(m) };
+    }
+    return { take: [items[0]], rest: items.slice(1) };
+  }
   let n = 0;
   while (n < items.length && !isCommandKind(items[n].kind) && !isStandaloneKind(items[n].kind)) n++;
   // ── A NEXUS item right behind the stock JOINS the same turn (2026-11-15) ──

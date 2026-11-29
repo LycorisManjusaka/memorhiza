@@ -26,7 +26,7 @@ import { POST as chatPost } from '@/app/api/chat/route';
 import { execAnchor, ANCHOR_REWRITE_FILE } from '@/lib/anchorExec';
 import { buildRewriteUserMsg } from '@/lib/anchorRewrite';
 import { planBeingRoutes } from '@/lib/beingRouteExec';
-import { recordSelfWakeFromReply, ensureWakeClock } from '@/lib/wakeClock';
+import { applySelfWakeFromReply, ensureWakeClock } from '@/lib/wakeClock';
 import type { AnchorMessage } from '@/lib/anchor';
 import { serverSpeech, speechModeFromSettings } from '@/lib/serverSpeech';
 import { assistantSpeechSentences } from '@/lib/ttsSentences';
@@ -588,6 +588,7 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
           // log's anchor settings say so. Same executor as the manual button.
           // `[->name]`: plan from the finished reply; the runner calls `deliver`
           // after its save. What was delivered is remembered for the kick below.
+          selfWake: (a) => applySelfWakeFromReply(a.being, a.text, t.settings, a.lang),
           planRoutes: async (a) => {
             const plan = await planBeingRoutes(a);
             if (!plan) return null;
@@ -701,17 +702,9 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
       // An empty list means abandon: the lease goes back, the items stay, the
       // auto-trigger signature is unchanged, and an instantly-failing turn
       // cannot re-fire forever.
-      // Self-set wake (P5): read the reply just saved for `[->wakeup: HH:MM]`.
-      // After the save, never instead of it; a booking problem is logged, not
-      // thrown, so it cannot fail a finished turn.
-      if (result.ok) {
-        try {
-          const saved = await loadLog(t.convoId);
-          const msgs = (saved?.messages || []) as Array<{ id?: string; role?: string; content?: unknown }>;
-          const reply = msgs.find((m) => m.id === result.messageId) || [...msgs].reverse().find((m) => m.role === 'assistant');
-          if (reply && typeof reply.content === 'string') await recordSelfWakeFromReply(t.being, reply.content, t.settings);
-        } catch { /* see recordSelfWakeFromReply */ }
-      }
+      // Self-set wake: the `[->wakeup: …]` line is applied inside the turn now
+      // (deps.selfWake above), so its result is saved on the reply and read
+      // with the next turn. Nothing to do here.
 
       if (result.consumedIds.length > 0) {
         await release(t.being, t.convoId, c.claim.token, result.consumedIds);
