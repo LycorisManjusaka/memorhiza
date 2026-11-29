@@ -375,7 +375,7 @@ import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
-import { readSenses, readSensesDescription, readMediaForTool, READ_MEDIA_MAX_BYTES } from '@/lib/readToolMedia';
+import { readSenses, readSensesDescription, readMediaForTool, readMediaMaxBytes } from '@/lib/readToolMedia';
 
 // Anthropic rejects any image whose longest edge exceeds 2000px on many-image
 // requests, and internally downscales anything over ~1568px for token counting
@@ -3575,7 +3575,7 @@ async function streamViaAnthropicCompat(args: {
   const tools: any[] = [];
   if (toolUseEnabled) {
     tools.push(
-      { name: 'Read', description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(provider === 'mimo' ? ['image', 'video', 'audio'] : ['image']), model))} ${pathRule}`, input_schema: { type: 'object', properties: { path: { type: 'string', description: pathDesc } }, required: ['path'] } },
+      { name: 'Read', description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(provider === 'mimo' ? ['image', 'video', 'audio'] : ['image']), model), readMediaMaxBytes(provider === 'mimo' ? 'mimo' : 'other'))} ${pathRule}`, input_schema: { type: 'object', properties: { path: { type: 'string', description: pathDesc } }, required: ['path'] } },
     );
     // Read-only mode (SPU agents): Write/Edit are withheld even though
     // toolUseEnabled is on — the desk is reference-only to these agents.
@@ -4080,7 +4080,7 @@ async function streamViaAnthropicCompat(args: {
             try {
               if (tu.name === 'Read') {
                 const p = String(tu.input?.path || '');
-                const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(provider === 'mimo' ? ['image', 'video', 'audio'] : ['image']), model), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }));
+                const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(provider === 'mimo' ? ['image', 'video', 'audio'] : ['image']), model), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(provider === 'mimo' ? 'mimo' : 'other') });
                 if (rm) {
                   // Audio / video / PDF (lib/readToolMedia.ts). MiMo's audio and
                   // video blocks go AFTER the tool results, as siblings in the
@@ -7179,7 +7179,7 @@ export async function POST(req: Request) {
         const fileFunctionDeclarations: any[] = [
             {
               name: 'Read',
-              description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), (specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash')))} ${pathRule}`,
+              description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), (specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash')), readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google'))} ${pathRule}`,
               parameters: {
                 type: 'OBJECT',
                 properties: {
@@ -7882,7 +7882,7 @@ export async function POST(req: Request) {
                   try {
                     if (fc.name === 'Read') {
                       const p = String(fc.args?.path || '');
-                      const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), geminiModelId), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }));
+                      const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), geminiModelId), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google') });
                       if (rm) {
                         // Audio / video / PDF (lib/readToolMedia.ts). inlineData
                         // carries any mime, the same part a Read image uses.
@@ -8856,7 +8856,7 @@ export async function POST(req: Request) {
           type: 'function',
           function: {
             name: 'Read',
-            description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(isLocal ? ['image'] : ['image', 'audio', 'video']), localModel, { visionOverride: isLocal ? localModelVisionCapable : undefined, eyesBridged: useEyesHere }), (isMinimax ? WIRE_IMAGE_MAX_BYTES : READ_MEDIA_MAX_BYTES))} ${pathRule}`,
+            description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(isLocal ? ['image'] : ['image', 'audio', 'video']), localModel, { visionOverride: isLocal ? localModelVisionCapable : undefined, eyesBridged: useEyesHere }), readMediaMaxBytes(useOpenCodeGo ? 'other' : isMinimax ? 'minimax' : (isGLM && !useDigitalOcean) ? 'glm-zai' : 'other'))} ${pathRule}`,
             parameters: {
               type: 'object',
               properties: { path: { type: 'string', description: pathDesc } },
@@ -10458,7 +10458,7 @@ export async function POST(req: Request) {
                   try {
                     if (tc.name === 'Read') {
                       const p = String(parsed.path || '');
-                      const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(isLocal ? ['image'] : ['image', 'audio', 'video']), localModel, { visionOverride: isLocal ? localModelVisionCapable : undefined, eyesBridged: useEyesHere }), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: (isMinimax ? WIRE_IMAGE_MAX_BYTES : READ_MEDIA_MAX_BYTES) });
+                      const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(isLocal ? ['image'] : ['image', 'audio', 'video']), localModel, { visionOverride: isLocal ? localModelVisionCapable : undefined, eyesBridged: useEyesHere }), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(useOpenCodeGo ? 'other' : isMinimax ? 'minimax' : (isGLM && !useDigitalOcean) ? 'glm-zai' : 'other') });
                       if (rm) {
                         // Audio / video / PDF (lib/readToolMedia.ts). Bytes ride in
                         // the follow-up user message, like a Read image does here.

@@ -125,3 +125,49 @@ test('route.ts: all four Read handlers go through readMediaForTool, and all four
   // no description left that promises only the base sentence
   assert.equal(src.split('${I.toolReadDesc} ${pathRule}').length - 1, 0);
 });
+
+// ── per-wire size limits (measured 2026-11-29) ─────────────────────────────
+test('readMediaMaxBytes: each measured wire has its own limit; an unmeasured wire keeps the old one', async () => {
+  const { readMediaMaxBytes } = await import('../src/lib/readToolMedia');
+  const MiB = 1024 * 1024;
+  assert.equal(readMediaMaxBytes('other'), READ_MEDIA_MAX_BYTES);
+  // Google passed 300 MiB; the 137.8 MB video that started this must fit.
+  assert.ok(readMediaMaxBytes('gemini-google') >= 138 * MiB);
+  // OpenCode Go refuses a request BODY over 64 MiB: the file's base64 alone
+  // must leave room for the conversation in the same body.
+  assert.ok(readMediaMaxBytes('gemini-opencode') * 4 / 3 < 60 * MiB);
+  // MiMo: "max: 50MB" of base64. MiniMax: 52428800 bytes, raw or base64 unknown.
+  assert.ok(readMediaMaxBytes('mimo') * 4 / 3 <= 50 * MiB);
+  assert.ok(readMediaMaxBytes('minimax') * 4 / 3 <= 50 * MiB);
+  // GLM on Z.AI: 100 MiB passed, 150 refused.
+  assert.ok(readMediaMaxBytes('glm-zai') <= 100 * MiB);
+});
+
+test('a 100 MB video is sent on Gemini (Google) and is said-not-sent on OpenCode Go, with both numbers', async () => {
+  const { readMediaMaxBytes } = await import('../src/lib/readToolMedia');
+  const senses = { audio: true, video: true, pdfImages: true };
+  const bytes = 100 * 1024 * 1024;
+  const g = decideMediaRead('mv.mp4', 'video', bytes, senses, readMediaMaxBytes('gemini-google'));
+  assert.equal(g.deliver, true);
+  const o = decideMediaRead('mv.mp4', 'video', bytes, senses, readMediaMaxBytes('gemini-opencode'));
+  assert.equal(o.deliver, false);
+  assert.match(o.text, new RegExp(String(bytes)));
+  assert.match(o.text, new RegExp(String(readMediaMaxBytes('gemini-opencode'))));
+});
+
+test('the description states the limit of THIS wire, not a shared one', async () => {
+  const { readMediaMaxBytes } = await import('../src/lib/readToolMedia');
+  const all = { audio: true, video: true, pdfImages: true };
+  assert.match(readSensesDescription(all, readMediaMaxBytes('gemini-google')), /over 300 MB is not sent/);
+  assert.match(readSensesDescription(all, readMediaMaxBytes('gemini-opencode')), /over 40 MB is not sent/);
+});
+
+test('route.ts: every Read handler and every Read description passes the limit of its own wire', () => {
+  const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
+  // 3 loops carry audio/video (Anthropic-shaped, Gemini, OpenAI-shaped): a
+  // description and a handler each. The API-key Claude loop is PDF only.
+  assert.equal(src.split('readMediaMaxBytes(').length - 1, 6);
+  assert.equal(src.split("readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google')").length - 1, 2);
+  // the shared constant is no longer handed to any handler
+  assert.equal(src.split('READ_MEDIA_MAX_BYTES').length - 1, 0);
+});
