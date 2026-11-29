@@ -7872,7 +7872,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                   .split('{reason}').join(autoSoulFail.reason)}
               </div>
             ) : null}
-            <InputArea ref={inputApiRef} onSend={handleSend} onStop={handleStop} isGenerating={loading} disabled={false} aiName={localAiName} vrchatMode={vrchatMode} globalSettings={globalSettings} convoId={convoId} stockOnly={!!soulUpdate} />
+            <InputArea ref={inputApiRef} onSend={handleSend} onStop={handleStop} isGenerating={loading} disabled={false} aiName={localAiName} specificModel={specificModel} vrchatMode={vrchatMode} globalSettings={globalSettings} convoId={convoId} stockOnly={!!soulUpdate} />
           </div>
         </div>
       </div>

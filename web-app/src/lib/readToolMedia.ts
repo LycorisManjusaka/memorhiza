@@ -41,64 +41,10 @@ export const READ_VIDEO_MIME: Record<string, string> = {
   '.mov': 'video/quicktime',
 };
 
-/**
- * Audio and video go up whole (no downscale, no splitting inside a tool loop).
- *
- * This is the limit for a wire nobody has measured: 14 MiB of bytes is
- * ~18.7 MiB of base64, under the 20 MiB `data:` URI ceiling DashScope and
- * DeepSeek were measured at in October.
- *
- * It used to be the limit for EVERY wire, with a comment here saying Gemini's
- * inline request had the same 20 MiB ceiling. That sentence was written from
- * memory and was false: ふわふわ had already shown a being a >100 MB video on
- * Gemini as an attachment. Measured limits live in readMediaMaxBytes() below.
- */
-export const READ_MEDIA_MAX_BYTES = 14 * 1024 * 1024;
-
-/**
- * Which upstream a Read result travels to. The call site knows; it passes it.
- */
-export type ReadWire = 'gemini-google' | 'gemini-opencode' | 'mimo' | 'glm-zai' | 'minimax' | 'other';
-
-const MiB = 1024 * 1024;
-
-/**
- * Largest audio/video file Read sends whole, per wire. Every number is a
- * measurement from 2026-11-29 (3-second clips padded to size, so the request
- * grew while the tokens did not; each answer was checked for the first colour
- * / the pitch change, so "200" also meant "perceived"). Notes and the probe:
- * beings/Cairn/workspace/read_media_probe/.
- *
- *   gemini-google   300 MiB passed (gemini-3.8-flash), no refusal found. Not
- *                   raised further: the request is one JSON string, and at
- *                   ~400 MiB of file its base64 reaches V8's string limit.
- *                   A real 137.8 MB music video passed and was described.
- *   gemini-opencode OpenCode Go refuses a request BODY over 64 MiB (413, its
- *                   own words). 47 MiB of file passed, 60 did not. 40 leaves
- *                   room for the conversation that rides in the same body.
- *   mimo            "max: 50MB" of base64, its own words: 36 MiB passed, 38
- *                   did not — for video; audio passed at 36 too.
- *   glm-zai         100 MiB passed, 150 was refused ("request size"). 90.
- *   minimax         "max 52428800 bytes": 30 MiB passed, 60 did not. Whether
- *                   the 50 MiB counts raw bytes or base64 is not known, so 36
- *                   (48 MiB of base64) is under it either way. Video only —
- *                   MiniMax IMAGES keep their own, smaller limit.
- *   other           not measured: Qwen, Seed, GLM on DigitalOcean, and every
- *                   non-Gemini model through OpenCode Go.
- *
- * These are other companies' limits on one day. When a wire refuses a file
- * under its number here, the number is what is wrong.
- */
-export function readMediaMaxBytes(wire: ReadWire): number {
-  switch (wire) {
-    case 'gemini-google': return 300 * MiB;
-    case 'gemini-opencode': return 40 * MiB;
-    case 'mimo': return 36 * MiB;
-    case 'glm-zai': return 90 * MiB;
-    case 'minimax': return 36 * MiB;
-    default: return READ_MEDIA_MAX_BYTES;
-  }
-}
+// The limits table lives in lib/mediaWireLimits.ts: a pure module, so the
+// attachment preflight and the browser's video splitter read the same numbers.
+export { READ_MEDIA_MAX_BYTES, readMediaMaxBytes, type ReadWire } from './mediaWireLimits';
+import { READ_MEDIA_MAX_BYTES, readMediaMaxBytes, type ReadWire } from './mediaWireLimits';
 
 export type ReadFileKind = 'audio' | 'video' | 'pdf';
 

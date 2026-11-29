@@ -662,6 +662,8 @@ export const UI_STRINGS_EN: Record<string, string> = {
   // in place so you can see which two tool calls it happened between.
   'bubble.tool.event.compaction': 'automatic compaction (Anthropic-side)',
   'bubble.tool.event.interjection': 'partner interjection (delivered mid-turn)',
+  'bubble.tool.event.vesselChange': 'the answering model changed here',
+  'bubble.vesselChanged.title': 'The tag on the left is the model that was requested. During this turn the answers came from the model(s) shown here. The tool-call list shows where it changed.',
   'bubble.tool.copyJson': 'Copy the whole report as JSON',
   'bubble.tool.truncated':
     'Arguments truncated for storage — original was {n} characters.',
@@ -2801,6 +2803,8 @@ export const UI_STRINGS_JA: Record<string, string> = {
   // 同じ並びの中にそのまま置く。
   'bubble.tool.event.compaction': '自動コンパクション（Anthropic 側）',
   'bubble.tool.event.interjection': '相棒の割り込み（ターン途中で配達）',
+  'bubble.tool.event.vesselChange': 'ここで答えるモデルが替わった',
+  'bubble.vesselChanged.title': '左の札は頼んだモデルです。このターンでは、ここに出ているモデルが答えました。替わった位置は道具の履歴に入っています。',
   'bubble.tool.copyJson': 'レポート全体を JSON でコピー',
   'bubble.tool.truncated':
     '保存のため引数を切り詰めました — 元は {n} 文字でした。',

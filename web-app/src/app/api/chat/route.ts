@@ -376,6 +376,8 @@ import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE,
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
 import { readSenses, readSensesDescription, readMediaForTool, readMediaMaxBytes } from '@/lib/readToolMedia';
+import { wireForVessel, attachmentMaxDataUriLen } from '@/lib/mediaWireLimits';
+import { newVesselTracker, noteAnsweringModel, vesselChangeEvent, type VesselChange } from '@/lib/vesselChange';
 
 // Anthropic rejects any image whose longest edge exceeds 2000px on many-image
 // requests, and internally downscales anything over ~1568px for token counting
@@ -2444,6 +2446,12 @@ async function streamClaudeViaAgentSDK(args: {
         // swapped mid-turn, so the reply you are reading came from a different
         // model than the one selected. That has to be visible.
         let refusalFallback: any = null;
+        // Which model ANSWERED each call (lib/vesselChange.ts). `model` above
+        // is only what was asked for; Claude Code can answer from another one
+        // with or without the refusal envelope. Every change is recorded in
+        // the tool-call list where it happened, and summed up at the end.
+        const vesselTracker = newVesselTracker(String(model || ''));
+        const vesselChanges: VesselChange[] = [];
         // Second, casing-independent source for category/explanation. The OAuth
         // assistant frame carries the raw Anthropic Message, whose `stop_details`
         // keeps snake_case single-word keys (category, explanation) — immune to
@@ -2824,6 +2832,18 @@ async function streamClaudeViaAgentSDK(args: {
             // unlike the streaming path above, where only the name is known at
             // content_block_start. MCP tools arrive as `mcp__nexus__<tool>`;
             // strip the server prefix so the report reads the same on every path.
+            // Main chain only: a subagent's calls run on the subagent's model
+            // and say nothing about this conversation's vessel. Placed BEFORE
+            // the tool calls of the same message, so the entry sits ahead of
+            // the first call the new model made.
+            if (msg.type === 'assistant' && !(msg as any).parent_tool_use_id) {
+              const vc = noteAnsweringModel(vesselTracker, (msg as any).message?.model);
+              if (vc) {
+                vesselChanges.push(vc);
+                console.log(`${oauthTag} vessel change: ${vc.from} -> ${vc.to} (requested ${vc.requested})`);
+                try { enqueue({ type: 'tool_call', call: vesselChangeEvent(vc, Date.now()) }); } catch {}
+              }
+            }
             if (msg.type === 'assistant') {
               for (const b of ((msg as any).message?.content || [])) {
                 if (b?.type === 'tool_use' || b?.type === 'server_tool_use' || b?.type === 'mcp_tool_use') {
@@ -3102,6 +3122,14 @@ async function streamClaudeViaAgentSDK(args: {
                     : ' (Scope "session" — the model for this conversation was swapped in place.)')
                 + ` ${describeRefusal(refusalDetail?.category ?? refusalStopOauth?.category, refusalDetail?.explanation ?? refusalStopOauth?.explanation, language)}`
                 + ' The refused attempt is billed on top of the fallback request when it arrived mid-stream or its category is a billed one.' });
+          }
+          // A change WITHOUT the refusal envelope is the one nothing announced.
+          // (With the envelope, the notice above already names both models.)
+          if (vesselChanges.length > 0 && !refusalFallback) {
+            const chain = [vesselChanges[0].from, ...vesselChanges.map(c => c.to)].join(' → ');
+            enqueue({ type: 'notice', content: language === 'ja'
+              ? `このターンの途中で、答えるモデルが替わりました: ${chain}。拒否の知らせは届いていません（理由は Claude Code から伝えられていません）。替わった位置は、このメッセージの道具の履歴に入っています。`
+              : `The answering model changed during this turn: ${chain}. No refusal envelope arrived (Claude Code gave no reason). Where it changed is recorded in this message's tool-call list.` });
           }
           if (notes.length > 0) {
             // A DIAGNOSTIC, not part of the reply. Emitted as its own event type
@@ -8815,27 +8843,33 @@ export async function POST(req: Request) {
 
 
       // ── DashScope/DeepSeek/Z.AI inline-file size preflight ─────────────────
-      // DashScope (Qwen/DeepSeek-via-Alibaba), api.deepseek.com, and api.z.ai
-      // all reject any single `data:` URI larger than 20 MiB with a 400.
-      // Catch it here and return a clear error naming the offending file(s)
-      // instead of letting the user see the cryptic upstream message.
+      // DashScope (Qwen/DeepSeek-via-Alibaba) and api.deepseek.com reject any
+      // single `data:` URI larger than 20 MiB with a 400. Catch it here and
+      // return a clear error naming the offending file(s) instead of letting
+      // the user see the cryptic upstream message.
+      //
+      // The limit is PER WIRE (lib/mediaWireLimits.ts). This block used to
+      // apply the 20 MiB to every family below; measured on 2026-11-29, Z.AI's
+      // GLM and MiniMax take audio/video well above it, so their own numbers
+      // apply and only unmeasured wires keep the 20 MiB.
       if (isDashScope || useDeepSeekDirect || isGLM || isGrok || isKimi || isCohere || isMinimax || isOpenAI || isMimo || isBytedance || isMeta) {
-        const DATA_URI_MAX = 20 * 1024 * 1024; // 20 MiB hard limit
+        const attachWire = wireForVessel(aiName, specificModel);
         const tooBig: string[] = [];
         for (const m of processedMessages) {
           for (const media of (m.mediaFiles || [])) {
             // Rough size of the full `data:<mime>;base64,<b64>` string.
             const dataUriLen = `data:${media.mimeType};base64,${media.base64Data}`.length;
-            if (dataUriLen > DATA_URI_MAX) {
+            const maxLen = attachmentMaxDataUriLen(attachWire, media.mimeType);
+            if (dataUriLen > maxLen) {
               const mb = (dataUriLen / 1024 / 1024).toFixed(1);
-              tooBig.push(`${media.name || '(unnamed)'} — ${mb} MB (after base64 encoding)`);
+              tooBig.push(`${media.name || '(unnamed)'} — ${mb} MB after base64 encoding (limit for this provider: ${(maxLen / 1024 / 1024).toFixed(0)} MB)`);
             }
           }
         }
         if (tooBig.length > 0) {
           return NextResponse.json({
             error:
-              `Cannot send: DashScope/DeepSeek rejects any single inline file over 20 MiB. ` +
+              `Cannot send: this provider rejects an inline file over its size limit. ` +
               `Oversize attachment(s): ${tooBig.join('; ')}. ` +
               `Resize/recompress the file (for images, use the Tools menu → Convert PNG → JPG, or scale them down) or exclude it with the eye icon, then resend.`,
           }, { status: 400 });

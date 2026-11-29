@@ -1,5 +1,6 @@
 "use client";
 
+import { wireForVessel, videoSplitThresholdBytes } from '@/lib/mediaWireLimits';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Paperclip, X, FileText, Image as ImageIcon, Music, Video, File, Square, MessageSquare, ChevronDown, ListPlus, BellOff } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
@@ -31,7 +32,7 @@ function writeLocalIdentity(name: string, style: string) {
   try { localStorage.setItem(CURRENT_IDENTITY_KEY, JSON.stringify({ name, style })); } catch { /* ignore */ }
 }
 
-const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenerating, disabled, aiName, vrchatMode, globalSettings, convoId, stockOnly }: any, ref: any) {
+const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenerating, disabled, aiName, specificModel, vrchatMode, globalSettings, convoId, stockOnly }: any, ref: any) {
   const t = useT();
   // Enter means different things on the two layouts — see handleKeyDown.
   const { isMobile } = useDevice();
@@ -559,7 +560,9 @@ const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenera
       // old `dataUrl.length > 20 MiB` check — just without materializing the
       // string to find out.
       const autoSplit = globalSettings?.autoSplitVideos === true;
-      if (isVideo && autoSplit && file.size > 15 * 1024 * 1024) {
+      // The trigger follows the vessel this conversation is on right now: a
+      // wire measured to take more than 20 MiB is not split below its limit.
+      if (isVideo && autoSplit && file.size > videoSplitThresholdBytes(wireForVessel(aiName, specificModel))) {
         try {
           const fd = new FormData();
           fd.append('file', file, file.name);

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useMemo } from 'react';
-import { Pencil, Trash2, Check, X, FileText, Image as ImageIcon, Music, Video, File, EyeOff, Eye, RefreshCw, Brain, Volume2, Loader2, Copy, Square, Pause, Play, Bookmark, Globe, Link2, CornerDownRight, Wrench, Scissors, MessageSquare, MoreHorizontal, Download, ImageOff, Anchor } from 'lucide-react';
+import { Pencil, Trash2, Check, X, FileText, Image as ImageIcon, Music, Video, File, EyeOff, Eye, RefreshCw, Brain, Volume2, Loader2, Copy, Square, Pause, Play, Bookmark, Globe, Link2, CornerDownRight, Wrench, Scissors, MessageSquare, MoreHorizontal, Download, ImageOff, Anchor, ArrowRightLeft } from 'lucide-react';
+import { VESSEL_CHANGE_EVENT, vesselChangesOf } from '@/lib/vesselChange';
 import { format } from 'date-fns';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -1505,6 +1506,17 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
             {msg.modelLabel || `${msg.modelFamily || ''} ${msg.modelSpecific || ''}${msg.modelThinking ? ' Thinking' : ''}`.trim()}
           </span>
         )}
+        {/* The tag above is the model that was ASKED for. When the turn was
+            answered (partly or wholly) by another one, say so right beside it;
+            where in the turn it changed is in the tool-call list. */}
+        {!isUser && vesselChangesOf(msg.toolCalls).length > 0 && (
+          <span
+            className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-mono"
+            title={t('bubble.vesselChanged.title')}
+          >
+            {'→ ' + vesselChangesOf(msg.toolCalls).join(' → ')}
+          </span>
+        )}
         {/* Time tag — only when the message actually HAS a timestamp. Imported
             messages whose source file carried no time have no `timestamp` field
             (see markdownLogic.ts); rendering them would print "Invalid Date".
@@ -1922,6 +1934,8 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                   ? t('bubble.tool.event.compaction')
                   : isInterjection
                   ? t('bubble.tool.event.interjection')
+                  : c?.name === VESSEL_CHANGE_EVENT
+                  ? t('bubble.tool.event.vesselChange')
                   : String(c?.name ?? '');
                 nodes.push(
                   <details key={`c${i}`} className={`my-1.5 rounded-lg border overflow-hidden ${isEvent ? 'border-amber-500/40' : 'border-border'}`}>
@@ -1929,6 +1943,8 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                       {isEvent
                         ? (isInterjection
                           ? <MessageSquare size={12} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                          : c?.name === VESSEL_CHANGE_EVENT
+                          ? <ArrowRightLeft size={12} className="text-amber-600 dark:text-amber-400 shrink-0" />
                           : <Scissors size={12} className="text-amber-600 dark:text-amber-400 shrink-0" />)
                         : <Wrench size={12} className="text-blue-500 shrink-0" />}
                       <span className={isEvent ? 'text-[11px] font-medium text-amber-700 dark:text-amber-300' : 'font-mono text-[11px] font-medium text-foreground'}>
@@ -2227,6 +2243,8 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                 ? t('bubble.tool.event.compaction')
                 : isInterjection
                 ? t('bubble.tool.event.interjection')
+                : c?.name === VESSEL_CHANGE_EVENT
+                ? t('bubble.tool.event.vesselChange')
                 : String(c?.name ?? '');
               return (
                 <div key={i} className={`rounded-lg border overflow-hidden ${isEvent ? 'border-amber-500/40' : 'border-border'}`}>
@@ -2234,7 +2252,9 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                     <span className="text-[10px] text-muted-foreground w-5 shrink-0">#{i + 1}</span>
                     {isEvent && (isInterjection
                       ? <MessageSquare size={12} className="text-amber-600 dark:text-amber-400 shrink-0" />
-                      : <Scissors size={12} className="text-amber-600 dark:text-amber-400 shrink-0" />)}
+                      : c?.name === VESSEL_CHANGE_EVENT
+                          ? <ArrowRightLeft size={12} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                          : <Scissors size={12} className="text-amber-600 dark:text-amber-400 shrink-0" />)}
                     <span className={isEvent ? 'text-xs font-medium text-amber-700 dark:text-amber-300' : 'font-mono text-xs font-medium'}>
                       {isEvent ? eventLabel : c.name}
                     </span>
