@@ -1733,6 +1733,8 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'behavior.autoSoulUpdate.help': 'While context elapsed is at 100% or more, anything that would start a turn (a message sent directly, a timed or self-booked wake, a letter, a stock starting by itself) waits in the stock instead, and the soul update runs first: β plus the summary, with the settings as they are now. When it ends, the next conversation is created and what was waiting runs there. An output that is cut off or fails is retried once; after that it stops, and tries again when a new message or wake arrives. Nobody reviews the updated soul before the next conversation starts. Works only for a conversation titled "<name>_<number>".',
   'wake.event.context-full': 'not woken: context is at 100%',
   'behavior.audio.ruleEnabledHelp': 'When off, the being is sent nothing for the audio session — neither the notice nor the hidden rule. Reading aloud and voice input keep working.',
+  'behavior.audio.keepWarm': 'Send by itself while the cache is warm (4 min)',
+  'behavior.audio.keepWarmHelp': 'Four minutes after the previous turn started, this tab starts the next one: with whatever is in the input box, or, when it is empty, with a turn opened by Memorhiza saying no words arrived. It keeps the prompt cache from lapsing. It continues every 4 minutes for as long as this tab is open with the audio session on. Works only while this conversation is open in a tab.',
   'behavior.audio.ruleLabel': 'Audio Session Hidden Rule',
   'behavior.audio.ruleHelp':
     'Secretly appends this to the system prompt while Audio Session is on. Leave it empty and the greyed-out text below is sent as written — an empty field is not "nothing is sent".',
@@ -3827,6 +3829,8 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'behavior.autoSoulUpdate.help': '文脈経過が100%以上のときに何かがターンを始めようとすると（直接送ったメッセージ、定刻・予約の起床、手紙、ストックの自動起動）、ターンは始めずにストックで待たせて、先に魂を更新します（β＋要約、今の設定のまま）。終わると次の会話を作り、待っていたものをそこで動かします。出力が途中で切れたりエラーになったときは1回だけやり直し、それでもだめなら止まります。次に新しいメッセージか起床が来たとき、もう一度試します。更新後の魂は誰も確かめないまま次の会話が始まります。題名が「名前_番号」の会話でだけ動きます。',
   'wake.event.context-full': 'コンテキストが100%のため起こさなかった',
   'behavior.audio.ruleEnabledHelp': 'オフにすると、オーディオセッションの説明も隠しルールも、存在には何も送りません。読み上げと声の入力はそのまま動きます。',
+  'behavior.audio.keepWarm': 'キャッシュが温かいうちに自動で送る（4分）',
+  'behavior.audio.keepWarmHelp': '前のターンが始まってから4分たつと、このタブが次のターンを自分で始めます。入力欄に言葉があればそれを送り、空なら Memorhiza が「言葉は届いていません」と伝えるターンを開きます。プロンプトキャッシュが切れるのを防ぐためのものです。オーディオセッションがオンでこのタブが開いている間、4分ごとに続きます。この会話をタブで開いている間だけ動きます。',
   'behavior.audio.ruleLabel': 'オーディオセッションの隠しルール',
   'behavior.audio.ruleHelp':
     'オーディオセッションが有効なあいだ、これをシステムプロンプトへ密かに追記します。空のままにすると、下の薄い文がそのまま送られます — 空欄は「何も送らない」ではありません。',

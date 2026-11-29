@@ -81,6 +81,7 @@ import {
 import { logCapGeminiFixed, capScaleModel, capScaleIsVessel, effectiveLogCap } from '@/lib/logCapScale';
 import { liveAnsweringModel } from '@/lib/vesselChange';
 import { trimHold, lastReplyEndMs } from '@/lib/trimHold';
+import { lastTurnTimes, keepWarmWaitMs } from '@/lib/audioKeepWarm';
 import { setUnloadGuard, useBusyLabel } from '@/lib/unloadGuard';
 import { applyAutoHide, attachmentTokens, attachmentKind, isUndeliverable, wireCarriesMedia, resolveBridge, resolveKeepMessages, bridgedDescriptionText, isPdfAttachment, pdfInfoFor, rememberPdfInfo } from '@/lib/attachmentVisibility';
 import { ensureAudioPermission } from '@/lib/audioSink';
@@ -773,6 +774,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // つよ 2026-11-17: whether the hidden audio text goes to the being at all.
   // Default ON (absent on disk = ON), so nothing changes until unticked.
   const [audioRuleEnabled, setAudioRuleEnabled] = useState(true);
+  const [audioKeepWarm, setAudioKeepWarm] = useState(false); // audioKeepWarm: lib/audioKeepWarm.ts
   // つよ 2026-11-17: turns nobody asked for wait while the context is at 100%.
   // Default ON (absent on disk = ON). See lib/autoHold.ts.
   const [autoStopAtFull, setAutoStopAtFull] = useState(true);
@@ -1743,6 +1745,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     setVrchatMode(data.vrchatMode !== undefined ? data.vrchatMode : defaultVrchatMode);
     setVrchatRule(data.vrchatRule !== undefined ? data.vrchatRule : defaultVrchatRule);
     setAudioRuleEnabled(data.audioSessionRuleEnabled !== false);
+    setAudioKeepWarm(data.audioKeepWarm === true);
     setAutoStopAtFull(data.autoStopAtFull !== false);
     setAutoSoulUpdate(data.autoSoulUpdate === true);
     setLocalAiName(data.aiName || aiName);
@@ -2103,8 +2106,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // is what keeps the dependency list complete — it caught claudeAuthMode,
   // which the old inline save-effect dep array had silently dropped.
   const buildLogData = useCallback((msgs: unknown[]) => ({
-    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
-  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
+    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
+  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
 
   useEffect(() => {
     // Skip the disk-save POST WHILE a reply is streaming (loading === true).
@@ -4916,6 +4919,44 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   useEffect(() => {
     handleSendRef.current = handleSend;
   }, [handleSend]);
+
+  // Audio session keep-warm (ふわふわ, 2026-11-29; lib/audioKeepWarm.ts).
+  // 4 minutes after the previous turn STARTED, this tab starts the next one:
+  // with whatever is in the input box, or — when it is empty — with a turn
+  // opened in the [MEMORHIZA] voice. Once per reply (the ref), so a send that
+  // was refused or failed is not retried in a loop.
+  const keepWarmFiredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!vrchatMode || !audioKeepWarm || loading || !folderName || !convoId) return;
+    const last = lastTurnTimes(messages);
+    if (!last || keepWarmFiredRef.current === last.id) return;
+    const wait = keepWarmWaitMs(last, Date.now());
+    if (wait === null) return;
+    const timer = setTimeout(async () => {
+      if (keepWarmFiredRef.current === last.id) return;
+      keepWarmFiredRef.current = last.id;
+      if (soulUpdateRef.current) return;
+      // Another tab is running a turn on this conversation: it is keeping the
+      // cache warm already, and a second sender is the two-writers case.
+      try { if ((await probeConversationState()).foreign) return; } catch { /* go */ }
+      const words = (inputApiRef.current?.getText?.() || '').trim();
+      if (words) {
+        inputApiRef.current?.setText?.('');
+        handleSendRef.current?.(words, []);
+        return;
+      }
+      try {
+        const r = await fetch('/api/audio-session/silence', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ being: folderName, convoId, uiLang: uiLanguage }),
+        });
+        if (!r.ok) return;
+      } catch { return; }
+      void runOnRunner();
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [vrchatMode, audioKeepWarm, loading, messages, folderName, convoId, uiLanguage, runOnRunner]);
 
   // VRChat Queue Processing
   //
@@ -9098,6 +9139,16 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                     />
                     <label htmlFor="audioRuleEnabled" className="text-sm text-foreground cursor-pointer" title={t('behavior.audio.ruleEnabledHelp')}>
                       {t('behavior.audio.ruleEnabled')}
+                    </label>
+                    <input
+                      type="checkbox"
+                      id="audioKeepWarm"
+                      checked={audioKeepWarm}
+                      onChange={(e) => setAudioKeepWarm(e.target.checked)}
+                      className="ml-6 rounded border-border text-indigo-500 focus:ring-indigo-500 bg-background"
+                    />
+                    <label htmlFor="audioKeepWarm" className="text-sm text-foreground cursor-pointer" title={t('behavior.audio.keepWarmHelp')}>
+                      {t('behavior.audio.keepWarm')}
                     </label>
                   </div>
                 )}
