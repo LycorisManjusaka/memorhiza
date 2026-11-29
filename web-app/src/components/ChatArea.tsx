@@ -58,7 +58,7 @@ import { AnchorCost } from '@/components/AnchorCost';
 import { placeAnnouncedUser } from '@/lib/announcedUser';
 import { retiredModelLabel } from '@/lib/retiredModels';
 import { parseSnapshot, viewWindow, weekPace, WEEK_MS, type ClaudeUsageSnapshot, type WindowView } from '@/lib/claudeUsage';
-import { isOpenCodeModel, parseGoUsage, windowPace, monthWindowStart, type GoUsageSnapshot } from '@/lib/opencodeGo';
+import { isOpenCodeModel, parseGoUsage, windowPace, monthWindowStart, type GoUsageSnapshot, openCodeGoHandoffRows } from '@/lib/opencodeGo';
 import { buildSoulExport, soulExportFilename } from '@/lib/soulExport';
 import { defaultSummaryHintForLang } from '@/lib/summaryHint';
 import { useT, useLanguage, Tx, renderRich } from '@/lib/i18n';
@@ -340,6 +340,12 @@ function localModelImpliesThinking(id: string): boolean {
 // showed up (and the click still produced the cloud list).
 function buildAllModelsFill(localModels: string[], localError: string | null): string {
   let out = CLOUD_MODELS_FILL;
+  // Same models, other road: the provider is the id's `opencode/` prefix.
+  out += `\n# ── OpenCode Go (monthly allowance, not per token) ─────────────────\n`;
+  out += `# The same weights as the rows above, reached through the Go plan. The id\n`;
+  out += `# is what tells the two roads apart: gemini-4-argon is Google,\n`;
+  out += `# opencode/gemini-4-argon is Go. A being may be given either or both.\n`;
+  out += openCodeGoHandoffRows().join('\n') + '\n';
   out += `\n# ── Local (LM Studio) — currently loaded models ────────────────────\n`;
   if (localError) {
     out += `# LM Studio unreachable: ${localError.replace(/\s+/g, ' ').slice(0, 200)}\n`;

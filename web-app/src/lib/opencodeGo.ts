@@ -94,6 +94,26 @@ export const OPENCODE_GO_CATALOG: readonly GoModel[] = [
   { id: 'qwen4-max',           family: 'Qwen',     label: 'Qwen 4 Max',           maxOutput: 262144 },
 ] as const;
 
+/**
+ * The rows the change_model reference window offers for Go, in the allow-list
+ * format (`family | specificModel | on|off | label`).
+ *
+ * A handoff target is matched on `specificModel` alone, and the provider lives
+ * in that id as the `opencode/` prefix — so `gemini-4-argon` (Google, per token)
+ * and `opencode/gemini-4-argon` (the Go allowance) are two different rows a
+ * being can be given, and it can tell which one it is asking for. Nothing new
+ * is parsed for this: the prefix was already the route. What was missing was a
+ * row to copy (ふわふわ, 2026-11-29).
+ *
+ * Claude is left out: its Go lane is plumbed but has no picker and has never
+ * carried a real turn here.
+ */
+export function openCodeGoHandoffRows(): string[] {
+  return OPENCODE_GO_CATALOG.filter((m) => m.family !== 'Claude').map(
+    (m) => `${m.family.padEnd(8)} | ${(OPENCODE_PREFIX + m.id).padEnd(28)} | on  | ${m.label} (OpenCode Go)`,
+  );
+}
+
 /** The families Go serves, in catalog order, each once. */
 export const OPENCODE_GO_FAMILIES: readonly string[] =
   OPENCODE_GO_CATALOG.reduce<string[]>((acc, m) => (acc.includes(m.family) ? acc : [...acc, m.family]), []);

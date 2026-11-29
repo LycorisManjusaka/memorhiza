@@ -100,6 +100,11 @@ export const UPDATER_MODELS: UpdaterModelDef[] = [
   { key: 'glm-5.2-digitalocean', label: 'GLM 5.2 (DigitalOcean)',    aiName: 'GLM',      model: 'digitalocean/glm-5.2' },
   { key: 'deepseek-v4-pro',     label: 'DeepSeek V4 Pro',            aiName: 'DeepSeek', model: 'deepseek-v4-pro' },
   { key: 'deepseek-flash',      label: 'DeepSeek V4.1 Flash',        aiName: 'DeepSeek', model: 'deepseek-flash' },
+  // The Go plan's road to the same two (measured 2026-11-29, probe18: same list
+  // prices as DeepSeek direct; the allowance is charged 4x list for Pro and 1.2x
+  // for Flash against a shared pool). Offered, never a default.
+  { key: 'deepseek-v4-pro-opencode', label: 'DeepSeek V4 Pro (OpenCode Go)',     aiName: 'DeepSeek', model: 'opencode/deepseek-v4-pro' },
+  { key: 'deepseek-flash-opencode',  label: 'DeepSeek V4.1 Flash (OpenCode Go)', aiName: 'DeepSeek', model: 'opencode/deepseek-v4.1-flash' },
 ];
 export const DEFAULT_UPDATER_MODEL_KEY = 'deepseek-v4-pro';
 export const DEFAULT_UPDATER_MODEL =
