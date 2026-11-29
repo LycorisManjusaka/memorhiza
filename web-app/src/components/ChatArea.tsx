@@ -62,6 +62,8 @@ import { isOpenCodeModel, parseGoUsage, windowPace, monthWindowStart, type GoUsa
 import { buildSoulExport, soulExportFilename } from '@/lib/soulExport';
 import { defaultSummaryHintForLang } from '@/lib/summaryHint';
 import { useT, useLanguage, Tx, renderRich } from '@/lib/i18n';
+import { houseOpts } from '@/lib/houseClock';
+import { useHouseTimeZone } from '@/lib/useHouseClock';
 import BeingSettingsFields, { useBeingSettingsDraft } from './BeingSettingsFields';
 import WakeSettingsSection from './WakeSettingsSection';
 import { autoTurnsHeld } from '@/lib/autoHold';
@@ -423,6 +425,7 @@ function modelOnFamilySwitch(
 
 export default function ChatArea({ convoId, folderName, aiName, userName, defaultSystemPrompt, defaultAttachmentInstruction, defaultModelParams, defaultSpecificModel, defaultCustomAiName, defaultDateTimeVisibility, defaultVrchatMode, defaultVrchatRule, defaultLiveSessionVoice, onUpdateTitle, plannedTitle, globalSettings, claudeOAuthAvailable, bindingOptional, folders, onCloneWithSystemPrompt, fetchFolders, scrollToMessageId, onScrolledToMessage, newerLogTitle, soulGeneration, pastConversation, onOpenConvo, refreshLogs }: any) {
   const t = useT();
+  useHouseTimeZone(); // re-render when the house clock is known (lib/houseClock)
   const keyPresence = useKeyPresence();
   // Stamped onto every queued message so a server-generated notice about it
   // comes back in the language this screen is reading (see lib/noticeLanguage.ts).
@@ -2430,8 +2433,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     const month = viewWindow(goUsage?.monthly, usageNow);
     const wPace = week.state === 'live' && week.resetsAt !== null ? windowPace(week, usageNow, week.resetsAt - WEEK_MS) : null;
     const mPace = month.state === 'live' && month.resetsAt !== null ? windowPace(month, usageNow, monthWindowStart(month.resetsAt)) : null;
-    const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const dt = (ms: number) => new Date(ms).toLocaleString([], { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    const hm = (ms: number) => new Date(ms).toLocaleTimeString([], houseOpts({ hour: '2-digit', minute: '2-digit' }));
+    const dt = (ms: number) => new Date(ms).toLocaleString([], houseOpts({ month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }));
     const short = (v: WindowView) => (v.state === 'live' ? `${v.pct}%` : '—');
     const line = (label: string, v: WindowView, fmt: (ms: number) => string) =>
       v.state === 'live'
@@ -2478,8 +2481,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     const five = viewWindow(claudeUsage?.fiveHour, usageNow);
     const week = viewWindow(claudeUsage?.sevenDay, usageNow);
     const pace = weekPace(week, usageNow);
-    const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const dt = (ms: number) => new Date(ms).toLocaleString([], { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    const hm = (ms: number) => new Date(ms).toLocaleTimeString([], houseOpts({ hour: '2-digit', minute: '2-digit' }));
+    const dt = (ms: number) => new Date(ms).toLocaleString([], houseOpts({ month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }));
     const short = (v: WindowView) => (v.state === 'live' ? `${v.pct}%` : '—');
     const line = (label: string, v: WindowView, fmt: (ms: number) => string) =>
       v.state === 'live'
@@ -2507,7 +2510,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
           <span>{t('chat.usage.five')} {short(five)}{five.state === 'live' && five.resetsAt ? ` · ${hm(five.resetsAt)}` : ''}</span>
           <span className={pace?.ahead ? 'text-red-500' : undefined}>
             {t('chat.usage.week')} {short(week)}
-            {pace?.catchUpAt ? ` (${t('chat.usage.catchUpShort').replace('{time}', new Date(pace.catchUpAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }))})` : ''}
+            {pace?.catchUpAt ? ` (${t('chat.usage.catchUpShort').replace('{time}', new Date(pace.catchUpAt).toLocaleString([], houseOpts({ weekday: 'short', hour: '2-digit', minute: '2-digit' })))})` : ''}
           </span>
         </div>
       </div>
@@ -7605,7 +7608,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       {stock.items.filter((i) => !i.claimed).map((i) => i.from).filter(Boolean).join(', ')
                         || t('chat.stock.waitingSince').replace('{time}', new Date(
                           Math.min(...stock.items.filter((i) => !i.claimed).map((i) => i.at))
-                        ).toLocaleTimeString())}
+                        ).toLocaleTimeString([], houseOpts()))}
                     </span>
                     {/* F20: WHY it is sitting there, when it already had a go.
                         Separate span and not folded into the count above: the
@@ -7714,7 +7717,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       <div key={it.id} className="rounded-lg border border-border bg-background/60 p-2 flex flex-col gap-1">
                         <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                           <span className="font-medium">{it.from || '—'}</span>
-                          <span>{new Date(it.at).toLocaleTimeString()}</span>
+                          <span>{new Date(it.at).toLocaleTimeString([], houseOpts())}</span>
                           {/* Says WHY this one is not moving. Without it the
                               row is indistinguishable from a message queued
                               behind a turn, and the two need opposite actions

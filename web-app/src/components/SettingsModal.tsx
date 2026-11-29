@@ -6,6 +6,8 @@ import VoiceSelector from './VoiceSelector';
 import UserIdentityEditor from './UserIdentityEditor';
 import AdminLoginEditor from './AdminLoginEditor';
 import { useT, Tx } from '@/lib/i18n';
+import { houseHHMM, houseWhen } from '@/lib/houseClock';
+import { useHouseTimeZone } from '@/lib/useHouseClock';
 import WakeAdminNotesPanel from '@/components/WakeAdminNotesPanel';
 import { useServerSpeechMode, setServerSpeechMode } from '@/lib/serverSpeechClient';
 import { ensureAudioPermission, supportsSinkId, invalidateDeviceCache } from '@/lib/audioSink';
@@ -88,6 +90,7 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
   const [activeTab, setActiveTabState] = React.useState<'keys'|'audio'|'identity'|'other'>('keys');
   const setActiveTab = (tab: 'keys'|'audio'|'identity'|'other') => setActiveTabState(tab);
   const t = useT();
+  useHouseTimeZone(); // re-render when the house clock is known (lib/houseClock)
   const speechMode = useServerSpeechMode();
   // Which build is this install running? Shown here because this is the one
   // screen every user opens at least once, and because a bug report from a
@@ -203,12 +206,7 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
       void loadWakeView();
     }
   };
-  const fmtWhen = (at: number) => {
-    const d = new Date(at);
-    const now = new Date();
-    const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    return d.toDateString() === now.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
-  };
+  const fmtWhen = (at: number) => houseWhen(at);
   const dayNames = t('settings.wakeList.dayNames').split(',');
 
   // Four statuses, four sentences, written out rather than built from the
@@ -1265,8 +1263,7 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
                       {b.active && (() => {
                         /* A turn running right now (lease on disk). Tool count only
                            where this NEXUS holds the live relay; absent is not 0. */
-                        const d = new Date(b.active.startedAt);
-                        const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+                        const hhmm = houseHHMM(b.active.startedAt);
                         const mins = Math.max(0, Math.floor((Date.now() - b.active.startedAt) / 60000));
                         return (
                           <span

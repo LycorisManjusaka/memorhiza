@@ -6,6 +6,8 @@
 
 import { useEffect, useState } from 'react';
 import { useT } from '@/lib/i18n';
+import { houseHHMM, houseMDHHMM } from '@/lib/houseClock';
+import { useHouseTimeZone } from '@/lib/useHouseClock';
 import { parseTimeList, DEFAULT_MIN_GAP_MIN, type WakeSettings } from '@/lib/wakeSchedule';
 
 type WakeStatus = {
@@ -27,8 +29,7 @@ const DAY_KEYS = ['wake.day.sun', 'wake.day.mon', 'wake.day.tue', 'wake.day.wed'
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 function fmt(at: number) {
-  const d = new Date(at);
-  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return houseMDHHMM(at);
 }
 
 export default function WakeSettingsSection({ folder, convoId, value, onChange, mailRowExtra }: {
@@ -42,6 +43,7 @@ export default function WakeSettingsSection({ folder, convoId, value, onChange, 
   mailRowExtra?: React.ReactNode;
 }) {
   const t = useT();
+  useHouseTimeZone(); // re-render when the house clock is known (lib/houseClock)
   const [timesText, setTimesText] = useState(value.times.join(', '));
   const [status, setStatus] = useState<WakeStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -57,7 +59,7 @@ export default function WakeSettingsSection({ folder, convoId, value, onChange, 
       if (j?.ok) {
         setNowNote({
           text: j.waitMs > 0 && j.readyAt
-            ? t('wake.now.waiting').replace('{at}', new Date(j.readyAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+            ? t('wake.now.waiting').replace('{at}', houseHHMM(j.readyAt))
             : t(j.here ? 'wake.now.started' : 'wake.now.elsewhere'),
           bad: false,
         });
@@ -267,6 +269,7 @@ function BookingRow({ folder, booking, onDone }: {
   onDone: () => void;
 }) {
   const t = useT();
+  useHouseTimeZone(); // re-render when the house clock is known (lib/houseClock)
   const [hhmm, setHhmm] = useState(booking.hhmm);
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);

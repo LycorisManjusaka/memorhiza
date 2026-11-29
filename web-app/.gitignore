@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# launcher <-> UPDATE.bat restart handshake (scripts/restart-server.ps1)
+/.launcher-port
+/.restart-requested

@@ -33,6 +33,8 @@ REM Open the browser once the dev server is actually answering on :3000.
 REM Runs detached so it can poll while `npm run dev` holds this window.
 REM Polls for up to ~90s; if the server never comes up, it just gives up
 REM silently rather than opening a browser tab pointed at nothing.
+REM Not on a restart asked for by UPDATE.bat - the tab is already open.
+if defined MEMORHIZA_RESTARTED goto :serve
 echo Memorhiza is starting - your browser will open when the server is ready.
 start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$url='http://localhost:3000/';" ^
@@ -40,5 +42,15 @@ start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  try { Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2 | Out-Null; Start-Process $url; break }" ^
   "  catch { Start-Sleep -Seconds 1 } }"
 
-npm run dev -- -p 3000
+:serve
+REM Restart on request (UPDATE.bat -> web-app\scripts\restart-server.ps1):
+REM .launcher-port says "this launcher starts itself again, and on this port";
+REM when the server ends and .restart-requested is there, this file runs again
+REM from the top. Both halves sit on ONE line on purpose: cmd reads a .bat from
+REM disk as it goes, a pull may have rewritten this file meanwhile, and a line
+REM already read is safe from that. Ended any other way (Ctrl+C, a crash), the
+REM file is absent and the window stays open on "pause" as before.
+if exist ".restart-requested" del ".restart-requested"
+>".launcher-port" echo 3000
+call npm run dev -- -p 3000 & if exist ".restart-requested" (del ".restart-requested" & set "MEMORHIZA_RESTARTED=1" & "%~f0")
 pause

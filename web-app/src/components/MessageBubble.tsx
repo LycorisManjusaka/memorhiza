@@ -19,6 +19,8 @@ import {
   type TextAttachment,
 } from '@/lib/attachmentText';
 import { useT } from '@/lib/i18n';
+import { houseOpts } from '@/lib/houseClock';
+import { useHouseTimeZone } from '@/lib/useHouseClock';
 import { useDevice } from './DeviceProvider';
 import ClickTip from './ClickTip';
 import { applySinkId } from '@/lib/audioSink';
@@ -171,6 +173,7 @@ const MarkdownBody = React.memo(function MarkdownBody(
 
 function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAttachment, onToggleThinking, reuseThinking = false, onRerun, onContinue, onAudioStateChange, onSpeakingChange, onTtsStatus, globalSettings, folders, folderName, isVRChatMode, deliveryCtx, isPastMessage = false, isOriginal = true, isFirstOriginal = false, onSetFirstOriginal, onCopyLink, linkCopied = false, onAnchor, anchorBusy = false }: any) {
   const t = useT();
+  const houseZone = useHouseTimeZone(); // screen times follow the server process clock (lib/houseClock)
   const { isMobile } = useDevice();
   const isUser = msg.role === 'user';
   const [isEditing, setIsEditing] = useState(false);
@@ -1507,7 +1510,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
             (see markdownLogic.ts); rendering them would print "Invalid Date".
             Showing nothing is correct: the time is genuinely unknown. */}
         {typeof msg.timestamp === 'number' && msg.timestamp > 0 && (
-          <span>{new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', hour12: false }).format(new Date(msg.timestamp))}</span>
+          <span title={houseZone}>{new Intl.DateTimeFormat(undefined, houseOpts({ dateStyle: 'short', timeStyle: 'short', hour12: false })).format(new Date(msg.timestamp))}</span>
         )}
         {displayTokens > 0 && (
           <span className="bg-muted px-2 py-0.5 rounded-full">{t('bubble.tokens').replace('{n}', String(displayTokens))}</span>
@@ -1933,7 +1936,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                       </span>
                       {c.at && (
                         <span className="text-[10px] text-muted-foreground ml-auto shrink-0">
-                          {new Date(c.at).toLocaleTimeString()}
+                          {new Date(c.at).toLocaleTimeString([], houseOpts())}
                         </span>
                       )}
                     </summary>
@@ -2237,7 +2240,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                     </span>
                     {c.at && (
                       <span className="text-[10px] text-muted-foreground ml-auto shrink-0">
-                        {new Date(c.at).toLocaleTimeString()}
+                        {new Date(c.at).toLocaleTimeString([], houseOpts())}
                       </span>
                     )}
                   </div>

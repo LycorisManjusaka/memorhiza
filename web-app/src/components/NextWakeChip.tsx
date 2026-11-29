@@ -10,6 +10,8 @@
 import { useEffect, useState } from 'react';
 import { AlarmClock, Hourglass } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { houseWhen } from '@/lib/houseClock';
+import { useHouseTimeZone } from '@/lib/useHouseClock';
 
 type Slot = { at: number; hhmm: string };
 type NextWake = { next: (Slot & { kind: 'admin' | 'self' }) | null; admin: Slot | null; self: Slot | null };
@@ -19,16 +21,14 @@ type Gap = { minGapMin: number; readyAt: number };
 /** Same refresh pace as Preferences → Runner. */
 const REFRESH_MS = 30_000;
 
+/** On the house clock - the one a booked HH:MM is read on (lib/houseClock). */
 function when(at: number): string {
-  const d = new Date(at);
-  const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const today = new Date();
-  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
-  return sameDay ? hhmm : `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
+  return houseWhen(at);
 }
 
 export default function NextWakeChip({ folderName }: { folderName: string }) {
   const t = useT();
+  useHouseTimeZone(); // re-render when the house clock is known (lib/houseClock)
   const [data, setData] = useState<NextWake | null>(null);
   const [gap, setGap] = useState<Gap | null>(null);
   const [now, setNow] = useState(() => Date.now());
