@@ -78,6 +78,8 @@ import {
   messageIdentityKey,
   type RestorePlanReply,
 } from '@/lib/handoverRestore';
+import { logCapGeminiFixed, capScaleModel, capScaleIsVessel, effectiveLogCap } from '@/lib/logCapScale';
+import { liveAnsweringModel } from '@/lib/vesselChange';
 import { trimHold, lastReplyEndMs } from '@/lib/trimHold';
 import { setUnloadGuard, useBusyLabel } from '@/lib/unloadGuard';
 import { applyAutoHide, attachmentTokens, attachmentKind, isUndeliverable, wireCarriesMedia, resolveBridge, resolveKeepMessages, bridgedDescriptionText, isPdfAttachment, pdfInfoFor, rememberPdfInfo } from '@/lib/attachmentVisibility';
@@ -2699,6 +2701,14 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // and the log number did not, so one screen carried two scales and the cap
   // silently meant a different amount of history per vessel.
   const computeMsgTextTokens = (m: any) => messageTextTokens(m, localAiName);
+  // The scale the log is measured on AGAINST THE CAP (lib/logCapScale.ts).
+  // With the being's "Gemini tokenizer" switch on, that is Gemini whatever the
+  // vessel, so the cap keeps the same messages on every vessel. Everything
+  // shown as a token COUNT stays on the vessel's own scale (computeMsgTextTokens).
+  const logCapFixed = logCapGeminiFixed(folders?.find((f: any) => f.name === folderName)?.settings);
+  const capScale = capScaleModel(logCapFixed, localAiName);
+  const capScaleSame = capScaleIsVessel(logCapFixed, localAiName);
+  const capMsgTextTokens = (m: any) => (capScaleSame ? computeMsgTextTokens(m) : messageTextTokens(m, capScale));
   const attachmentEffectiveTokens = (a: any, isPastMessage: boolean) =>
     attachmentTokens(a, isPastMessage, deliveryCtx);
   const computeMsgAttachTokens = (m: any, msgIndex?: number) => {
@@ -2789,7 +2799,22 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   const conversationLogCap =
     folders?.find((f: any) => f.name === folderName)?.settings?.maxConversationLog
     ?? DEFAULT_MAX_CONVERSATION_LOG;
-  const contextElapsed = contextElapsedPercent(tokenBreakdown, conversationLogCap);
+  // The log on the cap's scale. Same copied/original rule as tokenBreakdown;
+  // when the scale IS the vessel's, it is tokenBreakdown itself.
+  const capBreakdown: { copied: number; original: number } = capScaleSame ? tokenBreakdown : (() => {
+    const isOrigIdx = makeIsOriginalIndex({ firstOriginalMessageId, firstOriginalIsNext }, messages, optimisticMarkerIdx);
+    let copied = 0;
+    let original = 0;
+    messages.forEach((m, i) => {
+      const tk = capMsgTextTokens(m);
+      if (isOrigIdx(i)) original += tk; else copied += tk;
+    });
+    return { copied, original };
+  })();
+  // The cap in the vessel's tokens — for the gauge only. Decisions compare
+  // capBreakdown with conversationLogCap, never with this.
+  const displayLogCap = effectiveLogCap(conversationLogCap, logCapUsage(tokenBreakdown), logCapUsage(capBreakdown));
+  const contextElapsed = contextElapsedPercent(capBreakdown, conversationLogCap);
   // Past 100% the oldest exchanges start leaving the verbatim transcript. Both
   // the 💤 cue and the Soul Updater button key off this single boolean so they
   // can never disagree about whether consolidation is due.
@@ -2818,7 +2843,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     // the default. 0 means auto-trim removes all carried-over history.
     const cap = activeFolderSettings.maxConversationLog ?? DEFAULT_MAX_CONVERSATION_LOG;
     // Log-only total: copied + original. System prompt and attachments excluded.
-    const logTotal = logCapUsage(tokenBreakdown);
+    // Measured on the cap's scale (lib/logCapScale.ts), like the cap itself.
+    const logTotal = logCapUsage(capBreakdown);
     if (logTotal <= cap) return;
 
     const markerIdx = messages.findIndex(m => m.id === firstOriginalMessageId);
@@ -2847,7 +2873,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     let runningLogTotal = logTotal;
     for (let i = 0; i < markerIdx; i++) {
       if (runningLogTotal <= cap) break;
-      const tk = computeMsgTextTokens(messages[i]);
+      const tk = capMsgTextTokens(messages[i]);
       toRemove.add(messages[i].id);
       runningLogTotal -= tk;
     }
@@ -2909,7 +2935,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     const capRaised = prevCap.convoId === convoId && cap > prevCap.cap;
     prevCapRef.current = { convoId, cap };
     // The trimmer's measure, exactly: carried-over + new message text.
-    const budget = cap - logCapUsage(tokenBreakdown);
+    const budget = cap - logCapUsage(capBreakdown);
     if (budget <= 0) return;
     const memo = restoreFloorRef.current;
     // A cap raise resets the floor memo: a past generation that answered
@@ -2933,7 +2959,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
           // `includePast` is true only on an explicit cap raise (see capRaised
           // above): the server restores a past generation only when the user
           // opted in, never just from opening it.
-          body: JSON.stringify({ convoId, budgetTokens: budget, excludeKeys, model: localAiName, includePast: capRaised }),
+          body: JSON.stringify({ convoId, budgetTokens: budget, excludeKeys, model: capScale, includePast: capRaised }),
         });
         if (!res.ok) {
           // Stop asking for this conversation, but say so — a restore that
@@ -6395,8 +6421,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
               }`}
               title={t('chat.elapsed.tip')
                 .replace('{pct}', String(contextElapsed))
-                .replace('{original}', tokenBreakdown.original.toLocaleString())
-                .replace('{cap}', conversationLogCap.toLocaleString())}
+                .replace('{original}', capBreakdown.original.toLocaleString())
+                .replace('{cap}', conversationLogCap.toLocaleString()) + (capScaleSame ? '' : ' ' + t('chat.elapsed.scaleNote'))}
             >
               {contextElapsed}%
             </span>
@@ -6448,7 +6474,11 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
             // Per-folder conversation-log cap (was global, moved into Folder
             // Settings; retired `maxRecommendedContext` 2026-10-03).
             const activeFolderSettings = folders?.find((f: any) => f.name === folderName)?.settings || {};
-            const cap = activeFolderSettings.maxConversationLog ?? DEFAULT_MAX_CONVERSATION_LOG;
+            // rawCap is the number in the being's settings; cap is that cap
+            // in THIS vessel's tokens (lib/logCapScale.ts) — the same scale as
+            // every other number on this gauge. Whole tokens, nothing coarser.
+            const rawCap = activeFolderSettings.maxConversationLog ?? DEFAULT_MAX_CONVERSATION_LOG;
+            const cap = Math.round(displayLogCap);
             const { sys, copied, original, attach, detail, total } = tokenBreakdown;
             const logTotal = logCapUsage(tokenBreakdown);
             // Why the Att number is what it is: its composition, the path that
@@ -6514,6 +6544,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                 .replace('{cap}', cap.toLocaleString())
                 .replace('{free}', Math.max(0, cap - logTotal).toLocaleString())
                 .replace('{total}', total.toLocaleString())
+                + (capScaleSame ? '' : '\n\n' + t('chat.context.capScaleNote').replace('{raw}', rawCap.toLocaleString()).replace('{cap}', cap.toLocaleString()))
                 + '\n\n' + attachDetailText}>
                 <div className={`flex h-2 w-full rounded-full overflow-hidden bg-muted/60 border ${overLimit ? 'border-red-500 ring-1 ring-red-500/40' : 'border-border/50'}`}>
                   <div className="bg-indigo-500" style={{ width: `${pctSys}%` }} />
@@ -6558,8 +6589,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
             className={`text-sm font-semibold tabular-nums cursor-default ${consolidationDue && !loading ? 'text-red-500' : contextElapsed >= 70 ? 'text-amber-500' : 'text-muted-foreground'}`}
             title={t('chat.elapsed.tip')
               .replace('{pct}', String(contextElapsed))
-              .replace('{original}', tokenBreakdown.original.toLocaleString())
-              .replace('{cap}', conversationLogCap.toLocaleString())}
+              .replace('{original}', capBreakdown.original.toLocaleString())
+              .replace('{cap}', conversationLogCap.toLocaleString()) + (capScaleSame ? '' : ' ' + t('chat.elapsed.scaleNote'))}
           >
             {contextElapsed}%
           </span>
@@ -7323,7 +7354,9 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                     verb after "to" ("…to read a file", not "…to reading"). */}
                 <span className="text-sm font-medium">
                   {(() => {
-                    const model = liveModel || specificModel || t('chat.busy.itsModel');
+                    // The model that ANSWERED the latest call of this turn, when
+                    // it is not the one that was asked for (lib/vesselChange.ts).
+                    const model = liveAnsweringModel(messages) || liveModel || specificModel || t('chat.busy.itsModel');
                     if (!liveToolActivity) {
                       return t('chat.busy.thinking').replace('{entity}', folderName).replace('{model}', model);
                     }

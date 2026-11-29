@@ -10,7 +10,7 @@ import { readWakeState, latestActiveConversation, clearBookings } from '@/lib/wa
 import { autoTriggerEnabled, setAutoTrigger } from '@/lib/autoTriggers';
 import { pending, queuedConversations, removePendingItem, readLease, holderIsGone } from '@/lib/turnQueue';
 import { liveTurnToolCount } from '@/lib/turnBus';
-import { logContextElapsedPercent as elapsedOf } from '@/lib/autoHold';
+import { logContextElapsedPercent as elapsedOf, capScaleFamily } from '@/lib/autoHold';
 import { logCapUnlimited } from '@/lib/handoverRestore';
 import {
   canWakeByItself, overviewRow, sortOverview, stoppedWakeSettings,
@@ -50,7 +50,7 @@ export async function wakeOverview(now = Date.now()): Promise<WakeOverviewRow[]>
       family,
       oauth: log?.claudeAuthMode === 'oauth',
       // A 0 cap has no ceiling, so there is no % to show.
-      elapsedPct: log && !logCapUnlimited(f.settings?.maxConversationLog) ? elapsedOf(log, family, f.settings?.maxConversationLog) : null,
+      elapsedPct: log && !logCapUnlimited(f.settings?.maxConversationLog) ? elapsedOf(log, capScaleFamily(f.settings, family), f.settings?.maxConversationLog) : null,
     };
     // A running turn holds the queue lease; a lease whose process is gone is
     // a leftover, not a turn (it is cleared on the next claim).

@@ -17,6 +17,19 @@
 import { makeIsOriginalIndex } from '@/lib/firstOriginal';
 import { messageTextTokens, contextElapsedPercent, DEFAULT_MAX_CONVERSATION_LOG } from '@/lib/handoverRestore';
 import { WAKE_PURPOSE } from '@/lib/wakeSchedule';
+import { capScaleModel, logCapGeminiFixed } from '@/lib/logCapScale';
+
+/**
+ * The family to MEASURE a stored log with when comparing it to the being's
+ * cap: Gemini when the being's "Gemini tokenizer" switch is on (the default),
+ * else the vessel's own (lib/logCapScale.ts). The tab's gauge does the same.
+ */
+export function capScaleFamily(
+  beingSettings: Record<string, unknown> | null | undefined,
+  family: string | null,
+): string | null {
+  return capScaleModel(logCapGeminiFixed(beingSettings), family);
+}
 
 export function autoStopAtFullEnabled(raw: unknown): boolean {
   return raw !== false;
@@ -55,7 +68,7 @@ export function autoTurnsHeldForLog(
   if (!autoStopAtFullEnabled(log.autoStopAtFull)) return false;
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   const family = str(log.aiName) ?? str(beingSettings?.aiName);
-  return autoTurnsHeld(log.autoStopAtFull, logContextElapsedPercent(log, family, beingSettings?.maxConversationLog));
+  return autoTurnsHeld(log.autoStopAtFull, logContextElapsedPercent(log, capScaleFamily(beingSettings, family), beingSettings?.maxConversationLog));
 }
 
 /** A queued item that is a wake (not ζ, which shares `kind: 'system'`). */

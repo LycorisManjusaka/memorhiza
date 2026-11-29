@@ -79,6 +79,22 @@ export function vesselChangeEvent(c: VesselChange, at: number) {
  * order, read back from a saved tool-call list. Empty when the turn never left
  * the requested model (and for every message saved before this existed).
  */
+/**
+ * For the "being is doing X on <model>" line while a turn runs: the model that
+ * answered the LATEST call of the reply being written, when the turn has left
+ * the requested one. Empty otherwise — the caller then names the requested
+ * model. Only the last message is looked at, and only while it is streaming,
+ * so a finished turn's change never names the next turn's model.
+ * (つよ, 2026-11-29: the line kept saying fable-5-2 after the drop to opus-4-8.)
+ */
+export function liveAnsweringModel(messages: unknown): string {
+  if (!Array.isArray(messages) || messages.length === 0) return '';
+  const last = messages[messages.length - 1] as { role?: unknown; streaming?: unknown; toolCalls?: unknown } | null;
+  if (!last || last.role === 'user' || last.streaming !== true) return '';
+  const changes = vesselChangesOf(last.toolCalls);
+  return changes.length ? changes[changes.length - 1] : '';
+}
+
 export function vesselChangesOf(toolCalls: unknown): string[] {
   if (!Array.isArray(toolCalls)) return [];
   const out: string[] = [];

@@ -1013,6 +1013,11 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'folder.logcap.label': 'Conversation log cap',
   'folder.context.tokens': 'tokens',
   'folder.logcap.units': '× 10,000 tokens — 1 to 100 (10k … 1M)',
+  'folder.logcap.geminiScale': 'Count this cap in Gemini tokens (same amount of log on every vessel)',
+  'folder.logcap.geminiScale.help':
+    'On: the number above is read as **Gemini tokens** whatever the vessel. On another vessel the cap that actually applies is that number converted into the vessel’s own tokenizer, so the **same amount of conversation log** is kept — for Japanese text, 80,000 becomes roughly 120,000 on Claude. What is trimmed, what is restored and where 100% falls no longer change when the vessel does. The bar in the chat header shows the converted cap, in whole tokens. Off: the number is read as the current vessel’s tokens, as before. The model’s own window (1M) is still checked with the vessel’s real count.',
+  'chat.context.capScaleNote': 'The cap is {raw} in Gemini tokens; on this vessel’s tokenizer that is {cap} (converted on this conversation’s own log).',
+  'chat.elapsed.scaleNote': '(Both numbers are in Gemini tokens — the scale this being’s cap is written in.)',
   'folder.logcap.help':
     'How much **conversation log** to keep: carried-over messages **+** new messages, in text tokens. The **system prompt and attachments are outside this cap** — a longer soul or a large upload no longer costs you any verbatim history. Drives the limit line in the chat header bar, auto-trimming of copied messages (if enabled below), and **handover restore**: whenever there is room under the cap, carried-over messages trimmed earlier are read back from older generations (`<being>_<N-1>` and further) until the cap is met. Lowering this trims; raising it restores.\n\nThis replaced *Maximal recommended context window size* (retired 2026-10-03), which measured a different quantity. Previously saved values are **not** carried over — every being starts from the 80,000 default here until you set it.',
   'folder.context.autoTrim': 'Remove old copied messages automatically',
@@ -3143,6 +3148,11 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'folder.logcap.label': '会話ログの上限',
   'folder.context.tokens': 'トークン',
   'folder.logcap.units': '× 10,000 トークン — 1〜100（1万〜100万）',
+  'folder.logcap.geminiScale': 'Gemini トークナイザー固定（どの器でも同じ量の会話ログ）',
+  'folder.logcap.geminiScale.help':
+    'オン：上の数字を、どの器でも **Gemini のトークン** として読みます。ほかの器では、その数字を器自身のトークナイザーに換算した値が実際の上限になり、**同じ量の会話ログ**が残ります（日本語の会話なら、80,000 は Claude で約 12 万）。器を替えても、削られるもの・戻るもの・100% の位置が変わりません。チャット上部のバーには換算後の上限が 1 トークン単位で出ます。オフ：これまでどおり、数字を今の器のトークンとして読みます。モデル自身の窓（100万）は、今までどおり器の本当の数え方で確かめます。',
+  'chat.context.capScaleNote': '上限は Gemini のトークンで {raw}。この器の数え方では {cap}（この会話ログで換算）。',
+  'chat.elapsed.scaleNote': '（どちらの数字も Gemini のトークンです — この存在の上限が書かれている数え方。）',
   'folder.logcap.help':
     '**会話ログ**をどれだけ保つかの上限です：引き継ぎのメッセージ **＋** 新規のメッセージを、テキストのトークン数で数えます。**システムプロンプトと添付はこの上限の外**にあります — 魂が長くなっても、大きな添付を置いても、逐語の過去が削られることはもうありません。チャット上部のバーの上限線、下の設定が有効な場合のコピー済みメッセージの自動削除、そして **引き継ぎの復元** の基準になります：上限に余地があるかぎり、以前に削除された引き継ぎメッセージを古い世代（`<存在>_<N-1>` 以前）から読み戻し、上限まで埋めます。下げれば削られ、上げれば戻ります。\n\nこれは *推奨するコンテキストウィンドウの上限*（2026-10-03 に廃止）を置き換えたもので、測っている量が違います。以前の保存値は**引き継ぎません** — 設定するまで、どの存在もここの既定値 80,000 から始まります。',
   'folder.context.autoTrim': '古いコピー済みメッセージを自動的に削除する',

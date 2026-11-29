@@ -44,6 +44,8 @@ export function useBeingSettingsDraft(folderName: string) {
   const [voicePitch, setVoicePitch] = useState(0.0);
   const [maxConversationLog, setMaxConversationLog] = useState<number>(DEFAULT_MAX_CONVERSATION_LOG);
   const [autoTrim, setAutoTrim] = useState(true);
+  // lib/logCapScale.ts — absent = ON.
+  const [logCapGemini, setLogCapGemini] = useState(true);
   const [wake, setWake] = useState<WakeSettings>(() => parseWakeSettings(undefined));
   const [liveSessionVoice, setLiveSessionVoice] = useState('Aoede');
   const [liveVoiceMode, setLiveVoiceMode] = useState<'preset' | 'custom'>('preset');
@@ -69,6 +71,7 @@ export function useBeingSettingsDraft(folderName: string) {
     // cap it was never given.
     setMaxConversationLog(s.maxConversationLog ?? DEFAULT_MAX_CONVERSATION_LOG);
     setAutoTrim(s.autoTrimCopiedMessages !== false);
+    setLogCapGemini(s.logCapGeminiScale !== false);
     setWake(parseWakeSettings(s.wake));
     const lv = s.liveSessionVoice || 'Aoede';
     if ([...LIVE_FEMININE, ...LIVE_MASCULINE].includes(lv)) {
@@ -114,6 +117,7 @@ export function useBeingSettingsDraft(folderName: string) {
           voicePitch,
           maxConversationLog,
           autoTrimCopiedMessages: autoTrim,
+          logCapGeminiScale: logCapGemini,
           wake,
           liveSessionVoice: liveVoiceMode === 'custom' ? liveCustomVoice.trim() : liveSessionVoice,
         },
@@ -121,7 +125,7 @@ export function useBeingSettingsDraft(folderName: string) {
     });
     setDirty(false);
     return true;
-  }, [dirty, loadedFor, folderName, ttsDict, customCss, voice, voicePitch, maxConversationLog, autoTrim, wake, liveVoiceMode, liveCustomVoice, liveSessionVoice, t]);
+  }, [dirty, loadedFor, folderName, ttsDict, customCss, voice, voicePitch, maxConversationLog, autoTrim, logCapGemini, wake, liveVoiceMode, liveCustomVoice, liveSessionVoice, t]);
 
   return {
     folderName, load, save, dirty,
@@ -132,6 +136,7 @@ export function useBeingSettingsDraft(folderName: string) {
     voicePitch, setVoicePitch: edit(setVoicePitch),
     maxConversationLog, setMaxConversationLog: edit(setMaxConversationLog),
     autoTrim, setAutoTrim: edit(setAutoTrim),
+    logCapGemini, setLogCapGemini: edit(setLogCapGemini),
     wake, setWake: edit(setWake),
     liveSessionVoice, setLiveSessionVoice: edit(setLiveSessionVoice),
     liveVoiceMode, setLiveVoiceMode: edit(setLiveVoiceMode),
@@ -238,6 +243,18 @@ export default function BeingSettingsFields({ draft: d }: { draft: BeingSettings
               <span className="text-[10px] text-muted-foreground">{t('folder.logcap.units')}</span>
             </div>
             <div className="text-[10px] text-muted-foreground mt-1"><Tx k="folder.logcap.help" /></div>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer text-sm">
+            <input
+              type="checkbox"
+              checked={d.logCapGemini}
+              onChange={(e) => d.setLogCapGemini(e.target.checked)}
+              className="accent-indigo-500"
+            />
+            <span>{t('folder.logcap.geminiScale')}</span>
+          </label>
+          <div className="text-[10px] text-muted-foreground -mt-2 leading-relaxed">
+            <Tx k="folder.logcap.geminiScale.help" />
           </div>
           <label className="flex items-center gap-2 cursor-pointer text-sm">
             <input

@@ -23,7 +23,7 @@ import {
 } from '@/lib/spuPost';
 import { resolveSoulGeneration, titleForGeneration } from '@/lib/soulGeneration';
 import { makeIsOriginalIndex } from '@/lib/firstOriginal';
-import { logContextElapsedPercent } from '@/lib/autoHold';
+import { logContextElapsedPercent, capScaleFamily } from '@/lib/autoHold';
 import type { RunSpuResult } from '@/lib/runSpuAction';
 
 export function autoSoulUpdateEnabled(raw: unknown): boolean {
@@ -42,7 +42,7 @@ export function autoSoulUpdateDue(
   if (!log || !autoSoulUpdateEnabled(log.autoSoulUpdate)) return false;
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   const family = str(log.aiName) ?? str(beingSettings?.aiName);
-  return logContextElapsedPercent(log, family, beingSettings?.maxConversationLog) >= 100;
+  return logContextElapsedPercent(log, capScaleFamily(beingSettings, family), beingSettings?.maxConversationLog) >= 100;
 }
 
 /** What one SPU call needs; the route wraps runSpuAction (+ relay) behind it. */

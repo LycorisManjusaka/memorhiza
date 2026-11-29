@@ -1,6 +1,7 @@
 "use client";
 
 import { createPortal } from 'react-dom';
+import { capScaleModel, logCapGeminiFixed } from '@/lib/logCapScale';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PlusCircle, MessageSquare, Settings, Trash2, MoreVertical, Copy, Pencil, UserRoundPlus, Edit2, Palette, Upload, History, ArrowDown, ArrowUp, Eye, EyeOff, HelpCircle, X, Mail, BarChart3, FlaskConical } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -514,6 +515,9 @@ export default function Sidebar({
       // parts it produces — and nothing on screen says which scale was used.
       const tokenModel = beingVesselFamily(conversations, activeFolder.name, currentConvoId);
       const logCap = activeFolder.settings?.maxConversationLog ?? DEFAULT_MAX_CONVERSATION_LOG;
+      // The split is sized against the cap, so it is measured on the cap's
+      // scale (lib/logCapScale.ts) — Gemini when the being's switch is on.
+      const splitModel = capScaleModel(logCapGeminiFixed(activeFolder.settings), tokenModel);
 
       // ── Phase 1: parse and PLAN. Nothing is written in this pass. ─────────
       // Splitting and dialect detection both change what the import produces,
@@ -604,14 +608,14 @@ export default function Sidebar({
           // screen is the 2026-10-12 bug: the cap read stored numbers while
           // the bar recomputed, and the two disagreed. The exact counter still
           // runs below for the per-message display values.
-          const parts = planSplitByTokens(parsed, logCap, (m) => messageTextTokens(m, tokenModel));
+          const parts = planSplitByTokens(parsed, logCap, (m) => messageTextTokens(m, splitModel));
           plans.push({
             fileName: file.name,
             title,
             dialect,
             parts,
             messages: parsed.length,
-            tokens: parsed.reduce((a, m) => a + messageTextTokens(m, tokenModel), 0),
+            tokens: parsed.reduce((a, m) => a + messageTextTokens(m, splitModel), 0),
             notes: extraNotes,
           });
         } catch (err: any) {
