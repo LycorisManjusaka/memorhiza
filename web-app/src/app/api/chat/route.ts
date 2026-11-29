@@ -375,6 +375,7 @@ import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
+import { readSenses, readSensesDescription, readMediaForTool, READ_MEDIA_MAX_BYTES } from '@/lib/readToolMedia';
 
 // Anthropic rejects any image whose longest edge exceeds 2000px on many-image
 // requests, and internally downscales anything over ~1568px for token counting
@@ -3574,7 +3575,7 @@ async function streamViaAnthropicCompat(args: {
   const tools: any[] = [];
   if (toolUseEnabled) {
     tools.push(
-      { name: 'Read', description: `${I.toolReadDesc} ${pathRule}`, input_schema: { type: 'object', properties: { path: { type: 'string', description: pathDesc } }, required: ['path'] } },
+      { name: 'Read', description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(provider === 'mimo' ? ['image', 'video', 'audio'] : ['image']), model))} ${pathRule}`, input_schema: { type: 'object', properties: { path: { type: 'string', description: pathDesc } }, required: ['path'] } },
     );
     // Read-only mode (SPU agents): Write/Edit are withheld even though
     // toolUseEnabled is on — the desk is reference-only to these agents.
@@ -4067,6 +4068,7 @@ async function streamViaAnthropicCompat(args: {
           // Append the assistant turn and execute each tool.
           currentMessages.push({ role: 'assistant', content: assistantBlocks });
           const toolResultBlocks: any[] = [];
+          const readMediaSiblings: any[] = [];
           for (const tu of toolUses) {
             // A tool call already returned by the model must NOT execute after
             // Stop — this is where the ghost mouse/keyboard input came from.
@@ -4078,7 +4080,26 @@ async function streamViaAnthropicCompat(args: {
             try {
               if (tu.name === 'Read') {
                 const p = String(tu.input?.path || '');
-                if (isImageFilename(p)) {
+                const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(provider === 'mimo' ? ['image', 'video', 'audio'] : ['image']), model), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }));
+                if (rm) {
+                  // Audio / video / PDF (lib/readToolMedia.ts). MiMo's audio and
+                  // video blocks go AFTER the tool results, as siblings in the
+                  // same user message (tool_result blocks must come first).
+                  if (rm.kind === 'error') resultContent = `Error: ${rm.text}`;
+                  else if (rm.kind === 'notice') resultContent = rm.text;
+                  else if (rm.kind === 'media') {
+                    resultContent = `${rm.text} It is placed after the tool results.`;
+                    readMediaSiblings.push(
+                      { type: 'text', text: `<attached_file name="${p.replace(/["<>]/g, '')}" type="${rm.mimeType}" />` },
+                      { type: rm.media, source: { type: 'base64', media_type: rm.mimeType, data: rm.base64 } },
+                    );
+                  } else {
+                    resultContent = [
+                      { type: 'text', text: rm.text },
+                      ...rm.images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: im.base64 } })),
+                    ];
+                  }
+                } else if (isImageFilename(p)) {
                   const bin = await readWorkspaceFileBinary(folderName, p, { fullAccess: agentFullSystemAccess });
                   if (!bin) {
                     resultContent = `Error: image not found or path outside workspace: ${p}`;
@@ -4276,6 +4297,7 @@ async function streamViaAnthropicCompat(args: {
             await emitToolResult(enqueue, tu.name, resultContent);
             if (actLabel) enqueue({ type: 'tool_activity', tool: null });
           }
+          toolResultBlocks.push(...readMediaSiblings);
           const injected = drainInjections(injectTurnId);
           if (injected.texts.length || injected.media.length) {
             // Anthropic-shaped wire: `image` is in the published spec, and MiMo
@@ -6087,7 +6109,7 @@ export async function POST(req: Request) {
         // and refuse paths escaping it (symlink-checked).
         claudeTools.push({
           name: 'Read',
-          description: `${I.toolReadDesc} ${pathRule}`,
+          description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image']), claudeModel))} ${pathRule}`,
           input_schema: {
             type: 'object',
             properties: { path: { type: 'string', description: pathDesc } },
@@ -6690,7 +6712,18 @@ export async function POST(req: Request) {
                 try {
                   if (tu.name === 'Read') {
                     const p = String(tu.input?.path || '');
-                    if (isImageFilename(p)) {
+                    const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(['image']), claudeModel), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }));
+                    if (rm) {
+                      // PDF (lib/readToolMedia.ts). Audio and video have no block
+                      // on this wire, so they come back as the one-line notice.
+                      if (rm.kind === 'error') resultContent = `Error: ${rm.text}`;
+                      else if (rm.kind === 'pdf') {
+                        resultContent = [
+                          { type: 'text', text: rm.text },
+                          ...rm.images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: im.base64 } })),
+                        ];
+                      } else resultContent = rm.text;
+                    } else if (isImageFilename(p)) {
                       const bin = await readWorkspaceFileBinary(folderName, p, { fullAccess: agentFullSystemAccess });
                       if (!bin) {
                         resultContent = `Error: image not found or path outside workspace: ${p}`;
@@ -7146,7 +7179,7 @@ export async function POST(req: Request) {
         const fileFunctionDeclarations: any[] = [
             {
               name: 'Read',
-              description: `${I.toolReadDesc} ${pathRule}`,
+              description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), (specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash')))} ${pathRule}`,
               parameters: {
                 type: 'OBJECT',
                 properties: {
@@ -7849,7 +7882,20 @@ export async function POST(req: Request) {
                   try {
                     if (fc.name === 'Read') {
                       const p = String(fc.args?.path || '');
-                      if (isImageFilename(p)) {
+                      const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), geminiModelId), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }));
+                      if (rm) {
+                        // Audio / video / PDF (lib/readToolMedia.ts). inlineData
+                        // carries any mime, the same part a Read image uses.
+                        if (rm.kind === 'error') result = { error: rm.text };
+                        else if (rm.kind === 'notice') result = { content: rm.text };
+                        else if (rm.kind === 'media') {
+                          result = { ok: true, filename: p, mimeType: rm.mimeType, bytes: rm.bytes };
+                          extraInlineParts.push({ inlineData: { mimeType: rm.mimeType, data: rm.base64 } });
+                        } else {
+                          result = { content: rm.text };
+                          for (const im of rm.images) extraInlineParts.push({ inlineData: { mimeType: 'image/jpeg', data: im.base64 } });
+                        }
+                      } else if (isImageFilename(p)) {
                         const bin = await readWorkspaceFileBinary(folderName, p, { fullAccess: agentFullSystemAccess });
                         if (!bin) {
                           result = { error: `image not found or path outside workspace: ${p}` };
@@ -8810,7 +8856,7 @@ export async function POST(req: Request) {
           type: 'function',
           function: {
             name: 'Read',
-            description: `${I.toolReadDesc} ${pathRule}`,
+            description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(isLocal ? ['image'] : ['image', 'audio', 'video']), localModel, { visionOverride: isLocal ? localModelVisionCapable : undefined, eyesBridged: useEyesHere }), (isMinimax ? WIRE_IMAGE_MAX_BYTES : READ_MEDIA_MAX_BYTES))} ${pathRule}`,
             parameters: {
               type: 'object',
               properties: { path: { type: 'string', description: pathDesc } },
@@ -10395,6 +10441,8 @@ export async function POST(req: Request) {
                 // (tool result text + follow-up user message with the image)
                 // is the standard workaround.
                 const pendingImageInjects: { name: string; dataUrl: string }[] = [];
+                // Audio / video a Read returned this round (lib/readToolMedia.ts).
+                const pendingMediaInjects: any[] = [];
                 for (const tc of toolCalls) {
                   // A tool call already returned by the model must NOT execute
                   // after Stop — this is where ghost mouse/keyboard input came from.
@@ -10410,7 +10458,20 @@ export async function POST(req: Request) {
                   try {
                     if (tc.name === 'Read') {
                       const p = String(parsed.path || '');
-                      if (isImageFilename(p)) {
+                      const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(isLocal ? ['image'] : ['image', 'audio', 'video']), localModel, { visionOverride: isLocal ? localModelVisionCapable : undefined, eyesBridged: useEyesHere }), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: (isMinimax ? WIRE_IMAGE_MAX_BYTES : READ_MEDIA_MAX_BYTES) });
+                      if (rm) {
+                        // Audio / video / PDF (lib/readToolMedia.ts). Bytes ride in
+                        // the follow-up user message, like a Read image does here.
+                        if (rm.kind === 'error') resultText = `Error: ${rm.text}`;
+                        else if (rm.kind === 'notice') resultText = rm.text;
+                        else if (rm.kind === 'media') {
+                          resultText = `${rm.text} It is in the next user message.`;
+                          pendingMediaInjects.push({ ref: '', name: p, mimeType: rm.mimeType, size: rm.bytes, kind: rm.media, base64: rm.base64 });
+                        } else {
+                          resultText = rm.text;
+                          for (const im of rm.images) pendingImageInjects.push({ name: `${p} (page ${im.page})`, dataUrl: `data:image/jpeg;base64,${im.base64}` });
+                        }
+                      } else if (isImageFilename(p)) {
                         const bin = await readWorkspaceFileBinary(folderName, p, { fullAccess: agentFullSystemAccess });
                         if (!bin) {
                           resultText = `Error: image not found or path outside workspace: ${p}`;
@@ -10847,6 +10908,11 @@ export async function POST(req: Request) {
                     parts.push({ type: 'image_url', image_url: { url } });
                   }
                   msgs = [...msgs, { role: 'user', content: parts }];
+                }
+                if (pendingMediaInjects.length > 0) {
+                  // Same parts the mid-turn interjection path already ships
+                  // (input_audio / video_url), so no new wire shape is invented.
+                  msgs = [...msgs, { role: 'user', content: openaiInjectParts(pendingMediaInjects, { rawBase64Audio: isBytedance }) }];
                 }
 
                 // Mid-turn partner interjection: append as a user message after

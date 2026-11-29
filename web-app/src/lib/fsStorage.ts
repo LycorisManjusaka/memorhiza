@@ -511,7 +511,7 @@ export async function readWorkspaceFileForTool(folderName: string, relPath: stri
   const { looksLikeText, SNIFF_BYTES } = await import('./textSniff');
   if (looksLikeText(buf.subarray(0, SNIFF_BYTES))) return buf.toString('utf-8');
   const ext = path.extname(relPath).toLowerCase() || '(no extension)';
-  return `"${relPath}" is not a text file (${ext}, ${buf.length} bytes), so Read does not return its bytes. Read returns text files and images (.png .jpg .jpeg .gif .webp .bmp).`;
+  return `"${relPath}" is not a text file (${ext}, ${buf.length} bytes), so Read does not return its bytes. Read returns text files, images (.png .jpg .jpeg .gif .webp .bmp), PDFs, and audio or video when the model running the turn takes them.`;
 }
 
 // Image / binary read. Returns null if the path is invalid or the file is unreadable.

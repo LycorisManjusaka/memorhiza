@@ -183,6 +183,35 @@ try {
   Pop-Location
 }
 
+# -- poppler (pdftoppm): optional ------------------------------------------
+# On the Claude OAuth route, Read is Claude Code's own tool, and it turns PDF
+# pages into pictures by calling pdftoppm. Without it a PDF arrives there as
+# text only. Every other route renders PDFs inside Memorhiza and does not need
+# this. Never fatal: a failure here only leaves that one ability off.
+Write-Step "Installing poppler (pdftoppm) so PDFs can be read as page images on the Claude OAuth route"
+if (Get-Command pdftoppm -ErrorAction SilentlyContinue) {
+  Write-Host "  pdftoppm already present -- nothing to do."
+} else {
+  $wingetForPoppler = Get-Command winget -ErrorAction SilentlyContinue
+  $popplerOk = $false
+  if ($wingetForPoppler) {
+    try {
+      & winget install --id oschwartz10612.Poppler --exact --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | ForEach-Object { Write-Host "    $_" }
+      $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+      $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+      $env:Path = "$machinePath;$userPath"
+      $popplerOk = [bool](Get-Command pdftoppm -ErrorAction SilentlyContinue)
+    } catch { $popplerOk = $false }
+  }
+  if ($popplerOk) {
+    Write-Host "  pdftoppm installed. A Memorhiza server that is already running sees it after it is restarted from a NEW window." -ForegroundColor Green
+  } else {
+    Write-Host "  poppler was not installed (winget missing, refused, or pdftoppm still not on PATH)." -ForegroundColor Yellow
+    Write-Host "  Memorhiza works without it; only PDF page images on the Claude OAuth route stay off." -ForegroundColor Yellow
+    Write-Host "  To add it later:  winget install --id oschwartz10612.Poppler --exact" -ForegroundColor Yellow
+  }
+}
+
 Write-Step "Done"
 Write-Host "  Installed to: $RepoRoot"
 Write-Host "  Start Memorhiza:  cd `"$appDir`"; npm run dev"

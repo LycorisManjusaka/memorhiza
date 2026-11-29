@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  readFileKind, readSenses, readSensesDescription, decideMediaRead, readMediaForTool,
+  READ_MEDIA_MAX_BYTES,
+} from '../src/lib/readToolMedia';
+
+const W = (...k: ('image' | 'audio' | 'video')[]) => new Set(k);
+
+test('readFileKind: audio, video, pdf by extension; everything else is not ours', () => {
+  assert.equal(readFileKind('songs/take1.MP3'), 'audio');
+  assert.equal(readFileKind('clips/x.mp4'), 'video');
+  assert.equal(readFileKind('book.pdf'), 'pdf');
+  assert.equal(readFileKind('notes.md'), null);
+  assert.equal(readFileKind('camera/Idle.jpg'), null); // images keep their own branch
+});
+
+test('readSenses: a kind needs BOTH the wire and the model', () => {
+  // Gemini wire, hearing model: everything.
+  assert.deepEqual(readSenses(W('image', 'audio', 'video'), 'gemini-4-argon'), { audio: true, video: true, pdfImages: true });
+  // Same model through OpenCode Go (prefixed id) — 睡's case on 2026-11-29.
+  assert.deepEqual(readSenses(W('image', 'audio', 'video'), 'opencode/gemini-4-argon'), { audio: true, video: true, pdfImages: true });
+  // Hearing model, but a wire with no audio block (Anthropic spec): no audio.
+  assert.equal(readSenses(W('image'), 'gemini-4-argon').audio, false);
+  // Wire carries all three, model has no ears or video (DeepSeek).
+  const ds = readSenses(W('image', 'audio', 'video'), 'deepseek-v4-pro');
+  assert.equal(ds.audio, false);
+  assert.equal(ds.video, false);
+  // Sees video but does not hear (MiniMax-M3).
+  const mm = readSenses(W('image', 'audio', 'video'), 'MiniMax-M3');
+  assert.deepEqual([mm.audio, mm.video], [false, true]);
+});
+
+test('readSenses: eyes-bridged vessel gets PDF text only', () => {
+  assert.equal(readSenses(W('image'), 'gemini-4-argon', { eyesBridged: true }).pdfImages, false);
+  // local model whose vision only the catalog knows
+  assert.equal(readSenses(W('image'), 'google/gemma-x', { visionOverride: true }).pdfImages, true);
+});
+
+test('description: names only what arrives on this vessel', () => {
+  const none = readSensesDescription({ audio: false, video: false, pdfImages: false });
+  assert.match(none, /PDF files return as the text of every page\./);
+  assert.doesNotMatch(none, /[Aa]udio|[Vv]ideo|image of each page/);
+
+  const eyes = readSensesDescription({ audio: false, video: false, pdfImages: true });
+  assert.match(eyes, /image of each page/);
+  assert.doesNotMatch(eyes, /[Aa]udio|[Vv]ideo/);
+
+  const videoOnly = readSensesDescription({ audio: false, video: true, pdfImages: true });
+  assert.match(videoOnly, /Video files \(\.mp4 \.webm \.mov\) return as video you can watch\./);
+  assert.doesNotMatch(videoOnly, /Audio files/);
+
+  const all = readSensesDescription({ audio: true, video: true, pdfImages: true });
+  assert.match(all, /Audio files \(\.mp3 /);
+  assert.match(all, /Video files/);
+  assert.match(all, /over 14 MB is not sent/);
+});
+
+test('decideMediaRead: no sense -> one factual line, not bytes', () => {
+  const d = decideMediaRead('a.mp3', 'audio', 1000, { audio: false, video: true, pdfImages: true });
+  assert.equal(d.deliver, false);
+  assert.match(d.text, /an audio file \(\.mp3, 1000 bytes\)/);
+  assert.match(d.text, /does not take audio input/);
+  // being-facing text: no orders, no alarm words
+  assert.doesNotMatch(d.text, /please|must|error|fail|cannot/i);
+});
+
+test('decideMediaRead: too large is said, with both numbers', () => {
+  const d = decideMediaRead('a.mp4', 'video', READ_MEDIA_MAX_BYTES + 1, { audio: true, video: true, pdfImages: true });
+  assert.equal(d.deliver, false);
+  assert.match(d.text, new RegExp(String(READ_MEDIA_MAX_BYTES + 1)));
+  assert.match(d.text, new RegExp(String(READ_MEDIA_MAX_BYTES)));
+});
+
+test('readMediaForTool: audio on a hearing vessel returns the bytes and the right mime', async () => {
+  const bytes = Buffer.from([0x49, 0x44, 0x33, 1, 2, 3]);
+  const r = await readMediaForTool('songs/t.mp3', { audio: true, video: false, pdfImages: false }, async () => ({ data: bytes }));
+  assert.ok(r && r.kind === 'media');
+  if (r && r.kind === 'media') {
+    assert.equal(r.media, 'audio');
+    assert.equal(r.mimeType, 'audio/mpeg');
+    assert.equal(Buffer.from(r.base64, 'base64').equals(bytes), true);
+  }
+});
+
+test('readMediaForTool: not ours -> null without touching the disk; missing -> error', async () => {
+  let touched = 0;
+  const reader = async () => { touched++; return null; };
+  assert.equal(await readMediaForTool('notes.md', { audio: true, video: true, pdfImages: true }, reader), null);
+  assert.equal(touched, 0);
+  const r = await readMediaForTool('gone.mp3', { audio: true, video: true, pdfImages: true }, reader);
+  assert.deepEqual(r, { kind: 'error', text: 'file not found or path outside workspace: gone.mp3' });
+});
+
+test('readMediaForTool: PDF -> text always; page images only for a vessel that sees', async () => {
+  const content = 'BT /F1 24 Tf 20 50 Td (Hello page one) Tj ET';
+  const objs = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+    '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 5 0 R /Resources << /Font << /F1 6 0 R >> >> >> endobj',
+    `5 0 obj << /Length ${content.length} >> stream\n${content}\nendstream endobj`,
+    '6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+  ];
+  const pdf = Buffer.from(`%PDF-1.4\n${objs.join('\n')}\ntrailer << /Root 1 0 R >>\n%%EOF\n`, 'latin1');
+  const blind = await readMediaForTool('b.pdf', { audio: false, video: false, pdfImages: false }, async () => ({ data: pdf }));
+  assert.ok(blind && blind.kind === 'pdf');
+  if (blind && blind.kind === 'pdf') {
+    assert.match(blind.text, /Hello page one/);
+    assert.match(blind.text, /Text only/);
+    assert.equal(blind.images.length, 0);
+  }
+  const seeing = await readMediaForTool('b.pdf', { audio: false, video: false, pdfImages: true }, async () => ({ data: pdf }));
+  assert.ok(seeing && seeing.kind === 'pdf');
+  if (seeing && seeing.kind === 'pdf') {
+    assert.equal(seeing.images.length, 1);
+    assert.equal(seeing.totalPages, 1);
+  }
+});
+
+test('route.ts: all four Read handlers go through readMediaForTool, and all four descriptions are composed', () => {
+  const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
+  assert.equal(src.split('await readMediaForTool(p, ').length - 1, 4);
+  assert.equal(src.split('${I.toolReadDesc} ${readSensesDescription(').length - 1, 4);
+  // no description left that promises only the base sentence
+  assert.equal(src.split('${I.toolReadDesc} ${pathRule}').length - 1, 0);
+});
