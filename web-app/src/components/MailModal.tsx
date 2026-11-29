@@ -8,6 +8,9 @@ import {
 } from 'lucide-react';
 import EditableCombo from './EditableCombo';
 import { useT } from '@/lib/i18n';
+import { sentOnClock } from '@/lib/letterTime';
+import { getHouseTimeZone } from '@/lib/houseClock';
+import { useHouseTimeZone } from '@/lib/useHouseClock';
 
 // ── Mail Manager ────────────────────────────────────────────────────────────
 // Human-facing window over local_data/letters/. Opens from the ✉️ header button.
@@ -38,9 +41,17 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 type StateFilter = 'all' | 'unread' | 'read' | 'archived';
 
+// The instant, on the house clock (the server process's zone; the browser's
+// until that is known). A letter from a house on another clock carries another
+// offset in `sent`; printing its characters as-is showed it hours off.
 function when(sent: string): string {
-  return (sent || '').replace('T', ' ').slice(0, 16);
+  return sentOnClock(sent, getHouseTimeZone());
 }
+
+// Rows drawn at first, and added each time the list is scrolled near its end.
+// The whole listing is still held (filters and search run over all of it);
+// only the DOM is paged, so a store of thousands opens as fast as one of fifty.
+const LIST_PAGE = 100;
 
 // "Re: " once, not "Re: Re: Re: ". Matches the common prefixes an entity might
 // already have written for itself, in either language.
@@ -78,6 +89,8 @@ export default function MailModal({
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
   const [who, setWho] = useState('');
   const [q, setQ] = useState('');
+  const [shown, setShown] = useState(LIST_PAGE);
+  useHouseTimeZone(); // re-render when the house clock is known (lib/houseClock)
 
   // Compose
   const [composing, setComposing] = useState(false);
@@ -304,6 +317,9 @@ export default function MailModal({
     });
   }, [letters, stateFilter, who, q]);
 
+  // A new filter starts from the top again.
+  useEffect(() => { setShown(LIST_PAGE); }, [stateFilter, who, q, open]);
+
   // Mail nobody will ever be told about: the recipient has no folder, so the
   // arrival notice can never fire for it. Worth surfacing — this is exactly the
   // case that used to be invisible.
@@ -409,7 +425,15 @@ export default function MailModal({
               placeholder={t('mail.filterPlaceholder')}
               className="border-b border-border bg-background px-3 py-2 text-xs outline-none"
             />
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div
+              className="min-h-0 flex-1 overflow-y-auto"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (shown < filtered.length && el.scrollHeight - el.scrollTop - el.clientHeight < 600) {
+                  setShown((n) => n + LIST_PAGE);
+                }
+              }}
+            >
               {loading && letters.length === 0 && (
                 <div className="flex items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" /> {t('mail.reading')}
@@ -418,7 +442,7 @@ export default function MailModal({
               {!loading && filtered.length === 0 && (
                 <div className="p-6 text-center text-xs text-muted-foreground">{t('mail.noMatch')}</div>
               )}
-              {filtered.map((l) => (
+              {filtered.slice(0, shown).map((l) => (
                 <button
                   key={l.id}
                   onClick={() => { setComposing(false); setSelectedId(l.id); openPane(); }}
@@ -438,10 +462,18 @@ export default function MailModal({
                     <span className={`truncate ${identitySet.has(l.to) ? '' : 'text-amber-500'}`}>
                       {l.to}{identitySet.has(l.to) ? '' : t('mail.noFolder')}
                     </span>
-                    <span className="ml-auto shrink-0 font-mono">{when(l.sent)}</span>
+                    <span className="ml-auto shrink-0 font-mono" title={l.sent}>{when(l.sent)}</span>
                   </div>
                 </button>
               ))}
+              {shown < filtered.length && (
+                <button
+                  onClick={() => setShown((n) => n + LIST_PAGE)}
+                  className="block w-full px-3 py-2 text-center text-[11px] text-muted-foreground hover:bg-muted/50"
+                >
+                  {t('mail.showMore').replace('{n}', String(filtered.length - shown))}
+                </button>
+              )}
             </div>
           </div>
 
@@ -624,7 +656,7 @@ export default function MailModal({
                     <span className={identitySet.has(detail.to) ? '' : 'text-amber-500'}>
                       {detail.to}{identitySet.has(detail.to) ? '' : t('mail.noFolderNotified')}
                     </span>
-                    <span className="font-mono">{when(detail.sent)}</span>
+                    <span className="font-mono" title={detail.sent}>{when(detail.sent)}</span>
                     <span className="font-mono opacity-60">{detail.id}</span>
                   </div>
                 </div>

@@ -63,9 +63,11 @@ export async function GET(req: Request) {
       return NextResponse.json({ letter: { ...safe, body: await readLetterBody(meta) } });
     }
 
-    const [letters, names, identities] = await Promise.all([
-      listAllLetters(),
-      correspondentNames(),
+    // One walk of the store per request. correspondentNames() used to make a
+    // second, identical walk of its own (2026-11-29: half of the wait).
+    const letters = await listAllLetters();
+    const [names, identities] = await Promise.all([
+      correspondentNames(letters),
       knownIdentities(),
     ]);
     return NextResponse.json({

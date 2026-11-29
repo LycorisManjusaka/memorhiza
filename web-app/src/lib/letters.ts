@@ -71,6 +71,7 @@ import type { Dirent } from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import { listFolders, resolveBeingToolPath, ensureWorkspace } from './fsStorage';
+import { compareSentNewestFirst, sentOnClock } from './letterTime';
 import {
   BEINGS_DIR,
   beingLettersInboxDir,
@@ -431,27 +432,44 @@ async function listDirs(dir: string): Promise<string[]> {
  *  beings/<to>/letters/from/<from>/. */
 async function readMailbox(to: string, from: string): Promise<LetterMeta[]> {
   const dir = beingLetterSenderDir(to, from);
-  let names: string[];
+  let all: string[];
   try {
-    names = (await fs.readdir(dir)).filter((n) => n.endsWith('.md') && !n.startsWith('.'));
+    all = await fs.readdir(dir);
   } catch {
     return [];
   }
+  const names = all.filter((n) => n.endsWith('.md') && !n.startsWith('.'));
 
-  const out: LetterMeta[] = [];
-  for (const name of names) {
+  // SPEED (2026-11-29). A listing used to cost four filesystem calls per
+  // letter, one letter at a time: read the .md, try to read two sidecars, try
+  // to readdir the attachment folder. With a thousand letters that is the
+  // second the Mail Manager took to open. Three things changed, none of them
+  // a second source of truth:
+  //   1. The ONE readdir above already says which sidecars and attachment
+  //      folders exist, so absent ones cost nothing.
+  //   2. A file's parsed content is remembered against its (mtime, size) and
+  //      re-read only when those change. The stat is still made every time -
+  //      a hand edit in Explorer is seen on the next listing, as the
+  //      hand-edit contract promises.
+  //   3. The letters of one mailbox are read together, not in sequence.
+  const present = new Set(all);
+  const mdNames = names;
+  const built = await Promise.all(mdNames.map(async (name): Promise<LetterMeta | null> => {
     const file = path.join(dir, name);
-    let parsed: ParsedLetter;
-    try {
-      parsed = parseLetterFile(await fs.readFile(file, 'utf-8'));
-    } catch {
-      continue; // unreadable file — skip rather than break the whole listing
-    }
-    const [readSc, archSc] = await Promise.all([
-      readSidecar(file, '.read'),
-      readSidecar(file, '.archived'),
+    const parsed = await cachedByStat(file, async () => parseLetterFile(await fs.readFile(file, 'utf-8')));
+    if (!parsed) return null; // unreadable file — skip rather than break the whole listing
+    const sidecar = async (suffix: string): Promise<{ present: boolean; at?: string }> => {
+      if (!present.has(name + suffix)) return { present: false };
+      // Presence is already known from the listing; only `at` needs the bytes.
+      const sc = await cachedByStat(file + suffix, () => readSidecar(file, suffix));
+      return sc && sc.present ? sc : { present: true };
+    };
+    const [readSc, archSc, attachments] = await Promise.all([
+      sidecar('.read'),
+      sidecar('.archived'),
+      present.has(name + FILES_SUFFIX) ? listAttachmentNames(file) : Promise.resolve<string[]>([]),
     ]);
-    out.push({
+    return {
       id: letterIdFor(from, to, name),
       from: parsed.from || from,
       to: parsed.to || to,
@@ -470,11 +488,44 @@ async function readMailbox(to: string, from: string): Promise<LetterMeta[]> {
       archived: archSc.present,
       readAt: readSc.at,
       archivedAt: archSc.at,
-      attachments: await listAttachmentNames(file),
-    });
-  }
+      attachments,
+    };
+  }));
+  const out = built.filter((l): l is LetterMeta => l !== null);
   out.sort(byNewest);
   return out;
+}
+
+// Parsed file contents, remembered against (mtime, size). The stat is the
+// freshness check and is made on every call; only the read is skipped. An
+// entry is dropped the moment its file cannot be stat'ed, so a deleted letter
+// does not linger. Kept on globalThis because the dev server hands each route
+// its own copy of a module, and two copies would just mean two cold caches.
+type StatCacheEntry = { key: string; value: unknown };
+const STAT_CACHE: Map<string, StatCacheEntry> =
+  ((globalThis as any).__memorhizaLetterStatCache ??= new Map<string, StatCacheEntry>());
+const STAT_CACHE_MAX = 20000;
+
+async function cachedByStat<T>(file: string, load: () => Promise<T>): Promise<T | null> {
+  let key: string;
+  try {
+    const st = await fs.stat(file);
+    key = `${st.mtimeMs}:${st.size}`;
+  } catch {
+    STAT_CACHE.delete(file);
+    return null;
+  }
+  const hit = STAT_CACHE.get(file);
+  if (hit && hit.key === key) return hit.value as T;
+  let value: T;
+  try {
+    value = await load();
+  } catch {
+    return null;
+  }
+  if (STAT_CACHE.size >= STAT_CACHE_MAX) STAT_CACHE.clear();
+  STAT_CACHE.set(file, { key, value });
+  return value;
 }
 
 /**
@@ -488,7 +539,11 @@ async function readMailbox(to: string, from: string): Promise<LetterMeta[]> {
  * STABLE, which is what a reader actually needs.
  */
 function byNewest(a: LetterMeta, b: LetterMeta): number {
-  if (a.sent !== b.sent) return a.sent < b.sent ? 1 : -1;
+  // By INSTANT, not by text: two houses sharing a mailbox write different
+  // offsets (+11:00 / +09:00), and text order put the later offset's letters
+  // hours into the future. See lib/letterTime.
+  const c = compareSentNewestFirst(a.sent, b.sent);
+  if (c !== 0) return c;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
@@ -935,11 +990,13 @@ export async function deleteLetter(meta: LetterMeta): Promise<{ ok: boolean; err
  * someone unrecognised can be replied to without retyping the name).
  * Free text is still allowed — this is a suggestion list, not a whitelist.
  */
-export async function correspondentNames(): Promise<string[]> {
+export async function correspondentNames(letters?: LetterMeta[]): Promise<string[]> {
   const known = await validRecipients();
   const seen = new Set(known);
   const out = [...known];
-  for (const l of await listAllLetters()) {
+  // The Mail Manager already holds the full listing; pass it in rather than
+  // walking the whole store a second time for the same request.
+  for (const l of letters ?? await listAllLetters()) {
     for (const n of [l.from, l.to]) {
       if (n && !seen.has(n)) { seen.add(n); out.push(n); }
     }
@@ -1114,8 +1171,10 @@ export function normalizeRecipients(raw: any, known: string[] = []): string[] {
   return out;
 }
 
+// What a being reads: the instant on THIS process's clock - the same clock that
+// stamps their received messages and reads their [->wakeup: HH:MM].
 function fmtWhen(sent: string): string {
-  return (sent || '').replace('T', ' ').slice(0, 16);
+  return sentOnClock(sent);
 }
 
 function fillTokens(template: string, vars: Record<string, string>): string {
@@ -1513,7 +1572,7 @@ export async function regenerateStatus(): Promise<void> {
           '| sent | title | read | archived | id |',
           '|------|-------|------|----------|----|',
           ...box.map((l) => {
-            const when = (l.sent || '').replace('T', ' ').slice(0, 16);
+            const when = fmtWhen(l.sent);
             const title = (l.title || '').replace(/\|/g, '\\|');
             return `| ${when} | ${title} | ${l.read ? '✓' : ''} | ${l.archived ? '✓' : ''} | \`${l.id}\` |`;
           }),
@@ -1531,3 +1590,4 @@ export async function regenerateStatus(): Promise<void> {
     // The overview is a convenience. Never let it break mail delivery.
   }
 }
+
