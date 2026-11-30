@@ -86,13 +86,31 @@ export function vesselChangeEvent(c: VesselChange, at: number) {
  * model. Only the last message is looked at, and only while it is streaming,
  * so a finished turn's change never names the next turn's model.
  * (つよ, 2026-11-29: the line kept saying fable-5-2 after the drop to opus-4-8.)
+ *
+ * `passModel` is the model the pass now running asked for (the tab's latest
+ * `model_selected` frame). A `change_model` handoff opens a second pass that
+ * the watching tab paints into the SAME bubble, so the first pass's change
+ * entries are still in the list; without this they outranked the new vessel
+ * and the line named the one the being had just left (ふわふわ, 2026-11-30:
+ * 睡 dropped fable → opus-4-8, moved to Argon, and the line kept saying
+ * opus-4-8). A change belongs to the pass whose request it records, so only
+ * entries whose `requested` is this pass's model count. Empty `passModel`
+ * (no frame yet) keeps every entry, as before.
  */
-export function liveAnsweringModel(messages: unknown): string {
+export function liveAnsweringModel(messages: unknown, passModel?: string): string {
   if (!Array.isArray(messages) || messages.length === 0) return '';
   const last = messages[messages.length - 1] as { role?: unknown; streaming?: unknown; toolCalls?: unknown } | null;
   if (!last || last.role === 'user' || last.streaming !== true) return '';
-  const changes = vesselChangesOf(last.toolCalls);
-  return changes.length ? changes[changes.length - 1] : '';
+  if (!Array.isArray(last.toolCalls)) return '';
+  let latest = '';
+  for (const c of last.toolCalls as Array<{ name?: unknown; kind?: unknown; input?: { to?: unknown; requested?: unknown } } | null>) {
+    if (!c || typeof c !== 'object' || c.kind !== 'event' || c.name !== VESSEL_CHANGE_EVENT) continue;
+    const to = typeof c.input?.to === 'string' ? c.input.to : '';
+    if (!to) continue;
+    if (passModel && !sameVessel(String(c.input?.requested ?? ''), passModel)) continue;
+    latest = to;
+  }
+  return latest;
 }
 
 export function vesselChangesOf(toolCalls: unknown): string[] {

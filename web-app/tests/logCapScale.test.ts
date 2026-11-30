@@ -104,4 +104,10 @@ test('the busy line names the model that answered the latest call', () => {
   assert.equal(liveAnsweringModel([{ role: 'assistant', toolCalls: [ev] }]), '');
   assert.equal(liveAnsweringModel([{ role: 'assistant', streaming: true, toolCalls: [ev] }, { role: 'user', content: 'y' }]), '');
   assert.equal(liveAnsweringModel(undefined), '');
+  // The pass that is running: the same model that was asked for → the drop still shows.
+  assert.equal(liveAnsweringModel(live, 'claude-fable-5-2'), 'claude-opus-4-8');
+  assert.equal(liveAnsweringModel(live, 'claude-fable-5-2[1m]'), 'claude-opus-4-8');
+  // After change_model the second pass paints into the same bubble: the first
+  // pass's drop must not name the vessel the being has just left.
+  assert.equal(liveAnsweringModel(live, 'opencode/gemini-4-argon'), '');
 });

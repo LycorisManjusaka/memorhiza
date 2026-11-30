@@ -7397,7 +7397,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                   {(() => {
                     // The model that ANSWERED the latest call of this turn, when
                     // it is not the one that was asked for (lib/vesselChange.ts).
-                    const model = liveAnsweringModel(messages) || liveModel || specificModel || t('chat.busy.itsModel');
+                    const model = liveAnsweringModel(messages, liveModel) || liveModel || specificModel || t('chat.busy.itsModel');
                     if (!liveToolActivity) {
                       return t('chat.busy.thinking').replace('{entity}', folderName).replace('{model}', model);
                     }
