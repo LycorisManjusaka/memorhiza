@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { trimHold, lastReplyEndMs, CACHE_WARM_MS, TRIM_HOLD_CEILING } from '@/lib/trimHold';
+import { trimHold, lastReplyEndMs, CACHE_WARM_MS } from '@/lib/trimHold';
 
 // ふわふわ 2026-11-25: do not trim while the prompt cache can still hit; trim
 // once five minutes have passed. OAuth is exempt. Every reply renews the timer.
@@ -27,13 +27,24 @@ test('no reply in the conversation: not held', () => {
   assert.deepEqual(trimHold({ ...base, lastReplyEnd: null }), { hold: false });
 });
 
-test('past the ceiling the trim runs even while warm', () => {
-  assert.equal(trimHold({ ...base, logTotal: 80_000 * TRIM_HOLD_CEILING }).hold, true);
-  assert.equal(trimHold({ ...base, logTotal: 80_000 * TRIM_HOLD_CEILING + 1 }).hold, false);
+// トカゲくん 2026-11-30: the 1.5× ceiling is gone. While the cache can hit,
+// the log is never trimmed, however far past the cap it has grown — the
+// ceiling's own firing was the cache miss this file exists to avoid. Length is
+// managed by hand now.
+test('no ceiling: held however far past the cap the log is', () => {
+  for (const logTotal of [80_001, 120_000, 120_001, 1_000_000, 50_000_000]) {
+    assert.equal(trimHold({ ...base, logTotal }).hold, true, `logTotal ${logTotal}`);
+  }
 });
 
-test('a cap of 0 is never held (anything is past its ceiling)', () => {
-  assert.equal(trimHold({ ...base, cap: 0, logTotal: 10 }).hold, false);
+test('the size of the log cannot end the hold on its own', () => {
+  // Same warm moment, two wildly different lengths, one answer.
+  assert.deepEqual(trimHold({ ...base, logTotal: 80_001 }), trimHold({ ...base, logTotal: 9_000_000 }));
+});
+
+test('a cap of 0 is held too, and trims in full once cold', () => {
+  assert.equal(trimHold({ ...base, cap: 0, logTotal: 10 }).hold, true);
+  assert.equal(trimHold({ ...base, cap: 0, logTotal: 10, lastReplyEnd: T0 - CACHE_WARM_MS }).hold, false);
 });
 
 test('a reply stamped in the future cannot hold longer than five minutes from now', () => {

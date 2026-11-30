@@ -6,6 +6,7 @@ import { Send, Paperclip, X, FileText, Image as ImageIcon, Music, Video, File, S
 import { v4 as uuidv4 } from 'uuid';
 import { uploadAttachment, dataUrlToBlob } from '@/lib/attachmentUrl';
 import { SNIFF_BYTES, TEXT_MAX_BYTES, MEDIA_EXT, looksLikeText } from '@/lib/textSniff';
+import { withSpeakerTag, nameWorthTagging } from '@/lib/audioSpeakerTag';
 import { useT } from '@/lib/i18n';
 import { useDevice } from './DeviceProvider';
 
@@ -126,10 +127,14 @@ const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenera
 
   // Expose imperative setText/getText so the parent (ChatArea) can drive the
   // input from the live VRChat transcript poll and read it back when sending.
+  // getUserName (2026-11-30): the selected identity lives HERE, in this
+  // browser's localStorage — ChatArea has no copy of it. Its two audio-session
+  // auto-senders need it to tag their text (lib/audioSpeakerTag.ts).
   React.useImperativeHandle(ref, () => ({
     setText: (t: string) => setText(t ?? ''),
     getText: () => text,
-  }), [text]);
+    getUserName: () => userName,
+  }), [text, userName]);
 
   // Auto-grow the textarea whenever text changes. Resets to 'auto' first so
   // the element can also shrink (e.g. after send clears the input).
@@ -766,9 +771,17 @@ const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenera
     const trimmedName = userName.trim();
     // Skip the prefix when the name is empty OR the literal fallback
     // "Anonymous" (or legacy "User") — anonymous/default messages don't need
-    // a meaningless tag burning tokens. In VRChat mode the text is already a
-    // "[Name] ..." transcript, so don't wrap it in another [userName] tag.
-    if (!vrchatMode && trimmedName !== '' && trimmedName !== 'User' && trimmedName !== 'Anonymous') {
+    // a meaningless tag burning tokens.
+    //
+    // In the audio session the text is USUALLY the merged "[Name] ..."
+    // transcript, which must not be wrapped in a second tag — but it can also
+    // be typed, and typed text has no tag of its own. So there the tag is
+    // added only when one isn't there already (トカゲくん, 2026-11-30;
+    // lib/audioSpeakerTag.ts). Untouched outside the session: a manually typed
+    // bracket there has always been wrapped, and this change is not about that.
+    if (vrchatMode) {
+      finalText = withSpeakerTag(text, trimmedName);
+    } else if (nameWorthTagging(trimmedName)) {
       finalText = `[${trimmedName}]\n${text}`.trim();
     }
     // The third argument is additive: the only other caller (ChatArea's VRChat

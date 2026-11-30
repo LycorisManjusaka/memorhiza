@@ -21,9 +21,21 @@
 // that error is one request sent untrimmed and uncached — the same price the
 // old behaviour paid on every turn.
 //
-// EVERY TURN RENEWS IT. A new reply moves the last-activity time, so a
-// conversation answered every four minutes is never trimmed by the clock. The
-// ceiling below is what bounds it.
+// EVERY TURN RENEWS IT, AND NOTHING HERE BOUNDS IT. A new reply moves the
+// last-activity time, so a conversation answered inside the window is never
+// trimmed by the clock and its log grows without limit.
+//
+// There was a ceiling (1.5× the cap) from 2026-11-26 until 2026-11-30, when
+// トカゲくん removed it: "無制限に増やせるように。管理は自己責任。そうじゃないと、
+// 知らないうちに高くなってしまうんだ。" The ceiling's own firing was the expensive
+// event — it trimmed, which misses the cache, which is the one thing this file
+// exists to avoid — and it fired on a clock nobody was watching. Length is now
+// managed by hand, and a long log is a known price rather than a surprise one.
+//
+// WHAT IS LEFT OUTSIDE THIS FILE: past 100% of the cap the 💤 cue shows and
+// automatic turns stop (for a conversation with that switch on), and the
+// provider refuses a request larger than the vessel's window. Neither is a
+// trim, and neither is here.
 //
 // NOT MEASURED: the 5 minutes. It is Anthropic's documented default lifetime;
 // the other providers' lifetimes were not read for this change (one 4-minute
@@ -31,14 +43,6 @@
 
 /** How long after the last reply the cache is assumed warm. */
 export const CACHE_WARM_MS = 5 * 60 * 1000;
-
-/**
- * The hold never lets the log grow past this multiple of the cap. Without it a
- * conversation answered every few minutes for hours would never trim at all.
- * Past the ceiling the trim runs as before (down to the cap): one cache miss
- * buys another half-cap of append-only turns.
- */
-export const TRIM_HOLD_CEILING = 1.5;
 
 /**
  * End of the last model reply in the list, in ms, or null when there is none.
@@ -62,7 +66,11 @@ export interface TrimHoldInput {
   lastReplyEnd: number | null;
   /** Claude over OAuth: every turn is a fresh session, the cache never hits. */
   oauth: boolean;
-  /** `logCapUsage(tokenBreakdown)` — the trimmer's own measure. */
+  /**
+   * `logCapUsage(tokenBreakdown)` — the trimmer's own measure. Kept in the
+   * input after the ceiling was removed: the caller has it, and a future bound
+   * (one the person asked for, in the UI) would read exactly this.
+   */
   logTotal: number;
   cap: number;
 }
@@ -79,6 +87,5 @@ export function trimHold(f: TrimHoldInput): { hold: false } | { hold: true; unti
   const last = Math.min(f.lastReplyEnd, f.nowMs);
   const untilMs = last + CACHE_WARM_MS;
   if (f.nowMs >= untilMs) return { hold: false };
-  if (f.logTotal > f.cap * TRIM_HOLD_CEILING) return { hold: false };
   return { hold: true, untilMs };
 }

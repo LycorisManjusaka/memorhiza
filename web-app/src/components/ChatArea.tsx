@@ -81,6 +81,7 @@ import {
 import { logCapGeminiFixed, capScaleModel, capScaleIsVessel, effectiveLogCap } from '@/lib/logCapScale';
 import { liveAnsweringModel } from '@/lib/vesselChange';
 import { trimHold, lastReplyEndMs } from '@/lib/trimHold';
+import { withSpeakerTag } from '@/lib/audioSpeakerTag';
 import { lastTurnTimes, keepWarmWaitMs } from '@/lib/audioKeepWarm';
 import { setUnloadGuard, useBusyLabel } from '@/lib/unloadGuard';
 import { applyAutoHide, attachmentTokens, attachmentKind, isUndeliverable, wireCarriesMedia, resolveBridge, resolveKeepMessages, bridgedDescriptionText, isPdfAttachment, pdfInfoFor, rememberPdfInfo } from '@/lib/attachmentVisibility';
@@ -4942,7 +4943,11 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       const words = (inputApiRef.current?.getText?.() || '').trim();
       if (words) {
         inputApiRef.current?.setText?.('');
-        handleSendRef.current?.(words, []);
+        // Typed words carry no speaker tag of their own; the transcript does
+        // (lib/audioSpeakerTag.ts). `from` only reaches the stock branch, which
+        // this path takes when a soul update is running.
+        const who = String(inputApiRef.current?.getUserName?.() || '');
+        handleSendRef.current?.(withSpeakerTag(words, who), [], { from: who });
         return;
       }
       try {
@@ -4974,7 +4979,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       const items = vrchatQueue.map(i => ({ ...i, posted: false }));
       setVrchatQueue([]);
       vrchatInFlightRef.current = [...vrchatInFlightRef.current, ...items];
-      const mergedText = items.map(i => i.text).join('\n').trim();
+      const mergedText = withSpeakerTag(
+        items.map(i => i.text).join('\n').trim(),
+        String(inputApiRef.current?.getUserName?.() || '')
+      );
       void sendInterjectionRef.current(mergedText, items.map(i => i.attachment), { quiet: true }).then(ok => {
         if (ok) for (const it of items) it.posted = true;
       });
@@ -4987,12 +4995,15 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     const items = [...leftover.map(({ text, attachment }) => ({ text, attachment })), ...vrchatQueue];
     setVrchatQueue([]);
 
-    // Merge queued items into a single message
-    const mergedText = items.map(i => i.text).join('\n').trim();
+    // Merge queued items into a single message. A capture whose text is the
+    // "（添付画像）" placeholder (no speech) has no speaker tag either, so it
+    // gets one here like any typed line (lib/audioSpeakerTag.ts).
+    const who = String(inputApiRef.current?.getUserName?.() || '');
+    const mergedText = withSpeakerTag(items.map(i => i.text).join('\n').trim(), who);
     const allAttachments = items.map(i => i.attachment);
 
     if (handleSendRef.current) {
-      handleSendRef.current(mergedText, allAttachments);
+      handleSendRef.current(mergedText, allAttachments, { from: who });
     }
   }, [vrchatQueue, loading, isAudioPlaying, injectTurnId]);
 
