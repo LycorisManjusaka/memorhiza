@@ -113,13 +113,45 @@ export const DEFAULT_UPDATER_MODEL =
 /** The summary writer's override model (the "MiMo for summaries" checkbox). */
 export const SUMMARY_MIMO_MODEL = 'mimo-v2.6-pro';
 
+// ── Summary writer shortlist ─────────────────────────────────────────────────
+// The checkbox used to point at ONE constant (SUMMARY_MIMO_MODEL), which was
+// right while MiMo direct was the only road to MiMo. It stopped being right on
+// 2026-11-30, when DeepSeek's card was declined and トカゲくん asked what
+// happens if Xiaomi's goes the same way: Layers 1-3 can move to the Go plan,
+// but Layer 4 had no road off the metered key.
+//
+// Measured before offering (probe19, 2026-11-30): both Go entries answered a
+// summary-shaped call at ~15k and ~60k prompt tokens — 4/4 at 200, and 4/4
+// copied back two markers planted at the head and the middle, so the long
+// context was read and not just accepted. Charged against the allowance at 4x
+// list for Pro and 2x for Flash; at 60k that is $0.097 vs $0.017, Flash being
+// the cheaper road by 5.7x. MiMo Flash DIRECT is deliberately absent: it was
+// not measured at summary length, and it dies with the same key as Pro, so it
+// answers neither question.
+//
+// `SUMMARY_MIMO_MODEL` stays the default: a folder with the checkbox saved as
+// `true` and no `summaryModelKey` keeps the vessel it has been using.
+export const SUMMARY_MODELS: UpdaterModelDef[] = [
+  { key: 'mimo-v2.6-pro',          label: 'MiMo V2.6 Pro',                 aiName: 'MiMo', model: SUMMARY_MIMO_MODEL },
+  { key: 'mimo-v2.6-pro-opencode', label: 'MiMo V2.6 Pro (OpenCode Go)',   aiName: 'MiMo', model: 'opencode/mimo-v2.6-pro' },
+  { key: 'mimo-v2.6-flash-opencode', label: 'MiMo V2.6 Flash (OpenCode Go)', aiName: 'MiMo', model: 'opencode/mimo-v2.6-flash' },
+];
+export const DEFAULT_SUMMARY_MODEL_KEY = 'mimo-v2.6-pro';
+export const DEFAULT_SUMMARY_MODEL =
+  SUMMARY_MODELS.find(m => m.key === DEFAULT_SUMMARY_MODEL_KEY) as UpdaterModelDef;
+
+/** The shortlist entry a saved `summaryModelKey` names, or the default. */
+export function resolveSummaryModel(key: unknown): UpdaterModelDef {
+  return SUMMARY_MODELS.find(m => m.key === key) ?? DEFAULT_SUMMARY_MODEL;
+}
+
 export interface SpuVessel { aiName: string; specificModel: string; authMode?: 'oauth' | 'api-key' }
 
 /**
  * Which vessels a soul update and its summary run on, from the being's saved
  * settings and the conversation's own vessel. The same derivation the panel
  * does from its checkboxes (`forceUpdaterModel` / legacy `forceGlmForUpdates`,
- * `updaterModelKey`, `forceMimoForSummary`).
+ * `updaterModelKey`, `forceMimoForSummary`, `summaryModelKey`).
  */
 export function resolveSpuVessels(
   settings: Record<string, unknown> | null | undefined,
@@ -131,8 +163,9 @@ export function resolveSpuVessels(
   const update: SpuVessel = force
     ? { aiName: def.aiName, specificModel: def.model, ...(def.authMode ? { authMode: def.authMode } : {}) }
     : { aiName: convo.aiName, specificModel: convo.specificModel };
+  const sum = resolveSummaryModel(s.summaryModelKey);
   const summary: SpuVessel = s.forceMimoForSummary === true
-    ? { aiName: 'MiMo', specificModel: SUMMARY_MIMO_MODEL }
+    ? { aiName: sum.aiName, specificModel: sum.model }
     : update;
   return { update, summary };
 }

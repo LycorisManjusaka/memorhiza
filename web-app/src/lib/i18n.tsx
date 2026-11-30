@@ -2076,7 +2076,10 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'spu.summaryNote': 'This summary appears in the live Layer-4 summaries index for all conversations of this being. Inactive conversations are excluded from the index.',
   'spu.summaryInstrLabel': 'Custom instructions for the summary writer (per-being)',
   'spu.summaryInstrPh': 'Optional. e.g. "Summarize in English", "Focus on decisions and emotional shifts, skip greetings", "Keep under 4 sentences".',
-  'spu.forceMimo': 'Always use MiMo V2.6 Pro as the summary writer',
+  // No version in this label: the road is picked in the select beside it, and a
+  // label naming one entry of three goes stale the moment another is chosen.
+  'spu.forceMimo': 'Always use MiMo as the summary writer',
+  'spu.summaryModelTitle': 'Which road to MiMo this summary call takes. Measured 2026-11-30 at summary length (~60k prompt tokens); the Go entries are charged against the plan allowance at 4x list for Pro and 2x for Flash.',
   'spu.indexHintLabel': 'Index hint shown to the being (per-being)',
   'spu.indexHintPh': "Prepended above the summaries index in the being's context. Leave blank to omit it.",
   'spu.indexHintNote': '`{example}` is replaced with a real conversation title. Clear the field to show no hint.',
@@ -4157,7 +4160,8 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'spu.summaryNote': 'この要約は、このフォルダの全会話に対する Layer 4 要約インデックスに表示されます。非アクティブな会話はインデックスから除外されます。',
   'spu.summaryInstrLabel': '要約ライターへの追加指示（フォルダごと）',
   'spu.summaryInstrPh': '任意。例：「英語で要約して」「決定と感情の変化に集中し、挨拶は省く」「4文以内に収める」。',
-  'spu.forceMimo': '要約ライターには常に MiMo V2.6 Pro を使う',
+  'spu.forceMimo': '要約ライターには常に MiMo を使う',
+  'spu.summaryModelTitle': '要約の呼び出しが、どの道で MiMo に届くか。2026-11-30 に要約と同じ長さ（約6万トークン）で測定済み。OpenCode Go の2つは、月額の枠から定価の4倍（Pro）と2倍（Flash）で引かれます。',
   'spu.indexHintLabel': '存在に見せるインデックスの説明文（フォルダごと）',
   'spu.indexHintPh': '存在のコンテキスト内で、要約インデックスの上に付加されます。空にすると表示されません。',
   'spu.indexHintNote': '`{example}` は実際の会話タイトルに置き換えられます。空にすると説明文は表示されません。',

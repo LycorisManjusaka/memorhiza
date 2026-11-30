@@ -17,7 +17,7 @@ import { escapeForRegExp } from '@/lib/convoNaming';
 import { resolveSoulGeneration, type SoulGeneration } from '@/lib/soulGeneration';
 import { createSseReader, isSseDone } from '@/lib/sseFrames';
 import { notifySummariesChanged } from '@/lib/summariesChanged';
-import { AGENT_FILE_UPDATE, assembleLayers123, splitOffLogs, splitOffChangelog, UPDATER_MODELS, DEFAULT_UPDATER_MODEL_KEY, DEFAULT_UPDATER_MODEL, SUMMARY_MIMO_MODEL } from '@/lib/spuPost';
+import { AGENT_FILE_UPDATE, assembleLayers123, splitOffLogs, splitOffChangelog, UPDATER_MODELS, DEFAULT_UPDATER_MODEL_KEY, DEFAULT_UPDATER_MODEL, SUMMARY_MODELS, DEFAULT_SUMMARY_MODEL_KEY, resolveSummaryModel } from '@/lib/spuPost';
 
 // The title→generation parser used to live here as a "client-side mirror of
 // the lib". It is now `@/lib/soulGeneration` (imported above) — one copy, and
@@ -783,14 +783,21 @@ export default function SystemPromptUpdater({
   // error about a model they never chose.
   //
   // Was `mimo-v2.5-pro` until 2026-10-21, when Xiaomi deprecated the V2.5 pair.
-  // ONE constant, because the id was hardcoded twice — here and in the label
-  // next to the checkbox — and a folder that has the checkbox saved as `true`
-  // stores only the boolean, never the id. That is what makes this a one-line
-  // migration for every being already using it: 先輩's folder carries
-  // `forceMimoForSummary: true` and nothing else, so it follows this constant.
+  // It was ONE constant until 2026-11-30, because the id was hardcoded twice —
+  // here and in the label next to the checkbox — and a folder that has the
+  // checkbox saved as `true` stores only the boolean, never the id. That is what
+  // made the V2.5 retirement a one-line migration: 先輩's folder carries
+  // `forceMimoForSummary: true` and nothing else.
+  //
+  // Now the boolean picks a shortlist (SUMMARY_MODELS) instead of a constant,
+  // so MiMo is reachable over the Go plan as well as the metered key. The
+  // boolean's own name is untouched: it is already on disk in four installs,
+  // and a renamed setting goes silently back to its default.
   const [forceMimoForSummary, setForceMimoForSummary] = useState<boolean>(false);
-  const summaryAiName = forceMimoForSummary ? 'MiMo' : effectiveAiName;
-  const summarySpecificModel = forceMimoForSummary ? SUMMARY_MIMO_MODEL : effectiveSpecificModel;
+  const [summaryModelKey, setSummaryModelKey] = useState<string>(DEFAULT_SUMMARY_MODEL_KEY);
+  const summaryModel = useMemo(() => resolveSummaryModel(summaryModelKey), [summaryModelKey]);
+  const summaryAiName = forceMimoForSummary ? summaryModel.aiName : effectiveAiName;
+  const summarySpecificModel = forceMimoForSummary ? summaryModel.model : effectiveSpecificModel;
   // When the summary inherits the updater's model it must inherit its auth path too.
   const summaryAuthMode = forceMimoForSummary ? undefined : effectiveAuthMode;
 
@@ -900,12 +907,21 @@ export default function SystemPromptUpdater({
           ? savedKey
           : DEFAULT_UPDATER_MODEL_KEY;
         const hydratedForceMimo = folder?.settings?.forceMimoForSummary === true;
+        // Same rule as the updater key: an unknown or absent value falls back to
+        // the default rather than being written through, so a folder saved by a
+        // newer install (or a hand-edited one) cannot pin the summary to a model
+        // this shortlist no longer offers.
+        const savedSummaryKey = folder?.settings?.summaryModelKey;
+        const hydratedSummaryKey = SUMMARY_MODELS.some(m => m.key === savedSummaryKey)
+          ? savedSummaryKey
+          : DEFAULT_SUMMARY_MODEL_KEY;
         setHeader(hydratedHeader);
         setFocusPoint(hydratedFocus);
         setSummaryInstructions(hydratedSummaryInstr);
         setForceUpdaterModel(hydratedForceUpdater);
         setUpdaterModelKey(hydratedUpdaterKey);
         setForceMimoForSummary(hydratedForceMimo);
+        setSummaryModelKey(hydratedSummaryKey);
         // FOOTER.md lives on disk, not in folder settings, so it needs its own
         // read. Best-effort: a missing file is the normal case for most
         // entities and must not turn into a load error.
@@ -925,7 +941,7 @@ export default function SystemPromptUpdater({
           header: hydratedHeader, focusPoint: hydratedFocus,
           summaryInstructions: hydratedSummaryInstr,
           forceUpdaterModel: hydratedForceUpdater, updaterModelKey: hydratedUpdaterKey,
-          forceMimoForSummary: hydratedForceMimo,
+          forceMimoForSummary: hydratedForceMimo, summaryModelKey: hydratedSummaryKey,
         });
         setStatusMessage(nextRaw ? t('spu.st.loadedDraft') : '');
         // A ζ surgery for this being, if any. A COMPLETE one opens straight
@@ -1322,7 +1338,7 @@ export default function SystemPromptUpdater({
     // here write a stale copy back over whatever was typed there.
     const snapshot = JSON.stringify({
       header, focusPoint, summaryInstructions,
-      forceUpdaterModel, updaterModelKey, forceMimoForSummary,
+      forceUpdaterModel, updaterModelKey, forceMimoForSummary, summaryModelKey,
     });
     if (snapshot === lastSavedFolderRef.current) return;
     const h = setTimeout(async () => {
@@ -1338,6 +1354,7 @@ export default function SystemPromptUpdater({
           // folder still sees a sensible override flag.
           forceGlmForUpdates: forceUpdaterModel,
           forceMimoForSummary,
+          summaryModelKey,
         });
         lastSavedFolderRef.current = snapshot;
         setAutoSaveState('saved');
@@ -1345,7 +1362,8 @@ export default function SystemPromptUpdater({
     }, 800);
     return () => clearTimeout(h);
   }, [open, folder, folderName, header, focusPoint, summaryInstructions,
-      forceUpdaterModel, updaterModelKey, forceMimoForSummary, saveFolderSettings]);
+      forceUpdaterModel, updaterModelKey, forceMimoForSummary, summaryModelKey,
+      saveFolderSettings]);
 
   // ── Conversation log formatting ──────────────────────────────────────────
   const conversationLogText = useMemo(() => {
@@ -4009,18 +4027,33 @@ export default function SystemPromptUpdater({
                 placeholder={t('spu.summaryInstrPh')}
                 className="w-full px-2 py-1.5 bg-background border border-border rounded text-[12px] font-mono outline-none focus:ring-1 focus:ring-emerald-500 resize-y"
               />
-              <label className="flex items-center gap-2 mt-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={forceMimoForSummary}
-                  onChange={(e) => setForceMimoForSummary(e.target.checked)}
-                  className="accent-emerald-500"
-                />
-                <span className="text-[11px] font-medium text-foreground">{t('spu.forceMimo')}</span>
-                <span className="text-[10px] text-muted-foreground">
-                  ({forceMimoForSummary ? SUMMARY_MIMO_MODEL : `${summaryAiName} / ${summarySpecificModel}`})
+              {/* The checkbox turns the override on; the select says which road
+                  to MiMo. Mirrors the updater row at the top of this window. */}
+              <div className="flex items-center gap-2 mt-2 flex-wrap">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={forceMimoForSummary}
+                    onChange={(e) => setForceMimoForSummary(e.target.checked)}
+                    className="accent-emerald-500"
+                  />
+                  <span className="text-[11px] font-medium text-foreground">{t('spu.forceMimo')}</span>
+                </label>
+                <select
+                  value={summaryModelKey}
+                  onChange={(e) => setSummaryModelKey(e.target.value)}
+                  disabled={!forceMimoForSummary}
+                  title={t('spu.summaryModelTitle')}
+                  className="px-2 py-0.5 bg-background border border-border rounded text-[11px] outline-none focus:ring-2 focus:ring-emerald-500/50 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  {SUMMARY_MODELS.map(m => (
+                    <option key={m.key} value={m.key}>{m.label}</option>
+                  ))}
+                </select>
+                <span className="text-[10px] text-muted-foreground font-mono">
+                  ({summaryAiName} / {summarySpecificModel})
                 </span>
-              </label>
+              </div>
             </div>
 
             {/* A read-only copy of the index hint used to sit here, with a
