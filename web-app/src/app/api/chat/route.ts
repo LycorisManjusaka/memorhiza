@@ -5214,7 +5214,12 @@ export async function POST(req: Request) {
     const handoffCtx = {
       allowedRaw: handoffToolEnabled ? String(modelHandoffAllowedModels || '') : '',
       curFamily: String(aiName || ''),
-      curSpecific: String(specificModel || ''),
+      // The OpenCode prefix was taken off `specificModel` above (it is the bare
+      // wire id from there on). Without it back, "opencode/gemini-4-argon" did
+      // not recognise itself: a being already on that vessel asked to move to
+      // it, the switch was ACCEPTED, and the turn ended on an empty reply
+      // (2026-12-01). The row id is what the allowed list is compared against.
+      curSpecific: useOpenCodeGo ? OPENCODE_PREFIX + String(specificModel || '') : String(specificModel || ''),
     };
     // Set by a tool handler when a switch is accepted. Each provider loop reads
     // it right after running the tool and stops iterating: the turn is over, and
@@ -8239,6 +8244,15 @@ export async function POST(req: Request) {
                   enqueue({ type: 'injection_delivered', count: injectedGemini.texts.length + injectedGemini.media.length });
                   // display-only tool/thinking-log event (see OAuth path above)
                   try { enqueue({ type: 'tool_call', call: { name: 'partner interjection', kind: 'event', at: Date.now(), input: { texts: injectedGemini.texts, files: prepG.logNames } } }); } catch {}
+                }
+                // A tool round that answers with NO parts makes the next request
+                // end on the model's turn, which OpenCode refuses outright
+                // ("Requests ending with a model turn are not supported" —
+                // measured 2026-12-01: `parts: []` and a missing user turn both
+                // give exactly that 400). Two passes died on it that day and
+                // the calls involved were not saved, so say which they are.
+                if (fnRespParts.length === 0 && !turnAbort.signal.aborted) {
+                  console.warn(`[gemini] tool round produced no functionResponse — calls: ${functionCalls.map((c) => c.name).join(', ') || '(none)'}; model parts: ${rawModelParts.map((p: any) => Object.keys(p || {}).join('+')).join(' | ')}`);
                 }
                 contents = [...contents, { role: 'user', parts: [...fnRespParts, ...extraInlineParts, ...injectParts] }];
                 // Vessel handoff: the turn is over — don't ask this vessel to

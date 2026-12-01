@@ -390,6 +390,19 @@ function runnerEventDeps(deps: RunTurnDeps, ja: boolean): TurnEventDeps {
  * feature nothing downstream can check — a turn that lost it still runs, on
  * the one-line summary, and answers a covenant it never saw.
  */
+/**
+ * Did a pass leave anything worth keeping? Visible text, a thought, or a tool
+ * call. `sawOutput` answers only the first; a pass that read files and ran
+ * commands before its stream broke has worked, and has been billed for it.
+ */
+export function passDidWork(assistant: unknown, sawOutput: boolean): boolean {
+  if (sawOutput) return true;
+  const a = (assistant || {}) as Record<string, unknown>;
+  if (typeof a.content === 'string' && a.content.trim()) return true;
+  if (typeof a.thoughtProcess === 'string' && a.thoughtProcess.trim()) return true;
+  return Array.isArray(a.toolCalls) && a.toolCalls.length > 0;
+}
+
 export function nexusFieldFromItem(item: QueueItem | undefined): { full?: string; purpose?: string } | null {
   if (!item || item.kind !== 'system') return null;
   const p = (item.payload ?? {}) as { fullText?: unknown; purpose?: unknown };
@@ -1466,7 +1479,17 @@ export async function runTurnForQueue(
       // that streamed text and THEN died did receive the handoff and did read
       // the note, so "it could not answer" would be a lie — and re-posting
       // would discard that text along with its billing.
-      if (saved && plan.vessel && !pass.sawOutput && !reportedFailure) {
+      //
+      // ⚠ 2026-12-01: `sawOutput` alone was the wrong question. It is true only
+      // for visible TEXT. A handoff pass on Argon read files, baked two songs
+      // and listened to them (thought + tool calls, no text yet), then its next
+      // request died with a 400. That pass was treated as "produced nothing":
+      // dropped unsaved, and replaced by a failure report on the previous
+      // vessel — which, reading an unchanged history, did the same work again
+      // and died the same way. Both passes vanished from the log. A pass that
+      // called tools or thought DID arrive; it is kept, below.
+      const didWork = passDidWork(pass.assistant, pass.sawOutput);
+      if (saved && plan.vessel && !didWork && !reportedFailure) {
         reportedFailure = true;
         plan = {
           // Unchanged: the failed vessel produced nothing, so there is nothing
@@ -1500,6 +1523,26 @@ export async function runTurnForQueue(
       // still ok:true — with the failure named, because a handoff that lost
       // its destination is exactly what the operator needs to see in the log.
       if (saved) {
+        // Keep what the failed pass did: its thought, its tool calls, its
+        // partial text and its billing. Until 2026-12-01 this branch returned
+        // without saving, so the work existed only in the watching tab and was
+        // gone at the next reload. The reason goes on the notice channel (the
+        // reader sees it, the model never does).
+        if (didWork) {
+          const prior = Array.isArray((pass.assistant as Record<string, unknown>).notices)
+            ? ((pass.assistant as Record<string, unknown>).notices as unknown[])
+            : [];
+          const note = describeProviderError(pass.reason);
+          const kept = withUndelivered({
+            ...pass.assistant,
+            notices: prior.includes(note) ? prior : [...prior, note],
+          });
+          const r = await saveMessages([...plan.keep, kept], publishableSave(kept, null));
+          if (r.ok) {
+            lastMessageId = String(kept.id);
+            lastSavedAt = deps.nowMs();
+          }
+        }
         return {
           ok: true,
           messageId: lastMessageId,
