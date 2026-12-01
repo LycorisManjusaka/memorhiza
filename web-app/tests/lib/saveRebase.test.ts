@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sameMessageSpine, planRebase } from '@/lib/saveRebase';
+import { sameMessageSpine, planRebase, mergeTurnOnto } from '@/lib/saveRebase';
 
 const msg = (id: string, role: string, content: unknown, extra: Record<string, unknown> = {}) =>
   ({ id, role, content, ...extra });
@@ -77,4 +77,61 @@ test('planRebase: an unchanged log with no version → no retry, never unguarded
   const plan = planRebase({ messages: mine }, mine);
   assert.equal(plan.retry, false);
   assert.match((plan as { why: string }).why, /no version/);
+});
+
+// ── 2026-12-01: another writer changed history AROUND the turn ──────────────
+// Cardo's 22:00 turn on the work PC: a tab opened the conversation mid-turn,
+// restored trimmed history and saved; the runner's final save was refused and
+// three minutes of work (anchor rewrite included) were dropped, then re-run.
+const ids = (a: unknown[]) => a.map(m => (m as { id: string }).id).join(',');
+
+test('planRebase: history restored in FRONT of the turn → retry, the reply lands on it', () => {
+  const mine = [msg('5', 'assistant', 'old'), msg('6', 'user', '[wake]')];
+  const next = [...mine, msg('7', 'assistant', 'the reply')];
+  const disk = [msg('3', 'user', 'restored a'), msg('4', 'assistant', 'restored b'), ...mine];
+  const plan = planRebase({ updatedAt: 9, messages: disk }, mine, next);
+  assert.equal(plan.retry, true);
+  assert.equal(ids((plan as { messages: unknown[] }).messages), '3,4,5,6,7');
+});
+
+test('planRebase: history trimmed by the other writer stays trimmed', () => {
+  const mine = [msg('1', 'user', 'a'), msg('2', 'assistant', 'b'), msg('6', 'user', '[wake]')];
+  const next = [...mine, msg('7', 'assistant', 'the reply')];
+  const disk = [msg('2', 'assistant', 'b'), msg('6', 'user', '[wake]')];
+  const plan = planRebase({ updatedAt: 9, messages: disk }, mine, next);
+  assert.equal(ids((plan as { messages: unknown[] }).messages), '2,6,7');
+});
+
+test('planRebase: an edit, a message after ours, a reorder, a missing id → still refuse, and say which', () => {
+  const mine = [msg('1', 'user', 'a'), msg('6', 'user', '[wake]')];
+  const next = [...mine, msg('7', 'assistant', 'r')];
+  const why = (disk: unknown[]) => (planRebase({ updatedAt: 9, messages: disk }, mine, next) as { why: string }).why;
+  assert.match(why([msg('0', 'user', 'x'), msg('1', 'user', 'EDITED'), msg('6', 'user', '[wake]')]), /message 1 was edited/);
+  assert.match(why([...mine, msg('8', 'user', 'new words')]), /written after/);
+  assert.match(why([msg('0', 'user', 'x'), msg('1', 'user', 'a')]), /written after/);
+  assert.match(why([{ role: 'user', content: 'no id' }, ...mine]), /without an id/);
+});
+
+test('planRebase: without `next` only the exact case retries (the old contract)', () => {
+  const mine = [msg('6', 'user', '[wake]')];
+  const plan = planRebase({ updatedAt: 9, messages: [msg('3', 'user', 'restored'), ...mine] }, mine);
+  assert.equal(plan.retry, false);
+});
+
+test('mergeTurnOnto: a rerun drops its old answer, rewrites in place, and keeps the stranger', () => {
+  const mine = [msg('1', 'user', 'q'), msg('2', 'assistant', 'old answer')];
+  const next = [msg('1', 'user', 'q', { anchorRetryNotice: 'n' }), msg('9', 'assistant', 'new answer')];
+  const disk = [msg('0', 'user', 'restored'), ...mine];
+  const out = mergeTurnOnto(disk, mine, next);
+  assert.equal(ids(out), '0,1,9');
+  assert.equal((out[1] as { anchorRetryNotice?: string }).anchorRetryNotice, 'n');
+});
+
+test('mergeTurnOnto: a LATER save of the same turn does not undo the other writer', () => {
+  // After a merge, disk = [restored, wake]; the turn's own view = [wake].
+  // Its final save is built from its own view: [wake, reply].
+  const disk = [msg('0', 'user', 'restored'), msg('6', 'user', '[wake]')];
+  const own = [msg('6', 'user', '[wake]')];
+  const out = mergeTurnOnto(disk, own, [...own, msg('7', 'assistant', 'reply')]);
+  assert.equal(ids(out), '0,6,7');
 });

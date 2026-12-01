@@ -71,7 +71,7 @@ import type { TurnHandoffPlan, TurnEventPayload } from '@/lib/turnEvents';
 import { applyDescriptions } from '@/lib/applyDescriptions';
 import { describeProviderError } from '@/lib/providerErrors';
 import { promotePendingMarker, type ResolvedMarker } from '@/lib/firstOriginal';
-import { planRebase } from '@/lib/saveRebase';
+import { planRebase, mergeTurnOnto } from '@/lib/saveRebase';
 import { undeliveredNotice } from '@/lib/undeliveredInjection';
 import { noticeLanguage } from '@/lib/noticeLanguage';
 import { WAKE_PURPOSE } from '@/lib/wakeSchedule';
@@ -707,6 +707,14 @@ export async function runTurnForQueue(
   // build on) or "someone changed the conversation" (not). Starts as the array
   // loaded at turn start, because before the first save that IS our last word.
   let lastSpine: unknown[] = stored;
+  // THE TURN'S OWN VIEW of that same save. Identical to `lastSpine` until a
+  // rebase had to MERGE (another writer restored or trimmed history around
+  // this turn — see lib/saveRebase.ts, 2026-12-01). After that, disk holds
+  // messages this turn's arrays do not, and every LATER save in the turn (a
+  // handoff pass, an anchor retry, the final reply) is still built from the
+  // turn's own `plan.keep`: written as-is it would pass the guard and silently
+  // undo the other writer. So each save is laid onto disk through the pair.
+  let lastOwn: unknown[] = stored;
   // Why the most recent refusal could not be rebased, for the failure report.
   // Null while nothing has been refused — the two call sites fall back to the
   // sentence they have always printed.
@@ -726,6 +734,8 @@ export async function runTurnForQueue(
     // free when the turn described nothing (returns the same array).
     const described = applyDescriptions(messages as Record<string, unknown>[], describedAttachments);
     messages = described.next;
+    const own = messages;
+    if (lastOwn !== lastSpine) messages = mergeTurnOnto(lastSpine, lastOwn, own);
     // Read BEFORE the save: this is the version the patch is a continuation
     // of, and it is the only thing that lets a tab prove the patch applies to
     // the array it is holding. Taken here rather than at the call site so the
@@ -758,8 +768,12 @@ export async function runTurnForQueue(
     // interrupted is worse.
     if (!r.ok && r.conflict) {
       const fresh = await deps.loadLog(convoId).catch(() => null);
-      const plan = planRebase(fresh, lastSpine);
+      const plan = planRebase(fresh, lastSpine, messages);
       if (plan.retry) {
+        if (plan.messages) {
+          messages = plan.messages;
+          console.warn(`[runner] ${being}/${convoId}: another writer changed history around this turn; its changes are kept and the turn is saved onto them`);
+        }
         const { updatedAt: _freshVersion, ...freshFields } = fresh as Record<string, unknown>;
         void _freshVersion;
         logWithoutVersion = freshFields;
@@ -779,6 +793,8 @@ export async function runTurnForQueue(
     if (r.ok) {
       if (typeof r.writtenUpdatedAt === 'number') guardVersion = r.writtenUpdatedAt;
       lastSpine = messages;
+      // Same array when nothing was merged, so the pair stays "identical".
+      lastOwn = own;
     }
     // ── TELL THE TABS WHAT LANDED, so they do not re-download the log ───────
     //
