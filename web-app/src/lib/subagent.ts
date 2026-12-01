@@ -25,6 +25,7 @@ import { resolveOpenAIRoute } from './openAiRoutes';
 import { usageFromSubagent } from './auxBilling';
 import { recordAuxBilling } from './auxBillingStore';
 import { geminiEchoParts } from './geminiEchoParts';
+import { geminiToolRoundTurns } from './geminiToolRound';
 
 export interface SubagentUsage { input: number; output: number; cacheRead: number; cacheCreate: number }
 // `via` records WHERE the request actually went: the provider label, the exact
@@ -297,19 +298,19 @@ export async function runGeminiSubagent(opts: {
     }
     contents.push({ role: 'model', parts: geminiEchoParts(parts) });
     // functionResponse can't carry an image, so images read this turn are added
-    // as extra inlineData parts in the same follow-up user turn.
+    // as extra inlineData parts — in their own user turn (lib/geminiToolRound.ts).
     const respParts: any[] = [];
     const inlineParts: any[] = [];
     for (const p of fcalls) {
       const r = await dispatchTool(p.functionCall.name, p.functionCall.args || {}, opts.folderName, opts.fullAccess);
       if (r.kind === 'image') {
-        respParts.push({ functionResponse: { name: p.functionCall.name, response: { result: `${r.note} (image follows in this message)` } } });
+        respParts.push({ functionResponse: { name: p.functionCall.name, response: { result: `${r.note} (image follows in the next message)` } } });
         inlineParts.push({ inlineData: { mimeType: r.mimeType, data: r.base64 } });
       } else {
         respParts.push({ functionResponse: { name: p.functionCall.name, response: { result: r.text } } });
       }
     }
-    contents.push({ role: 'user', parts: [...respParts, ...inlineParts] });
+    contents.push(...geminiToolRoundTurns(respParts, inlineParts));
   }
   return { text: '(subagent reached its turn limit without a final answer)', usage };
 }

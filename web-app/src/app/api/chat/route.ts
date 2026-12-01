@@ -330,6 +330,7 @@ import { runShellCommand } from '@/lib/shellTool';
 import { effectiveFullAccess } from '@/lib/agentCapabilities';
 import { buildOpenAiToolReplay, buildAnthropicToolReplay, buildGeminiToolReplay, toolHistoryNote } from '@/lib/toolHistory';
 import { geminiEchoParts } from '@/lib/geminiEchoParts';
+import { geminiToolRoundTurns } from '@/lib/geminiToolRound';
 import { recordToolResult, collectSecrets } from '@/lib/toolResultRecord';
 
 /**
@@ -8254,7 +8255,10 @@ export async function POST(req: Request) {
                 if (fnRespParts.length === 0 && !turnAbort.signal.aborted) {
                   console.warn(`[gemini] tool round produced no functionResponse — calls: ${functionCalls.map((c) => c.name).join(', ') || '(none)'}; model parts: ${rawModelParts.map((p: any) => Object.keys(p || {}).join('+')).join(' | ')}`);
                 }
-                contents = [...contents, { role: 'user', parts: [...fnRespParts, ...extraInlineParts, ...injectParts] }];
+                // Media goes in its OWN user turn, after the function responses:
+                // OpenCode Go refuses the mixed turn for most sessions, with the
+                // same misleading 400 as above (see lib/geminiToolRound.ts).
+                contents = [...contents, ...geminiToolRoundTurns(fnRespParts, extraInlineParts, injectParts)];
                 // Vessel handoff: the turn is over — don't ask this vessel to
                 // continue. The client re-POSTs as the new vessel.
                 if (handoffAccepted) break;
