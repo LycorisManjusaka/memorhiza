@@ -329,6 +329,7 @@ import {
 import { runShellCommand } from '@/lib/shellTool';
 import { effectiveFullAccess } from '@/lib/agentCapabilities';
 import { buildOpenAiToolReplay, buildAnthropicToolReplay, buildGeminiToolReplay, toolHistoryNote } from '@/lib/toolHistory';
+import { geminiEchoParts } from '@/lib/geminiEchoParts';
 import { recordToolResult, collectSecrets } from '@/lib/toolResultRecord';
 
 /**
@@ -7890,7 +7891,9 @@ export async function POST(req: Request) {
                 toolIterations++;
                 // Echo the assistant turn back VERBATIM (with thoughtSignature
                 // intact on each functionCall part) so thinking models accept it.
-                contents = [...contents, { role: 'model', parts: rawModelParts }];
+                // ...minus parts that hold nothing: the closing `{ text: "" }` chunk
+                // is rejected by the OpenCode Go endpoint (see geminiEchoParts.ts).
+                contents = [...contents, { role: 'model', parts: geminiEchoParts(rawModelParts) }];
 
                 // Execute each call, build functionResponse parts for one user turn.
                 // Image reads produce an extra `inlineData` part in the same user turn so
@@ -8284,7 +8287,7 @@ export async function POST(req: Request) {
                 // mid-sentence after the comma).
                 contents = [
                   ...contents,
-                  { role: 'model', parts: cumulativeContinuationParts.slice() },
+                  { role: 'model', parts: geminiEchoParts(cumulativeContinuationParts) },
                   {
                     role: 'user',
                     parts: [{

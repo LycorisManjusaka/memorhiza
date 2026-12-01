@@ -24,6 +24,7 @@ import { webSearch as runWebSearch, webFetch as runWebFetch } from './webTools';
 import { resolveOpenAIRoute } from './openAiRoutes';
 import { usageFromSubagent } from './auxBilling';
 import { recordAuxBilling } from './auxBillingStore';
+import { geminiEchoParts } from './geminiEchoParts';
 
 export interface SubagentUsage { input: number; output: number; cacheRead: number; cacheCreate: number }
 // `via` records WHERE the request actually went: the provider label, the exact
@@ -294,7 +295,7 @@ export async function runGeminiSubagent(opts: {
     if (!fcalls.length) {
       return { text: parts.filter((p: any) => p.text).map((p: any) => p.text).join(''), usage };
     }
-    contents.push({ role: 'model', parts });
+    contents.push({ role: 'model', parts: geminiEchoParts(parts) });
     // functionResponse can't carry an image, so images read this turn are added
     // as extra inlineData parts in the same follow-up user turn.
     const respParts: any[] = [];
