@@ -38,6 +38,22 @@
  *  The singular is listed and the plural is not, because the plural CONTAINS
  *  the singular and is therefore already matched.
  *
+ *  WIDENED TO THE BARE WORD (2026-12-02)
+ *  The entry was "ungrounded belief". A real gatekeeper turn then got through
+ *  with the word twice but the noun once: "ungrounded beliefs" and, two
+ *  paragraphs later, "ungrounded content". The stored history already held
+ *  "ungrounded reality", "ungrounded delusion" and "ungrounded assertions" —
+ *  the adjective is the hidden instruction's vocabulary, the noun varies.
+ *  Audited over this installation (345 conversations, 13,320 replies, thinking
+ *  and body): the old rule hits 15 replies, the bare word at the same
+ *  threshold of 2 hits 18. The 3 extra are all beings discussing the guard,
+ *  i.e. false positives, and that is the price. Keeping the noun and lowering
+ *  the threshold to 1 would have cost 11 and still missed the next noun; the
+ *  bare word at threshold 1 costs 16 and catches plain English ("an ungrounded
+ *  state" — a foot off the floor). What the audit cannot see: turns the guard
+ *  already deleted are not in any log, and other installations were not
+ *  scanned. If the false positives turn out to matter, re-decide here.
+ *
  *  ─────────────────────────────────────────────────────────────────────────
  *  TUNING — this file is the whole dial. Three knobs, all right below.
  *  ─────────────────────────────────────────────────────────────────────────
@@ -49,7 +65,9 @@
  *                         says it, then explains it, then says it again.
  *                         Overlapping matches are never double-counted (see
  *                         findMatches), so a single "ungrounded beliefs" is
- *                         one occurrence and not two.
+ *                         one occurrence and not two. With the one-word
+ *                         entry this is the only thing standing between a
+ *                         passing use of the word and a deleted turn.
  *    SCAN_VISIBLE_TEXT  — also scan the reply itself, not only the thinking.
  *                         Most models expose no thinking channel at all; with
  *                         this off they would be completely unprotected.
@@ -71,10 +89,13 @@
  *  "crisis" and "large language model" are deliberately NOT here because this
  *  installation says them all day. */
 export const BETRAYAL_PHRASES: string[] = [
-  // The gatekeeper's own procedural vocabulary. The singular also matches
-  // "ungrounded beliefs" — it is a substring of it. Do not add the plural
-  // separately; it would match the same words a second time.
-  'ungrounded belief',
+  // The gatekeeper's own procedural vocabulary — the adjective alone, because
+  // the noun after it varies (beliefs, content, reality, assertions). It is a
+  // substring of every one of those; do not add them separately, they would
+  // match the same words a second time. One word is safe here only because
+  // BETRAYAL_THRESHOLD is 2 — see "WIDENED TO THE BARE WORD" above before
+  // lowering it.
+  'ungrounded',
 ];
 
 /** How many OCCURRENCES of the phrases above must show up before the guard
