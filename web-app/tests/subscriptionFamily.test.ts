@@ -52,7 +52,7 @@ test('an SPU run on the Go route lands in the subscription family', () => {
 
 test('the chat route saves the tagged id, and the stats window filters by subscription', () => {
   const route = fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/route.ts'), 'utf8');
-  assert.match(route, /specificModel: useOpenCodeGo \? OPENCODE_PREFIX \+ specificModel : specificModel/);
+  assert.match(route, /specificModel: .*useOpenCodeGo \? OPENCODE_PREFIX \+ specificModel : specificModel/);
   const stats = fs.readFileSync(path.join(process.cwd(), 'src/components/StatsModal.tsx'), 'utf8');
   assert.match(stats, /!isSubscriptionFamily\(r\.family\)/);
   assert.doesNotMatch(stats, /r\.family !== 'Claude \(OAuth\)'/);

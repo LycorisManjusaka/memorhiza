@@ -10,7 +10,10 @@
 
 // `opencode/<id>` is a routing tag (lib/opencodeGo.ts): the same model on
 // another endpoint, so every lookup below strips it first.
-import { bareModelId } from './opencodeGo';
+import { bareModelId as bareGoModelId } from './opencodeGo';
+import { kimiCodeCanonicalId } from './kimiCode';
+// Both routing tags come off here: `opencode/<id>` and `kimicode/<id>`.
+const bareModelId = <T extends string | undefined | null>(id: T) => bareGoModelId(kimiCodeCanonicalId(id)) as T;
 
 export const VISION_CAPABLE_MODELS = new Set<string>([
   // ── Anthropic ──────────────────────────────────────────────────────────────

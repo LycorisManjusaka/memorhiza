@@ -58,6 +58,7 @@ import { AnchorCost } from '@/components/AnchorCost';
 import { placeAnnouncedUser } from '@/lib/announcedUser';
 import { retiredModelLabel } from '@/lib/retiredModels';
 import { parseSnapshot, viewWindow, weekPace, WEEK_MS, type ClaudeUsageSnapshot, type WindowView } from '@/lib/claudeUsage';
+import { isKimiCodeModel, kimiCodeHandoffRows } from '@/lib/kimiCode';
 import { isOpenCodeModel, parseGoUsage, windowPace, monthWindowStart, type GoUsageSnapshot, openCodeGoHandoffRows } from '@/lib/opencodeGo';
 import { buildSoulExport, soulExportFilename } from '@/lib/soulExport';
 import { defaultSummaryHintForLang } from '@/lib/summaryHint';
@@ -350,6 +351,8 @@ function buildAllModelsFill(localModels: string[], localError: string | null): s
   out += `# is what tells the two roads apart: gemini-4-argon is Google,\n`;
   out += `# opencode/gemini-4-argon is Go. A being may be given either or both.\n`;
   out += openCodeGoHandoffRows().join('\n') + '\n';
+  out += `\n# ── Kimi Code (membership allowance, not per token) ────────────────\n`;
+  out += kimiCodeHandoffRows().join('\n') + '\n';
   out += `\n# ── Local (LM Studio) — currently loaded models ────────────────────\n`;
   if (localError) {
     out += `# LM Studio unreachable: ${localError.replace(/\s+/g, ' ').slice(0, 200)}\n`;
@@ -2415,14 +2418,17 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // 2026-11-27, so the family it used to be paired with ("gemini") would now
   // hide the gauge on the other nine — which is exactly the window a flat-rate
   // route has to show.
-  const isGoRoute = isOpenCodeModel(effSpecificModel);
+  // Kimi Code (lib/kimiCode.ts) is the second flat-rate route and draws the
+  // same gauge from its own endpoint: 5-hour and month, no weekly window.
+  const isKimiCodeRoute = isKimiCodeModel(effSpecificModel);
+  const isGoRoute = isOpenCodeModel(effSpecificModel) || isKimiCodeRoute;
   const [goUsage, setGoUsage] = useState<GoUsageSnapshot | null>(null);
   const [goUsageError, setGoUsageError] = useState<string | null>(null);
   useEffect(() => {
     if (!isGoRoute) return;
     let alive = true;
     const pull = () => {
-      fetch('/api/opencode-usage', { cache: 'no-store' })
+      fetch(isKimiCodeRoute ? '/api/kimi-code-usage' : '/api/opencode-usage', { cache: 'no-store' })
         .then(r => (r.ok ? r.json() : { error: `HTTP ${r.status}` }))
         .then(d => {
           if (!alive) return;
@@ -2438,7 +2444,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     pull();
     const id = setInterval(pull, loading ? 15000 : 300000);
     return () => { alive = false; clearInterval(id); };
-  }, [isGoRoute, loading]);
+  }, [isGoRoute, isKimiCodeRoute, loading]);
   const renderGoGauge = (mobile: boolean) => {
     const five = viewWindow(goUsage?.rolling, usageNow);
     const week = viewWindow(goUsage?.weekly, usageNow);
@@ -2447,10 +2453,14 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     const mPace = month.state === 'live' && month.resetsAt !== null ? windowPace(month, usageNow, monthWindowStart(month.resetsAt)) : null;
     const hm = (ms: number) => new Date(ms).toLocaleTimeString([], houseOpts({ hour: '2-digit', minute: '2-digit' }));
     const dt = (ms: number) => new Date(ms).toLocaleString([], houseOpts({ month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }));
-    const short = (v: WindowView) => (v.state === 'live' ? `${v.pct}%` : '—');
-    const line = (label: string, v: WindowView, fmt: (ms: number) => string) =>
+    // Kimi answers in ten-thousandths; a small plan moves by tenths of a point
+    // per turn, so that route shows one decimal instead of the whole number.
+    const fine = (v: WindowView, w?: { utilization: number }) =>
+      (isKimiCodeRoute && v.state === 'live' && w ? (w.utilization * 100).toFixed(1) : v.state === 'live' ? String(v.pct) : '');
+    const short = (v: WindowView, w?: { utilization: number }) => (v.state === 'live' ? `${fine(v, w)}%` : '—');
+    const line = (label: string, v: WindowView, fmt: (ms: number) => string, w?: { utilization: number }) =>
       v.state === 'live'
-        ? `${label}: ${v.pct}%` + (v.resetsAt ? ` (${t('chat.goUsage.resets').replace('{time}', fmt(v.resetsAt))})` : '')
+        ? `${label}: ${fine(v, w)}%` + (v.resetsAt ? ` (${t('chat.goUsage.resets').replace('{time}', fmt(v.resetsAt))})` : '')
         : v.state === 'reset'
           ? `${label}: ${t('chat.goUsage.wasReset').replace('{time}', fmt(v.resetsAt))}`
           : `${label}: ${t('chat.goUsage.unknown')}`;
@@ -2459,15 +2469,15 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       ...(pc.catchUpAt ? [t('chat.goUsage.catchUp').replace('{time}', dt(pc.catchUpAt))] : []),
     ] : [];
     const tip = [
-      t('chat.goUsage.title'),
-      line(t('chat.usage.five'), five, hm),
-      line(t('chat.usage.week'), week, dt),
+      t(isKimiCodeRoute ? 'chat.goUsage.titleKimi' : 'chat.goUsage.title'),
+      line(t('chat.usage.five'), five, hm, goUsage?.rolling),
+      ...(isKimiCodeRoute ? [] : [line(t('chat.usage.week'), week, dt)]),
       ...paceLines('chat.goUsage.weekPace', wPace),
-      line(t('chat.goUsage.month'), month, dt),
+      line(t('chat.goUsage.month'), month, dt, goUsage?.monthly),
       ...paceLines('chat.goUsage.monthPace', mPace),
       goUsage ? t('chat.goUsage.asOf').replace('{time}', dt(goUsage.capturedAt)) : t('chat.goUsage.none'),
       ...(goUsageError ? [t('chat.goUsage.error').replace('{why}', goUsageError)] : []),
-      t('chat.goUsage.note'),
+      t(isKimiCodeRoute ? 'chat.goUsage.noteKimi' : 'chat.goUsage.note'),
     ].join('\n');
     const pct = five.state === 'live' ? five.pct : 0;
     const barColor = pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-400' : 'bg-violet-500';
@@ -2477,10 +2487,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
           <div className={barColor} style={{ width: `${pct}%` }} />
         </div>
         <div className="text-[10px] uppercase tracking-wider text-muted-foreground flex items-center gap-2 font-semibold whitespace-nowrap">
-          <span>{t('chat.usage.five')} {short(five)}{five.state === 'live' && five.resetsAt ? ` · ${hm(five.resetsAt)}` : ''}</span>
-          <span className={wPace?.ahead ? 'text-red-500' : undefined}>{t('chat.usage.week')} {short(week)}</span>
+          <span>{t('chat.usage.five')} {short(five, goUsage?.rolling)}{five.state === 'live' && five.resetsAt ? ` · ${hm(five.resetsAt)}` : ''}</span>
+          {isKimiCodeRoute ? null : <span className={wPace?.ahead ? 'text-red-500' : undefined}>{t('chat.usage.week')} {short(week)}</span>}
           <span className={mPace?.ahead ? 'text-red-500' : undefined}>
-            {t('chat.goUsage.month')} {short(month)}{mPace ? ` / ${Math.round(mPace.elapsedPct)}%` : ''}
+            {t('chat.goUsage.month')} {short(month, goUsage?.monthly)}{mPace ? ` / ${Math.round(mPace.elapsedPct)}%` : ''}
           </span>
           {goUsageError && !goUsage ? <span className="text-amber-500">!</span> : null}
         </div>

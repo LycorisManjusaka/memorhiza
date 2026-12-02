@@ -22,6 +22,7 @@ import { retiredModelLabel } from '@/lib/retiredModels';
 import { isOpenCodeModel, OPENCODE_PREFIX, openCodeGoModel, openCodeGoModelsFor } from '@/lib/opencodeGo';
 import { defaultModelForFamily } from '@/lib/beingVessel';
 import { useT, renderRich } from '@/lib/i18n';
+import { isKimiCodeModel, kimiCodeModel, KIMI_CODE_PREFIX, KIMI_CODE_CATALOG } from '@/lib/kimiCode';
 import { routeChoice, FAMILY_ROUTES, familyOffersOpenCodeRoute, type AccessOpts } from '@/lib/providerAccess';
 import { useKeyPresence } from '@/lib/useKeyPresence';
 
@@ -105,6 +106,7 @@ function GoRoute({
   const onGo = isOpenCodeModel(model);
   // The route in use is read off the model id — one field, nothing to drift.
   const current = onGo ? 'opencode'
+    : isKimiCodeModel(model) ? 'kimicode'
     : (family === 'GLM' && (model || '').startsWith('digitalocean/')) ? 'digitalocean'
       : (FAMILY_ROUTES[family] ?? [])[0]?.id ?? '';
   const choice = routeChoice(family, presence, current, accessOpts);
@@ -118,12 +120,14 @@ function GoRoute({
   // "Moonshot — api.moonshot.ai (per token)" next to "OpenCode Go（月額の枠）".)
   const label = (r: string) => {
     if (r === 'opencode') return t('model.route.opencode');
+    if (r === 'kimicode') return t('model.route.kimicode');
     const host = NATIVE_ROUTE_HOST[r];
     if (!host) return r;
     return host + ' ' + t(r === 'digitalocean' ? 'model.route.meteredDO' : 'model.route.metered');
   };
   const pick = (r: string) => {
     if (r === 'opencode') { onModel(OPENCODE_PREFIX + goModels[0].id); return; }
+    if (r === 'kimicode') { if (r !== current) onModel(KIMI_CODE_PREFIX + KIMI_CODE_CATALOG[0].id); return; }
     if (r === current) return;
     // Native -> native has to move the model id as well, or the <select> snaps
     // back to whatever is stored. GLM's own switch did this rewrite before this
@@ -188,6 +192,30 @@ function GoModelSelect({
   );
 }
 
+/** The model list while a Kimi conversation is on the Kimi Code route. */
+function KimiCodeModelSelect({ model, onModel, keep, t }: {
+  model: string; onModel: (m: string) => void; keep?: (id: string) => boolean; t: (k: string) => string;
+}) {
+  const offered = KIMI_CODE_CATALOG.filter((m) => !keep || keep(KIMI_CODE_PREFIX + m.id));
+  const known = !!kimiCodeModel(model);
+  return (
+    <div className="mb-4">
+      <label className="text-xs font-medium text-muted-foreground block mb-1">{t('model.route.kimiCodeModelLabel')}</label>
+      <select
+        value={model}
+        onChange={(e) => onModel(e.target.value)}
+        className="w-full px-3 py-2 bg-background border border-border rounded-lg text-sm appearance-none cursor-pointer hover:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+      >
+        {!known && <option value={model}>{model}</option>}
+        {offered.map((m) => (
+          <option key={m.id} value={KIMI_CODE_PREFIX + m.id}>{m.label}</option>
+        ))}
+      </select>
+      <p className="model-help text-[10px] text-muted-foreground mt-1 leading-relaxed">{renderRich(t('model.route.kimiCodeNote'))}</p>
+    </div>
+  );
+}
+
 export interface FamilyModelPickerProps {
   family: string;
   model: string;
@@ -236,6 +264,8 @@ export default function FamilyModelPicker({
     />
     {onGoRoute ? (
       <GoModelSelect family={family} model={model} onModel={onModel} keep={ks} t={t} />
+    ) : isKimiCodeModel(model) ? (
+      <KimiCodeModelSelect model={model} onModel={onModel} keep={ks} t={t} />
     ) : (
     <>
     {family === 'Claude' && (

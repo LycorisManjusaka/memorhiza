@@ -75,6 +75,8 @@ export interface CacheUsageLike {
   serverToolCalls?: number;
 }
 
+import { kimiCodeCanonicalId } from './kimiCode';
+
 const M = 1_000_000;
 
 /** Normalize a model id to the JSON key form: lowercase, no "moonshotai/". */
@@ -82,7 +84,7 @@ function normalizeId(id?: string | null): string {
   // `opencode/` is NEXUS's routing tag for the OpenCode Go allowance: the list
   // price is the bare model's, shown as an equivalent the same way Claude OAuth
   // messages are. Whether it is real money is the stats filter's job.
-  return (id || '').trim().replace(/^opencode\//i, '').replace(/^moonshotai\//i, '').toLowerCase().trim();
+  return String(kimiCodeCanonicalId((id || '').trim())).replace(/^opencode\//i, '').replace(/^moonshotai\//i, '').toLowerCase().trim();
 }
 
 /** Look up the price row for a model id, or null if it isn't in the table. */
