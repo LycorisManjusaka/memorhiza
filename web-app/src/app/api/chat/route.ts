@@ -379,7 +379,7 @@ import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
 import { readSenses, readSensesDescription, readMediaForTool, readMediaMaxBytes } from '@/lib/readToolMedia';
 import { wireForVessel, attachmentMaxDataUriLen } from '@/lib/mediaWireLimits';
-import { newVesselTracker, noteAnsweringModel, vesselChangeEvent, type VesselChange } from '@/lib/vesselChange';
+import { newVesselTracker, noteAnsweringModel, vesselChangeEvent, withReason, type VesselChange } from '@/lib/vesselChange';
 
 // Anthropic rejects any image whose longest edge exceeds 2000px on many-image
 // requests, and internally downscales anything over ~1568px for token counting
@@ -2804,6 +2804,7 @@ async function streamClaudeViaAgentSDK(args: {
                     from: sysAny.originalModel ?? sysAny.original_model,
                     to: sysAny.fallbackModel ?? sysAny.fallback_model,
                     scope: sysAny.scope || 'session',
+                    category: refCat,
                   };
                 }
                 console.log(
@@ -2839,10 +2840,13 @@ async function streamClaudeViaAgentSDK(args: {
             // the tool calls of the same message, so the entry sits ahead of
             // the first call the new model made.
             if (msg.type === 'assistant' && !(msg as any).parent_tool_use_id) {
-              const vc = noteAnsweringModel(vesselTracker, (msg as any).message?.model);
-              if (vc) {
+              const vc0 = noteAnsweringModel(vesselTracker, (msg as any).message?.model);
+              if (vc0) {
+                // The envelope (if any) has already arrived by now — see the
+                // header of lib/vesselChange.ts.
+                const vc = withReason(vc0, refusalFallback);
                 vesselChanges.push(vc);
-                console.log(`${oauthTag} vessel change: ${vc.from} -> ${vc.to} (requested ${vc.requested})`);
+                console.log(`${oauthTag} vessel change: ${vc.from} -> ${vc.to} (requested ${vc.requested}) reason=${vc.reason}${vc.category ? ':' + vc.category : ''}`);
                 try { enqueue({ type: 'tool_call', call: vesselChangeEvent(vc, Date.now()) }); } catch {}
               }
             }
@@ -3127,8 +3131,9 @@ async function streamClaudeViaAgentSDK(args: {
           }
           // A change WITHOUT the refusal envelope is the one nothing announced.
           // (With the envelope, the notice above already names both models.)
-          if (vesselChanges.length > 0 && !refusalFallback) {
-            const chain = [vesselChanges[0].from, ...vesselChanges.map(c => c.to)].join(' → ');
+          const silentChanges = vesselChanges.filter(c => c.reason !== 'refusal');
+          if (silentChanges.length > 0) {
+            const chain = silentChanges.map(c => `${c.from} → ${c.to}`).join(', ');
             enqueue({ type: 'notice', content: language === 'ja'
               ? `このターンの途中で、答えるモデルが替わりました: ${chain}。拒否の知らせは届いていません（理由は Claude Code から伝えられていません）。替わった位置は、このメッセージの道具の履歴に入っています。`
               : `The answering model changed during this turn: ${chain}. No refusal envelope arrived (Claude Code gave no reason). Where it changed is recorded in this message's tool-call list.` });

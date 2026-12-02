@@ -16,7 +16,14 @@
  * than the requested one, the field named the fallback in all 8, and it never
  * disagreed with the request in the other 337.
  *
- * What this cannot say: WHY. That is the envelope's job, when there is one.
+ * WHY is the envelope's job, when there is one. Since 2026-12-02 the record
+ * carries what the envelope said (`reason`): 'refusal' with the classifier's
+ * category, or 'unannounced' when no envelope explained the change. Those are
+ * the only two things Claude Code tells us. "Overloaded" is never sent, so it
+ * is never written — 'unannounced' means exactly "nobody said", not a cause.
+ * The envelope arrives BEFORE the fallback model's first completed answer
+ * (measured on the recorded sessions: 45 of 45), so the reason is known at the
+ * moment the change is seen.
  *
  * The record is an `event` entry in the message's tool-call list — the same
  * place and shape as a partner interjection — because its position in that
@@ -51,6 +58,34 @@ export interface VesselChange {
   requested: string;
   from: string;
   to: string;
+  /** What Claude Code said about it. Absent on records saved before 2026-12-02. */
+  reason?: 'refusal' | 'unannounced';
+  /** The classifier's category, when reason is 'refusal' and one was given. */
+  category?: string;
+}
+
+/** The parts of a `model_refusal_fallback` envelope this needs. */
+export interface RefusalEnvelope {
+  to?: unknown;
+  scope?: unknown;
+  category?: unknown;
+  /** Set once the envelope has explained a change; one envelope, one change. */
+  used?: boolean;
+}
+
+/**
+ * Attach the reason to a change. An envelope explains it when it has not been
+ * used yet, is not scoped to a subagent ('local' — the conversation's model did
+ * not move), and names the model the change went to (or names none). Anything
+ * else is 'unannounced'. Marks the envelope used.
+ */
+export function withReason(c: VesselChange, env: RefusalEnvelope | null | undefined): VesselChange {
+  const fits = !!env && !env.used && env.scope !== 'local'
+    && (typeof env.to !== 'string' || !env.to.trim() || sameVessel(env.to, c.to));
+  if (!fits) return { ...c, reason: 'unannounced' };
+  env!.used = true;
+  const cat = typeof env!.category === 'string' ? env!.category.trim() : '';
+  return cat ? { ...c, reason: 'refusal', category: cat } : { ...c, reason: 'refusal' };
 }
 
 /**
@@ -71,7 +106,10 @@ export function noteAnsweringModel(t: VesselTracker, answered: unknown): VesselC
 
 /** The tool-call list entry for one change. */
 export function vesselChangeEvent(c: VesselChange, at: number) {
-  return { name: VESSEL_CHANGE_EVENT, kind: 'event' as const, at, input: { requested: c.requested, from: c.from, to: c.to } };
+  const input: Record<string, string> = { requested: c.requested, from: c.from, to: c.to };
+  if (c.reason) input.reason = c.reason;
+  if (c.category) input.category = c.category;
+  return { name: VESSEL_CHANGE_EVENT, kind: 'event' as const, at, input };
 }
 
 /**
