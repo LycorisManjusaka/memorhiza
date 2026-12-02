@@ -35,9 +35,9 @@ describe('Gemini 4 Carbon wiring', () => {
   it('1. is priced at the published rate — a row exists so its turns do not vanish from stats', () => {
     const p = resolvePrice(ID);
     assert.ok(p, `${ID} has no price row (would be an invisible-zero hole)`);
-    assert.equal(p!.input, 2.0);
-    assert.equal(p!.output, 10);
-    assert.equal(p!.cachedInput, 0.1);
+    assert.equal(p!.input, 4.0);
+    assert.equal(p!.output, 20);
+    assert.equal(p!.cachedInput, 0.2);
   });
 
   it('2. carries image, audio and video natively (bridges stay off)', () => {
