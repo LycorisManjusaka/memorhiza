@@ -1,4 +1,3 @@
-import { isKimiCodeModel, kimiCodeCanonicalId } from './kimiCode';
 // Model-id → billing family, and the Claude OAuth/API split.
 //
 // Extracted from stats/route.ts (2026-11-07) so the SPU billing ledger derives
@@ -43,7 +42,7 @@ export function canonFamily(stored?: string | null): string {
 // and for every SPU billing entry (which stores only the model id it ran).
 export function familyFromModelId(id?: string | null): string {
   // `opencode/<id>` is a cloud routing tag, not a local slug — read the bare id.
-  const s = String(kimiCodeCanonicalId((id || '').toLowerCase().trim())).replace(/^opencode\//, '');
+  const s = (id || '').toLowerCase().trim().replace(/^opencode\//, '');
   if (!s) return 'Unknown';
   // Local LM Studio slugs: vendor/name or name@quant. moonshotai/ is the one
   // cloud id that legitimately carries a slash — everything else with / or @ is
@@ -87,8 +86,6 @@ export function splitClaudeByAuth(family: string, authMode?: string | null): str
 
 /** Suffix of a family that ran on the OpenCode Go monthly allowance. */
 export const OPENCODE_GO_FAMILY_SUFFIX = ' (OpenCode Go)';
-/** Suffix of a family that ran on the Kimi Code membership (lib/kimiCode.ts). */
-export const KIMI_CODE_FAMILY_SUFFIX = ' (Kimi Code)';
 
 /**
  * The stats family for one run, with every flat-rate route split out:
@@ -99,12 +96,11 @@ export const KIMI_CODE_FAMILY_SUFFIX = ' (Kimi Code)';
  */
 export function splitBySubscription(family: string, authMode?: string | null, modelId?: string | null): string {
   if (/^opencode\//i.test((modelId || '').trim())) return family + OPENCODE_GO_FAMILY_SUFFIX;
-  if (isKimiCodeModel((modelId || '').trim())) return family + KIMI_CODE_FAMILY_SUFFIX;
   return splitClaudeByAuth(family, authMode);
 }
 
 /** True for a family whose runs are paid by a flat subscription, not per call. */
 export function isSubscriptionFamily(family?: string | null): boolean {
   const f = family || '';
-  return f === 'Claude (OAuth)' || f.endsWith(OPENCODE_GO_FAMILY_SUFFIX) || f.endsWith(KIMI_CODE_FAMILY_SUFFIX);
+  return f === 'Claude (OAuth)' || f.endsWith(OPENCODE_GO_FAMILY_SUFFIX);
 }

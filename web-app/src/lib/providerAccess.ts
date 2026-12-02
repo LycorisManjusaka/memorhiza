@@ -50,7 +50,7 @@ export const FAMILY_ROUTES: Record<string, ProviderRoute[]> = {
   GLM: [{ id: 'zai', key: 'glm' }, { id: 'digitalocean', key: 'digitalocean' }, { id: 'opencode', key: 'opencode' }],
   Qwen: [{ id: 'dashscope', key: 'qwen' }, { id: 'opencode', key: 'opencode' }],
   DeepSeek: [{ id: 'deepseek', key: 'deepseek' }, { id: 'opencode', key: 'opencode' }],
-  Kimi: [{ id: 'moonshot', key: 'kimi' }, { id: 'opencode', key: 'opencode' }, { id: 'kimicode', key: 'kimi-code' }],
+  Kimi: [{ id: 'moonshot', key: 'kimi' }, { id: 'opencode', key: 'opencode' }],
   Grok: [{ id: 'xai', key: 'grok' }, { id: 'opencode', key: 'opencode' }],
   Minimax: [{ id: 'minimax', key: 'minimax' }, { id: 'opencode', key: 'opencode' }],
   ChatGPT: [{ id: 'openai', key: 'openai' }, { id: 'opencode', key: 'opencode' }],

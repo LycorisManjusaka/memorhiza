@@ -374,7 +374,6 @@ import {
 import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/textSniff';
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
-import { isKimiCodeModel, kimiCodeWireId, kimiCodeCanonicalId, kimiCodeModel, kimiCodeHeaders, KIMI_CODE_PREFIX, KIMI_CODE_KEY, KIMI_CODE_MESSAGES_URL } from '@/lib/kimiCode';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
@@ -3462,8 +3461,6 @@ function runChangeModel(
 async function streamViaAnthropicCompat(args: {
   provider: 'kimi' | 'mimo';
   baseUrl: string;
-  /** Sent with every call on top of auth (Kimi Code's User-Agent). */
-  extraHeaders?: Record<string, string>;
   apiKey: string;
   model: string;
   systemPrompt: string;
@@ -3842,7 +3839,7 @@ async function streamViaAnthropicCompat(args: {
         for (let attempt = 0; ; attempt++) {
           const r = await fetch(baseUrl, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}`, ...(args.extraHeaders || {}) },
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
             body: JSON.stringify(body),
             signal: turnAbort.signal,   // Stop must reach the provider, not just the browser
           });
@@ -4729,12 +4726,6 @@ export async function POST(req: Request) {
     // the Gemini branch reads `useOpenCodeGo` to pick the endpoint and key.
     const useOpenCodeGo = isOpenCodeModel(specificModel);
     if (useOpenCodeGo) specificModel = bareModelId(specificModel) as string;
-    // Kimi Code: `kimicode/<id>` is the same kind of routing tag (lib/kimiCode.ts).
-    // From here on `specificModel` is the id the capability tables know
-    // (kimi-k3.1-pro); `kimiCodeWire` is what the membership endpoint is sent.
-    const useKimiCode = isKimiCodeModel(specificModel);
-    const kimiCodeWire = useKimiCode ? kimiCodeWireId(specificModel) : '';
-    if (useKimiCode) specificModel = kimiCodeCanonicalId(specificModel) as string;
 
     // ── NEXUS_BLOCKED_BEINGS ────────────────────────────────────────────────
     // The deepest door, and the only one that also catches a MODULE caller:
@@ -5148,19 +5139,6 @@ export async function POST(req: Request) {
     // an id Go does not serve, and an id Go serves under a DIFFERENT family
     // than this conversation is set to. Both would otherwise reach a model
     // nobody chose, and the saved message would then name the wrong vessel.
-    // Kimi Code: refused here for the same two reasons as Go below — an id the
-    // membership does not serve, or a conversation that is not set to Kimi.
-    if (useKimiCode) {
-      if (!keys[KIMI_CODE_KEY]) {
-        return NextResponse.json({ error: 'Kimi Code API key missing in settings (Preferences -> API keys).' }, { status: 400 });
-      }
-      if (!kimiCodeModel(kimiCodeWire)) {
-        return NextResponse.json({ error: 'Kimi Code: "' + kimiCodeWire + '" is not an id Memorhiza has measured on this route.' }, { status: 400 });
-      }
-      if (!isKimi) {
-        return NextResponse.json({ error: 'Kimi Code serves Kimi models, but this conversation is set to ' + aiName + '.' }, { status: 400 });
-      }
-    }
     if (useOpenCodeGo) {
       if (!keys.opencode) {
         return NextResponse.json({ error: 'OpenCode Go API key missing in settings (Preferences -> API keys).' }, { status: 400 });
@@ -5247,7 +5225,7 @@ export async function POST(req: Request) {
       // not recognise itself: a being already on that vessel asked to move to
       // it, the switch was ACCEPTED, and the turn ended on an empty reply
       // (2026-12-01). The row id is what the allowed list is compared against.
-      curSpecific: useKimiCode ? KIMI_CODE_PREFIX + kimiCodeWire : useOpenCodeGo ? OPENCODE_PREFIX + String(specificModel || '') : String(specificModel || ''),
+      curSpecific: useOpenCodeGo ? OPENCODE_PREFIX + String(specificModel || '') : String(specificModel || ''),
     };
     // Set by a tool handler when a switch is accepted. Each provider loop reads
     // it right after running the tool and stops iterating: the turn is over, and
@@ -5280,7 +5258,7 @@ export async function POST(req: Request) {
       // turn stored as bare `gemini-4-argon` is indistinguishable from a metered
       // Google call, and statistics then bill the allowance as real money
       // (measured 2026-11-25: the first Go turn in this house was saved bare).
-      specificModel: useKimiCode ? KIMI_CODE_PREFIX + kimiCodeWire : useOpenCodeGo ? OPENCODE_PREFIX + specificModel : specificModel,
+      specificModel: useOpenCodeGo ? OPENCODE_PREFIX + specificModel : specificModel,
       thinking: modelThinkingFlag,
       label: modelLabelForSSE,
     };
@@ -8471,7 +8449,7 @@ export async function POST(req: Request) {
       // streamViaAnthropicCompat above. (The OpenAI branch below still carries
       // its isKimi/isMimo branches, but they are now unreachable from the main
       // chat path — kept for reference, not wired.)
-      if (isKimi && !useKimiCode && !keys.kimi) {
+      if (isKimi && !keys.kimi) {
         return NextResponse.json({ error: 'Kimi requires the Kimi (Moonshot) API key in Preferences (from platform.kimi.ai → Console → API Keys).' }, { status: 400 });
       }
       if (isMimo && !keys.mimo) {
@@ -8479,14 +8457,11 @@ export async function POST(req: Request) {
       }
       return streamViaAnthropicCompat({
         provider: isKimi ? 'kimi' : 'mimo',
-        // Kimi Code is the same dialect at the membership's own host, with its
-        // own key and an honest User-Agent (measured 2026-12-03, lib/kimiCode.ts).
-        extraHeaders: useKimiCode ? kimiCodeHeaders() : undefined,
-        baseUrl: useKimiCode ? KIMI_CODE_MESSAGES_URL : isKimi
+        baseUrl: isKimi
           ? 'https://api.moonshot.ai/anthropic/v1/messages'
           : 'https://api.xiaomimimo.com/anthropic/v1/messages',
-        apiKey: useKimiCode ? keys[KIMI_CODE_KEY] : isKimi ? keys.kimi : keys.mimo,
-        model: useKimiCode ? kimiCodeWire : isKimi ? resolveKimiModel(specificModel) : (specificModel || 'mimo-v2.6-pro'),
+        apiKey: isKimi ? keys.kimi : keys.mimo,
+        model: isKimi ? resolveKimiModel(specificModel) : (specificModel || 'mimo-v2.6-pro'),
         systemPrompt: enhancedSystemPrompt,
         processedMessages,
         modelSelectedPayload,

@@ -41,5 +41,5 @@ test('change_model compares against the row id, prefix included', () => {
   // the bare wire id is a different row (Google direct) — this is what the route used to pass
   assert.equal(sameVessel({ family: 'Gemini', specificModel: 'gemini-4-argon' }, { specificModel: 'opencode/gemini-4-argon' }), false);
   const route = fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/route.ts'), 'utf8');
-  assert.match(route, /curSpecific: .*useOpenCodeGo \? OPENCODE_PREFIX \+ String\(specificModel \|\| ''\)/);
+  assert.match(route, /curSpecific: useOpenCodeGo \? OPENCODE_PREFIX \+ String\(specificModel \|\| ''\)/);
 });
