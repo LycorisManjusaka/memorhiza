@@ -376,8 +376,8 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice } from '@/lib/aiStudioBridge';
-import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope } from '@/lib/aiStudioRun';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, aiStudioHasMedia, aiStudioRunnable } from '@/lib/aiStudioBridge';
+import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia } from '@/lib/aiStudioRun';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
@@ -7181,6 +7181,7 @@ export async function POST(req: Request) {
             registerActiveTurnStop(() => { try { controller.close(); } catch {} try { turnAbort.abort(); } catch {} });
             enqueue(modelSelectedPayload);
             let release: (() => Promise<void>) | null = null;
+            const mediaCleanups: (() => Promise<void>)[] = [];
             try {
               // The soul describes a desk, letters, Read and Bash. None of them
               // exist here. Ephemeris 2026-11-11 read a true tool description
@@ -7188,28 +7189,53 @@ export async function POST(req: Request) {
               // is wider on this route, so the absence is stated every turn in
               // the one place that cannot go stale.
               const soul = `${enhancedSystemPrompt}\n\n${aiStudioEnvironmentNotice(language === 'ja' ? 'ja' : 'en')}`;
+              // Attachments: bytes to disk, then the tool turns each path into a
+              // Drive file id. They are NOT inline base64 on this route — the
+              // file carries `{driveImage:{id}}` and nothing else, which is why
+              // a 30 MB clip is one line. `mediaFiles` is already filtered
+              // upstream by attachmentVisibility, so anything that went to the
+              // eyes/ears bridge is a description in `content` by now and is
+              // not here to send twice.
+              const aiStudioMessages: any[] = [];
+              for (const m of processedMessages as any[]) {
+                const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || []);
+                if (staged.length) mediaCleanups.push(cleanup);
+                aiStudioMessages.push({
+                  role: String(m.role || ''),
+                  content: String(m.content ?? ''),
+                  media: staged,
+                });
+              }
               const file = buildAiStudioFile({
                 systemInstruction: soul,
-                messages: processedMessages.map((m: any) => ({ role: String(m.role || ''), content: String(m.content ?? '') })),
+                messages: aiStudioMessages,
                 model: specificModel,
                 thinkingLevel: modelParams.thinkingLevel,
                 temperature: modelParams.temperature,
                 topP: modelParams.topP,
                 topK: modelParams.topK,
                 tools: {
-                  // Google's own sandbox and search. Code execution is
-                  // mutually exclusive with media attachments (つよ measured
-                  // it), and nothing here attaches media yet.
+                  // Google's own sandbox and search. Code execution is mutually
+                  // exclusive with media attachments (つよ measured it), so
+                  // buildAiStudioFile turns it off when this turn carries any —
+                  // the attachment is a file a partner handed over, the toggle
+                  // is a setting someone left on.
                   search: !!modelParams.enableWebSearch,
                   browse: !!modelParams.enableWebSearch,
                   codeExecution: !!toolUseEnabled,
                 },
               }) as any;
-              const pending = String(file?.chunkedPrompt?.pendingInputs?.[0]?.text ?? '');
-              if (!pending) {
+              if (toolUseEnabled && aiStudioHasMedia(aiStudioMessages)) {
+                enqueue({ type: 'notice', content: noticeJa
+                  ? 'このターンは添付があるので、コード実行（Google のサンドボックスの Python）を切って送りました。AI Studio ではこの2つを同時に使えません（つよの実測）。添付を優先しています。'
+                  : 'This turn carries attachments, so code execution (Python in Google\'s sandbox) was turned off for it. AI Studio does not allow both at once (つよ measured it); the attachments take precedence.' });
+              }
+              if (!aiStudioRunnable(file)) {
                 // A continuation: the last message is the being's own. AI Studio
                 // has no continuation path, and inventing a prompt to fill the
-                // box would put words in someone's mouth.
+                // box would put words in someone's mouth. An attachment-only
+                // turn is NOT this case — aiStudioRunnable() says so, because
+                // the empty box there is the honest state of a real turn.
                 enqueue({ type: 'notice', content: noticeJa
                   ? 'Google AI Studio の経路では「続ける」が使えません（あの画面に継続の道が無いので、最後が存在自身のメッセージだとターンを開けません）。'
                   : 'The Google AI Studio route cannot continue a half-written answer: that screen has no continuation path, so a turn whose last message is the being\'s own has nothing to send.' });
@@ -7262,6 +7288,15 @@ export async function POST(req: Request) {
                 signal: turnAbort.signal,
               });
               for (const l of res.log) console.log(`[aistudio] ${l}`);
+              if (res.attachFailed.length) {
+                // The turn ran; these files did not reach it. Said out loud
+                // because a silently missing attachment reads, from inside the
+                // conversation, as a file that arrived and said nothing.
+                const list = res.attachFailed.map((a) => `${a.name}（${a.error}）`).join('、');
+                enqueue({ type: 'notice', content: noticeJa
+                  ? `添付のうち ${res.attachFailed.length} 件を Google AI Studio に渡せませんでした: ${list}。会話にはその旨の一行が入っています。`
+                  : `${res.attachFailed.length} attachment(s) could not be handed to Google AI Studio: ${list}. A line saying so is in the conversation instead.` });
+              }
 
               const answer = readAiStudioAnswer({ chunkedPrompt: { chunks: res.fresh } }, 0);
               // Thoughts first, then the answer: AI Studio does not stream, so
@@ -7304,6 +7339,10 @@ export async function POST(req: Request) {
               try { controller.close(); } catch {}
             } finally {
               if (release) { try { await release(); } catch {} }
+              // The staged copies, not the ones in Drive: those ARE the
+              // attachment now (the file references their ids) and deleting
+              // them would break every past turn that points at them.
+              for (const c of mediaCleanups) { try { await c(); } catch {} }
             }
           },
         });

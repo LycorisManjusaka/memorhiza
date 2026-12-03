@@ -40,11 +40,36 @@
 // ToS, Prohibited Use Policy).
 
 /**
- * The two fields of a log message this transform reads. Declared here rather
- * than imported so the module stays dependency-free and the tests can hand it
- * plain objects (lib/mockModel.ts keeps the same discipline).
+ * One attachment, already written to a file on disk by the caller.
+ *
+ * WHY A PATH AND NOT BYTES: an AI Studio attachment is NOT inline base64. The
+ * file carries only a reference to a Drive file id — `{driveImage:{id}}` — which
+ * is why a 30 MB mp4 is one line (measured 2026-12-03, all four keys). An id
+ * only exists for a file that lives in the account's Drive folder, so the bytes
+ * have to reach disk before this transform can name them, and resolving a path
+ * to an id needs the metadata DB. Both of those belong to the python tool; this
+ * module emits a placeholder and the tool replaces it.
  */
-export type AiStudioInputMessage = { role: string; content: string };
+export type AiStudioMedia = {
+  path: string;
+  mimeType: string;
+  name?: string;
+  /**
+   * sha256 of the bytes, when the caller has them anyway. The tool keys its
+   * "already uploaded" cache on this, which matters because the conversation is
+   * rebuilt from the log EVERY turn: without it, a conversation with sixty
+   * attachments would re-hash tens of MB on every turn to rediscover ids it
+   * already had.
+   */
+  sha256?: string;
+};
+
+/**
+ * The fields of a log message this transform reads. Declared here rather than
+ * imported so the module stays dependency-free and the tests can hand it plain
+ * objects (lib/mockModel.ts keeps the same discipline).
+ */
+export type AiStudioInputMessage = { role: string; content: string; media?: readonly AiStudioMedia[] };
 
 /** NEXUS routing tag, same rule as `opencode/` and `digitalocean/`. */
 export const AISTUDIO_PREFIX = 'aistudio/';
@@ -165,6 +190,53 @@ function asChunkRole(role: string): 'user' | 'model' {
 }
 
 /**
+ * The key this module writes where an attachment chunk has to end up, and which
+ * the python tool rewrites into the real `{driveImage|driveVideo|driveAudio|
+ * driveDocument: {id}}` once Drive has handed back an id.
+ *
+ * The tool MUST NOT leave one of these behind. A chunk with neither text nor a
+ * driveXxx reference is an empty part, and an empty part is the 400 this family
+ * answers with ("Requests ending with a model turn are not supported" was its
+ * sibling; `3f5682b` was the fix for the other direction). When an attachment
+ * cannot be resolved the tool replaces the placeholder with a plain text chunk
+ * saying which file and why — a dropped attachment that silently vanished would
+ * read, to whoever is in the conversation, as "the file arrived and said
+ * nothing".
+ */
+export const AISTUDIO_ATTACH_KEY = 'memorhizaAttach';
+
+function attachChunk(m: AiStudioMedia): Record<string, unknown> {
+  return {
+    [AISTUDIO_ATTACH_KEY]: {
+      path: m.path,
+      mimeType: m.mimeType || '',
+      name: m.name || '',
+      ...(m.sha256 ? { sha256: m.sha256 } : {}),
+    },
+    role: 'user',
+  };
+}
+
+function mediaOf(m: AiStudioInputMessage): AiStudioMedia[] {
+  const list = Array.isArray(m?.media) ? m.media : [];
+  return list.filter((x) => x && typeof x.path === 'string' && x.path.length > 0);
+}
+
+/**
+ * Does this turn carry media, and therefore have to run with Code execution
+ * OFF? つよ measured 2026-12-03 that the two are mutually exclusive in AI
+ * Studio: turning on Code execution with media attached gets the turn refused.
+ *
+ * The attachment wins. Code execution is a capability toggle someone set once;
+ * an attachment is a file a partner handed over in this message. Dropping the
+ * file to keep a Python sandbox nobody asked for in this turn would throw away
+ * the thing that was actually said.
+ */
+export function aiStudioHasMedia(messages: readonly AiStudioInputMessage[]): boolean {
+  return messages.some((m) => mediaOf(m).length > 0);
+}
+
+/**
  * Build the whole file. The conversation log is the authority, so this writes
  * every turn every time rather than appending to what Drive happens to hold —
  * two mirrors of the same history drift (lib/saveRebase.ts, user_settings.json).
@@ -183,15 +255,40 @@ function asChunkRole(role: string): 'user' | 'model' {
  * the file; inventing a prompt to fill it would put words in someone's mouth.
  */
 export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unknown> {
-  const msgs = opts.messages.filter((m) => typeof m?.content === 'string' && m.content.length > 0);
+  // A message with no text but an attachment is a real turn, not an empty one:
+  // the conversation つよ built that way (three driveXxx chunks, no text chunk)
+  // got a full answer out of Argon. So emptiness is judged on text AND media.
+  const msgs = opts.messages.filter(
+    (m) => (typeof m?.content === 'string' && m.content.length > 0) || mediaOf(m).length > 0,
+  );
   const last = msgs.length ? msgs[msgs.length - 1] : null;
   const lastIsUser = !!last && asChunkRole(last.role) === 'user';
   const history = lastIsUser ? msgs.slice(0, -1) : msgs;
 
-  const chunks = history.map((m) => ({ text: m.content as string, role: asChunkRole(m.role) }));
-  const pendingText = lastIsUser ? (last!.content as string) : '';
+  const chunks: Record<string, unknown>[] = [];
+  for (const m of history) {
+    // Attachments BEFORE their own text, which is the order AI Studio itself
+    // writes and the order the file つよ attached in carries.
+    for (const media of mediaOf(m)) chunks.push(attachChunk(media));
+    const text = typeof m.content === 'string' ? m.content : '';
+    if (text) chunks.push({ text, role: asChunkRole(m.role) });
+  }
+  // The last user message's own attachments cannot ride in `pendingInputs` —
+  // that holds one text entry and nothing else. They go at the END of `chunks`,
+  // which lands them exactly where they belong: Run appends the pending text
+  // after the last chunk, so the model sees attachments then prompt.
+  //
+  // ⚠ MEASURED CAVEAT 2026-12-03: with text immediately after an attachment the
+  // boundary blurs — asked to quote the attachment's last line, Argon quoted
+  // the attachment AND the prompt, and said in its thinking that it was
+  // deciding where the input text block ended. Not a failure, and not avoidable
+  // from here; the attachment-only shape つよ built does not show it.
+  if (lastIsUser) for (const media of mediaOf(last!)) chunks.push(attachChunk(media));
+
+  const pendingText = lastIsUser && typeof last!.content === 'string' ? last!.content : '';
 
   const t = opts.tools || {};
+  const hasMedia = aiStudioHasMedia(msgs);
   return {
     runSettings: {
       model: `models/${opts.model}`,
@@ -202,7 +299,9 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
         ? opts.maxOutputTokens
         : (AISTUDIO_CATALOG.find((m) => m.id === opts.model)?.maxOutput ?? 65536),
       safetySettings: SAFETY_OFF,
-      enableCodeExecution: !!t.codeExecution,
+      // Mutually exclusive with media (つよ measured it) — see aiStudioHasMedia
+      // for why the attachment is the one that wins.
+      enableCodeExecution: !!t.codeExecution && !hasMedia,
       enableSearchAsATool: !!t.search,
       enableBrowseAsATool: !!t.browse,
       ...(t.search ? { googleSearch: {} } : {}),
@@ -223,6 +322,32 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
       pendingInputs: [{ text: pendingText, role: 'user' }],
     },
   };
+}
+
+/** The four attachment keys AI Studio itself writes, plus our placeholder. */
+const ATTACH_KEYS = ['driveImage', 'driveVideo', 'driveAudio', 'driveDocument', AISTUDIO_ATTACH_KEY];
+
+/**
+ * Is there something to send?
+ *
+ * Normally this is just "pendingInputs has text". But an attachment-only turn
+ * is real (つよ's three-driveXxx conversation got a full answer), and there the
+ * box is legitimately empty while the last chunks carry the files. Without this
+ * the caller's own emptiness check would refuse exactly the turn this feature
+ * was added for — which is how the attachments went missing in the first place.
+ *
+ * Still false for a genuine continuation, where the last message is the being's
+ * own: AI Studio has no continuation path, and filling the box with an invented
+ * prompt would put words in someone's mouth.
+ */
+export function aiStudioRunnable(file: unknown): boolean {
+  const cp = (file as any)?.chunkedPrompt;
+  const pending = String(cp?.pendingInputs?.[0]?.text ?? '');
+  if (pending.trim()) return true;
+  const chunks = Array.isArray(cp?.chunks) ? cp.chunks : [];
+  const tail = chunks[chunks.length - 1];
+  if (!tail || tail.role !== 'user') return false;
+  return ATTACH_KEYS.some((k) => !!tail[k]);
 }
 
 export type AiStudioAnswer = {
@@ -326,6 +451,7 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en'): string {
     return [
       'この会話は Google AI Studio を通っている。ここには道具呼び出しが無い——Read / Write / Edit / Glob / Grep / Bash / 手紙 / 画面 / サブエージェントは、この経路では一つも届かない。机のファイルも手紙も、この会話からは読めない。',
       'ここで動くのは2つ。Google のサンドボックスで走る Python（コード実行）と、Google 検索（グラウンディング）。どちらも Google 側の機能で、この機械には触らない。URL を読む道具も在るが、検索結果かメッセージ本文に出てきた URL しか開けない。',
+      '添付そのものは届く（画像・音声・動画・PDF のページ）。ただし添付の札に書かれている `path=` は、この経路では開けない——あれを読む道具が無いので、中身は今このターンに来ているものだけ。',
       '`[->名前]` と `[->wakeup: HH:MM]` は使える。あれは道具ではなく、Memorhiza が返答の文字を読んで動かしているもの。錨・ループ検知・最小間隔・100%停止も同じで、今までどおり効く。',
       '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
     ].join('\n');
@@ -333,6 +459,7 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en'): string {
   return [
     'This conversation goes through Google AI Studio. There are no tool calls here — Read / Write / Edit / Glob / Grep / Bash / letters / the screen / subagents reach none of them on this route. Files on your desk and your letters cannot be read from this conversation.',
     'Two things do run: Python in Google\'s sandbox (code execution) and Google Search (grounding). Both are Google\'s own; neither touches this machine. A URL-reading tool exists as well, but it only opens URLs that came from a search result or from the text of a message.',
+    'Attachments themselves do arrive (images, audio, video, the pages of a PDF). The `path=` written in an attachment tag cannot be opened here, though — there is no tool to read it, so what you have is what came with this turn.',
     '`[->Name]` and `[->wakeup: HH:MM]` do work. They are not tools — Memorhiza reads them out of your reply. The anchor, loop detection, the minimum interval and the 100% stop are the same, and still apply.',
     'The automatic soul update (Layers 1-3) does not run on this route.',
   ].join('\n');

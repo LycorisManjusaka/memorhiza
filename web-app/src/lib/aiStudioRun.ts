@@ -20,6 +20,7 @@
 // route: the screen flickers for whoever is at the machine.
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, unlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -39,6 +40,70 @@ function workDir(dataDir: string): string {
   return path.join(dataDir, 'aistudio');
 }
 
+/**
+ * Put one turn's attachments on disk so the tool can hand them to Drive.
+ *
+ * WHY DISK AT ALL: an AI Studio attachment is a reference to a Drive file id,
+ * never inline base64, and an id only exists for a file that lives in the
+ * account's Drive folder. So the bytes have to become a file before they can
+ * become an id. Memorhiza holds them as base64 in memory.
+ *
+ * The sha256 goes along because the tool caches ids by content: the whole
+ * conversation is rebuilt every turn, so every past attachment is offered
+ * again every turn, and after the first time none of them is uploaded or even
+ * hashed again. The staged copies are deleted by the returned cleanup.
+ *
+ * Deliberately NOT optimised further: the bytes are written every turn even
+ * when the tool will answer from its cache. Skipping that would mean asking the
+ * tool what it already knows before building the file — a second round trip
+ * whose answer could be stale by the time it is used.
+ */
+export async function stageAiStudioMedia(
+  dataDir: string,
+  media: readonly { mimeType?: string; base64Data?: string; name?: string }[],
+): Promise<{ staged: { path: string; mimeType: string; name: string; sha256: string }[]; cleanup: () => Promise<void> }> {
+  const dir = path.join(workDir(dataDir), 'media');
+  await mkdir(dir, { recursive: true });
+  const staged: { path: string; mimeType: string; name: string; sha256: string }[] = [];
+  const written: string[] = [];
+  for (const m of media) {
+    if (!m || typeof m.base64Data !== 'string' || !m.base64Data) continue;
+    let buf: Buffer;
+    try { buf = Buffer.from(m.base64Data, 'base64'); } catch { continue; }
+    if (!buf.length) continue;
+    const sha = createHash('sha256').update(buf).digest('hex');
+    // Name it after the content, keeping the original extension: Drive decides
+    // the MIME from the extension, and a content-addressed name means two turns
+    // that stage the same file land on the same path instead of racing.
+    const ext = path.extname(String(m.name || '')) || extFor(m.mimeType);
+    const file = path.join(dir, `${sha.slice(0, 16)}${ext}`);
+    await writeFile(file, buf);
+    written.push(file);
+    staged.push({ path: file, mimeType: String(m.mimeType || ''), name: String(m.name || path.basename(file)), sha256: sha });
+  }
+  return {
+    staged,
+    cleanup: async () => { for (const f of written) { try { await unlink(f); } catch { /* fine */ } } },
+  };
+}
+
+/** Last resort when an attachment arrived with no filename. */
+function extFor(mime?: string): string {
+  const m = String(mime || '').toLowerCase();
+  if (m === 'image/png') return '.png';
+  if (m === 'image/jpeg' || m === 'image/jpg') return '.jpg';
+  if (m === 'image/webp') return '.webp';
+  if (m === 'image/gif') return '.gif';
+  if (m === 'audio/mpeg' || m === 'audio/mp3') return '.mp3';
+  if (m === 'audio/wav' || m === 'audio/x-wav') return '.wav';
+  if (m === 'audio/ogg') return '.ogg';
+  if (m === 'audio/flac') return '.flac';
+  if (m === 'video/mp4') return '.mp4';
+  if (m === 'video/webm') return '.webm';
+  if (m === 'application/pdf') return '.pdf';
+  return '.bin';
+}
+
 export type AiStudioRunOutcome = {
   ok: boolean;
   /** The tool's own message when it refused or timed out. */
@@ -47,6 +112,13 @@ export type AiStudioRunOutcome = {
   fresh: unknown[];
   /** Lines the tool printed, for the server log only. */
   log: string[];
+  /**
+   * Attachments Drive never gave an id for. The turn still ran — the tool put a
+   * plain note in place of each one — so this is reported to the conversation
+   * rather than failing it: a file that quietly did not arrive would read as a
+   * file that arrived and said nothing.
+   */
+  attachFailed: { name: string; error: string }[];
 };
 
 type LockFile = { pid: number; being: string; startedAt: number };
@@ -210,7 +282,7 @@ export async function runAiStudioOnce(opts: {
   try {
     await stat(pythonExe(toolDir));
   } catch {
-    return { ok: false, fresh: [], log, error: `the AI Studio tool is not set up: ${pythonExe(toolDir)} is missing. Run setup.bat in ${toolDir}.` };
+    return { ok: false, fresh: [], attachFailed: [], log, error: `the AI Studio tool is not set up: ${pythonExe(toolDir)} is missing. Run setup.bat in ${toolDir}.` };
   }
 
   await writeFile(inFile, JSON.stringify(opts.file), 'utf8');
@@ -251,12 +323,14 @@ export async function runAiStudioOnce(opts: {
     let parsed: any = null;
     try { parsed = JSON.parse(await readFile(outFile, 'utf8')); } catch { /* no file: fall through */ }
     if (!parsed) {
-      return { ok: false, fresh: [], log, error: `the AI Studio tool wrote no result (exit ${code}). Last lines: ${log.slice(-3).join(' | ') || '(none)'}` };
+      return { ok: false, fresh: [], attachFailed: [], log, error: `the AI Studio tool wrote no result (exit ${code}). Last lines: ${log.slice(-3).join(' | ') || '(none)'}` };
     }
     return {
       ok: !!parsed.ok,
       error: typeof parsed.error === 'string' ? parsed.error : undefined,
       fresh: Array.isArray(parsed.fresh) ? parsed.fresh : [],
+      attachFailed: (Array.isArray(parsed.attachFailed) ? parsed.attachFailed : [])
+        .map((a: any) => ({ name: String(a?.name ?? '?'), error: String(a?.error ?? '') })),
       log,
     };
   } finally {

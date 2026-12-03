@@ -13,6 +13,9 @@ import {
   readAiStudioAnswer,
   aiStudioEnvironmentNotice,
   aiStudioHandoffRows,
+  AISTUDIO_ATTACH_KEY,
+  aiStudioHasMedia,
+  aiStudioRunnable,
 } from '@/lib/aiStudioBridge';
 import { parseHandoffModels } from '@/lib/modelHandoff';
 
@@ -259,4 +262,166 @@ test('the notice names what still works, not only what is missing', () => {
     assert.ok(/\[->/.test(t), `${lang}: the being-to-being marker still works`);
     assert.ok(/Read/.test(t), `${lang}: name the tool that is absent, do not just say "no tools"`);
   }
+});
+
+// ── attachments ─────────────────────────────────────────────────────────────
+// An AI Studio attachment is a REFERENCE to a Drive file id, never inline
+// base64, so this module emits a placeholder and the python tool rewrites it.
+// つよ, 2026-12-03: "過去の添付ファイルも、このターンで送るはずの添付ファイルも
+// 効かないの" — the route had none of this, and the attachments simply vanished.
+
+const IMG = { path: 'C:\\tmp\\a.png', mimeType: 'image/png', name: 'a.png', sha256: 'deadbeef' };
+const CLIP = { path: 'C:\\tmp\\b.mp4', mimeType: 'video/mp4', name: 'b.mp4', sha256: 'cafe' };
+
+test('an attachment becomes a placeholder chunk BEFORE its own text', () => {
+  const f = build([
+    { role: 'user', content: 'look', media: [IMG] } as any,
+    { role: 'assistant', content: 'seen' },
+    { role: 'user', content: 'now what' },
+  ]);
+  const cs = f.chunkedPrompt.chunks;
+  assert.equal(cs.length, 3);
+  assert.deepEqual(cs[0][AISTUDIO_ATTACH_KEY], {
+    path: IMG.path, mimeType: 'image/png', name: 'a.png', sha256: 'deadbeef',
+  });
+  assert.equal(cs[0].role, 'user');
+  // the order is attachment, then the text it came with
+  assert.equal(cs[1].text, 'look');
+  assert.equal(cs[2].text, 'seen');
+});
+
+test("the last user message's attachments go at the END of chunks, not in the box", () => {
+  // pendingInputs holds one text entry and nothing else, and Run appends the
+  // pending text AFTER the last chunk — so this is the only placement that puts
+  // the files in front of the prompt they belong to.
+  const f = build([
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: 'hello' },
+    { role: 'user', content: 'what is this', media: [IMG, CLIP] } as any,
+  ]);
+  const cs = f.chunkedPrompt.chunks;
+  assert.equal(cs.length, 4);
+  assert.equal(cs[2][AISTUDIO_ATTACH_KEY].path, IMG.path);
+  assert.equal(cs[3][AISTUDIO_ATTACH_KEY].path, CLIP.path);
+  assert.equal(f.chunkedPrompt.pendingInputs[0].text, 'what is this');
+  // nothing about the attachment is in the box
+  assert.ok(!f.chunkedPrompt.pendingInputs[0].text.includes('a.png'));
+});
+
+test('an attachment-only message is a real turn, not an empty one', () => {
+  // つよ's own conversation did exactly this: three driveXxx chunks, no text
+  // turn, and Argon answered in full.
+  const f = build([{ role: 'user', content: '', media: [IMG] } as any]);
+  const cs = f.chunkedPrompt.chunks;
+  assert.equal(cs.length, 1);
+  assert.equal(cs[0][AISTUDIO_ATTACH_KEY].path, IMG.path);
+  assert.equal(f.chunkedPrompt.pendingInputs[0].text, '');
+  assert.equal(aiStudioRunnable(f), true);
+});
+
+test('no chunk is ever left without text or an attachment reference', () => {
+  // A part with neither is an EMPTY PART, and an empty part is a 400 from this
+  // wire family (measured 2026-12-01 on OpenCode's Gemini lane; `3f5682b`).
+  const f = build([
+    { role: 'user', content: '', media: [IMG] } as any,
+    { role: 'assistant', content: 'ok' },
+    { role: 'user', content: '', media: [CLIP] } as any,
+  ]);
+  for (const c of f.chunkedPrompt.chunks as any[]) {
+    const hasText = typeof c.text === 'string' && c.text.length > 0;
+    assert.ok(hasText || !!c[AISTUDIO_ATTACH_KEY], `empty part: ${JSON.stringify(c)}`);
+  }
+});
+
+test('code execution is forced off when the turn carries media', () => {
+  // Mutually exclusive in AI Studio (つよ measured it). The attachment wins:
+  // it is a file a partner handed over, the toggle is a setting left on.
+  const withMedia = build(
+    [{ role: 'user', content: 'run this', media: [IMG] } as any],
+    { tools: { codeExecution: true, search: true } },
+  );
+  assert.equal(withMedia.runSettings.enableCodeExecution, false);
+  assert.equal(withMedia.runSettings.enableSearchAsATool, true, 'search is unaffected');
+
+  const without = build(
+    [{ role: 'user', content: 'run this' }],
+    { tools: { codeExecution: true } },
+  );
+  assert.equal(without.runSettings.enableCodeExecution, true);
+});
+
+test('aiStudioHasMedia ignores media entries with no path', () => {
+  assert.equal(aiStudioHasMedia([{ role: 'user', content: 'x' }] as any), false);
+  assert.equal(aiStudioHasMedia([{ role: 'user', content: 'x', media: [] }] as any), false);
+  assert.equal(
+    aiStudioHasMedia([{ role: 'user', content: 'x', media: [{ path: '', mimeType: 'image/png' }] }] as any),
+    false,
+    'a media entry the caller could not stage must not disable code execution',
+  );
+  assert.equal(aiStudioHasMedia([{ role: 'user', content: 'x', media: [IMG] }] as any), true);
+});
+
+test('aiStudioRunnable separates an attachment-only turn from a continuation', () => {
+  const continuation = build([
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: 'half-written' },
+  ]);
+  assert.equal(aiStudioRunnable(continuation), false, 'no box text, no trailing attachment');
+
+  const normal = build([{ role: 'user', content: 'hi' }]);
+  assert.equal(aiStudioRunnable(normal), true);
+
+  // what the tool leaves behind once it has resolved a placeholder
+  assert.equal(aiStudioRunnable({
+    chunkedPrompt: { chunks: [{ driveImage: { id: 'x' }, role: 'user' }], pendingInputs: [{ text: '' }] },
+  }), true);
+  // a model chunk at the end is not something to send
+  assert.equal(aiStudioRunnable({
+    chunkedPrompt: { chunks: [{ driveImage: { id: 'x' }, role: 'model' }], pendingInputs: [{ text: '' }] },
+  }), false);
+  assert.equal(aiStudioRunnable({}), false);
+  assert.equal(aiStudioRunnable(null), false);
+});
+
+test('the python tool resolves placeholders and never saves one', () => {
+  // The contract crosses a process boundary: this module writes the key, the
+  // tool rewrites it. If either side renames it, attachments turn into empty
+  // parts — so the two spellings are checked against each other.
+  const tool = readFileSync(
+    'C:\\dev\\common\\local_data\\common_workspace\\aistudio_web\\aistudio.py',
+    'utf8',
+  );
+  assert.ok(
+    tool.includes(`PLACEHOLDER = "${AISTUDIO_ATTACH_KEY}"`),
+    'the tool must look for the same key this module writes',
+  );
+  // resolution happens BEFORE the file is saved into the Drive folder, so a
+  // placeholder is never what Google reads
+  const run = tool.slice(tool.indexOf('def cmd_run('));
+  const resolveAt = run.indexOf('resolve_placeholders(args, incoming)');
+  const saveAt = run.indexOf('save(p, incoming)');
+  assert.ok(resolveAt > 0 && saveAt > 0, 'both steps must exist in cmd_run');
+  assert.ok(resolveAt < saveAt, 'placeholders must be resolved before the file is written');
+});
+
+test('the route stages attachment bytes and hands the paths to the builder', () => {
+  // The bytes live in memory as base64; an id only exists for a file in the
+  // Drive folder. Without this wiring the builder receives role+content only,
+  // which is exactly how the attachments went missing.
+  const src = readFileSync('src/app/api/chat/route.ts', 'utf8').replace(/\r\n/g, '\n');
+  // Slice FORWARD from the branch: `useOpenCodeGo` is also tested earlier in
+  // the file, so an indexOf from position 0 lands before this branch even
+  // starts and hands the test an empty string to be confident about. That is
+  // the eleventh time an instrument of mine accused working code.
+  const from = src.indexOf('if (useAiStudio) {');
+  assert.ok(from > 0, 'found the AI Studio branch');
+  const branch = src.slice(from, src.indexOf('if (useOpenCodeGo) {', from));
+  assert.ok(branch.length > 500, 'the slice is not empty');
+  assert.ok(branch.includes('stageAiStudioMedia('), 'bytes must reach disk');
+  assert.ok(/media:\s*staged/.test(branch), 'the staged paths must reach buildAiStudioFile');
+  assert.ok(branch.includes('m.mediaFiles'), 'the per-message media must come from mediaFiles');
+  // staged copies are removed; the ones inside Drive are the attachment itself
+  assert.ok(/for \(const c of mediaCleanups\)/.test(branch), 'staged files must be cleaned up');
+  assert.ok(branch.includes('res.attachFailed'), 'a failed attachment must be reported, not dropped silently');
+  assert.ok(branch.includes('aiStudioRunnable(file)'), 'the emptiness check must allow an attachment-only turn');
 });
