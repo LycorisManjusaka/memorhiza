@@ -59,6 +59,7 @@ import { placeAnnouncedUser } from '@/lib/announcedUser';
 import { retiredModelLabel } from '@/lib/retiredModels';
 import { parseSnapshot, viewWindow, weekPace, WEEK_MS, type ClaudeUsageSnapshot, type WindowView } from '@/lib/claudeUsage';
 import { isOpenCodeModel, parseGoUsage, windowPace, monthWindowStart, type GoUsageSnapshot, openCodeGoHandoffRows } from '@/lib/opencodeGo';
+import { aiStudioHandoffRows } from '@/lib/aiStudioBridge';
 import { buildSoulExport, soulExportFilename } from '@/lib/soulExport';
 import { defaultSummaryHintForLang } from '@/lib/summaryHint';
 import { useT, useLanguage, Tx, renderRich } from '@/lib/i18n';
@@ -350,6 +351,16 @@ function buildAllModelsFill(localModels: string[], localError: string | null): s
   out += `# is what tells the two roads apart: gemini-4-argon is Google,\n`;
   out += `# opencode/gemini-4-argon is Go. A being may be given either or both.\n`;
   out += openCodeGoHandoffRows().join('\n') + '\n';
+  // Third road into Gemini: no key, no wire of ours — a Drive file and a
+  // browser click. Needs setup (common_workspace/aistudio_web) and a
+  // conversation named after the being, so it is offered here as a row to copy
+  // and NOT in the Model tab's picker (see aiStudioHandoffRows).
+  out += `\n# ── Google AI Studio (free while no API key is selected) ───────────\n`;
+  out += `# Undocumented: needs common_workspace/aistudio_web set up, a signed-in\n`;
+  out += `# browser, and a Drive conversation named exactly like the being's\n`;
+  out += `# folder. NO tool calls on this route (no Read/Write/Bash/letters);\n`;
+  out += `# Python and Google Search do run, and [->Name] / [->wakeup] still work.\n`;
+  out += aiStudioHandoffRows().join('\n') + '\n';
   out += `\n# ── Local (LM Studio) — currently loaded models ────────────────────\n`;
   if (localError) {
     out += `# LM Studio unreachable: ${localError.replace(/\s+/g, ' ').slice(0, 200)}\n`;

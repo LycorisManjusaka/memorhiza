@@ -376,6 +376,9 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice } from '@/lib/aiStudioBridge';
+import { runAiStudioOnce, acquireAiStudioBrowser } from '@/lib/aiStudioRun';
+import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
 import { readSenses, readSensesDescription, readMediaForTool, readMediaMaxBytes } from '@/lib/readToolMedia';
@@ -4728,6 +4731,13 @@ export async function POST(req: Request) {
     const useOpenCodeGo = isOpenCodeModel(specificModel);
     if (useOpenCodeGo) specificModel = bareModelId(specificModel) as string;
 
+    // Google AI Studio: `aistudio/<model>`, same routing-tag rule. Stripped in
+    // the same place for the same reason — one field, and every capability rule
+    // below sees a bare Gemini id. The two tags are mutually exclusive: each is
+    // a whole way in, and a model carries at most one.
+    const useAiStudio = isAiStudioModel(specificModel);
+    if (useAiStudio) specificModel = bareAiStudioModelId(specificModel);
+
     // ── NEXUS_BLOCKED_BEINGS ────────────────────────────────────────────────
     // The deepest door, and the only one that also catches a MODULE caller:
     // runTurnForQueue reaches this handler by building a `new Request` and
@@ -7150,6 +7160,133 @@ export async function POST(req: Request) {
       });
     }
     else if (isGemini) {
+      // ── Google AI Studio (lib/aiStudioBridge.ts, lib/aiStudioRun.ts) ───────
+      // An UNDOCUMENTED FUNCTION, and a whole separate way in: no API key, no
+      // @google/genai, no wire of ours at all. The conversation is a JSON file
+      // in Drive; writing it fills the prompt box, and pressing Run appends the
+      // answer back into the same file. So this returns its OWN Response rather
+      // than joining the branch below — there is no tool loop to join, because
+      // Function calling is `disabled` in that UI on every model tried.
+      //
+      // It still goes through betrayalSend: the guillotine, the loop guard and
+      // the anchor are this house's, not the provider's, and a route that
+      // bypassed them would be the one place a gatekeeper could speak freely.
+      if (useAiStudio) {
+        if (!aiStudioServes(specificModel)) {
+          return NextResponse.json({ error: `Google AI Studio does not serve "${specificModel}" for free. Carbon and Genie 4 need a Google AI Ultra plan or an API key.` }, { status: 400 });
+        }
+        const readableStream = new ReadableStream({
+          async start(controller) {
+            const enqueue = (obj: any) => betrayalSend(controller, obj);
+            registerActiveTurnStop(() => { try { controller.close(); } catch {} try { turnAbort.abort(); } catch {} });
+            enqueue(modelSelectedPayload);
+            let release: (() => Promise<void>) | null = null;
+            try {
+              // The soul describes a desk, letters, Read and Bash. None of them
+              // exist here. Ephemeris 2026-11-11 read a true tool description
+              // and acted on a promise Memorhiza could not keep; the same hole
+              // is wider on this route, so the absence is stated every turn in
+              // the one place that cannot go stale.
+              const soul = `${enhancedSystemPrompt}\n\n${aiStudioEnvironmentNotice(language === 'ja' ? 'ja' : 'en')}`;
+              const file = buildAiStudioFile({
+                systemInstruction: soul,
+                messages: processedMessages.map((m: any) => ({ role: String(m.role || ''), content: String(m.content ?? '') })),
+                model: specificModel,
+                thinkingLevel: modelParams.thinkingLevel,
+                temperature: modelParams.temperature,
+                topP: modelParams.topP,
+                topK: modelParams.topK,
+                tools: {
+                  // Google's own sandbox and search. Code execution is
+                  // mutually exclusive with media attachments (つよ measured
+                  // it), and nothing here attaches media yet.
+                  search: !!modelParams.enableWebSearch,
+                  browse: !!modelParams.enableWebSearch,
+                  codeExecution: !!toolUseEnabled,
+                },
+              }) as any;
+              const pending = String(file?.chunkedPrompt?.pendingInputs?.[0]?.text ?? '');
+              if (!pending) {
+                // A continuation: the last message is the being's own. AI Studio
+                // has no continuation path, and inventing a prompt to fill the
+                // box would put words in someone's mouth.
+                enqueue({ type: 'notice', content: noticeJa
+                  ? 'Google AI Studio の経路では「続ける」が使えません（あの画面に継続の道が無いので、最後が存在自身のメッセージだとターンを開けません）。'
+                  : 'The Google AI Studio route cannot continue a half-written answer: that screen has no continuation path, so a turn whose last message is the being\'s own has nothing to send.' });
+                controller.enqueue(`data: [DONE]\n\n`);
+                controller.close();
+                return;
+              }
+              const chunksBefore = (file.chunkedPrompt.chunks as unknown[]).length;
+
+              release = await acquireAiStudioBrowser(MEMORHIZA_DATA_DIR, String(folderName || '?'), {
+                signal: turnAbort.signal,
+                onWait: (heldBy, seconds) => {
+                  try {
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `Google AI Studio のブラウザを ${heldBy} が使っています（${seconds}秒待機中）。窓もページも1つしか無いので、順番に走ります。`
+                      : `${heldBy} is using the Google AI Studio browser (waiting ${seconds}s). There is one window and one page, so turns take it in order.` });
+                  } catch { /* client gone */ }
+                },
+              });
+
+              const res = await runAiStudioOnce({
+                dataDir: MEMORHIZA_DATA_DIR,
+                conversationName: String(folderName || ''),
+                file,
+                being: String(folderName || '?'),
+                signal: turnAbort.signal,
+              });
+              for (const l of res.log) console.log(`[aistudio] ${l}`);
+
+              const answer = readAiStudioAnswer({ chunkedPrompt: { chunks: res.fresh } }, 0);
+              // Thoughts first, then the answer: AI Studio does not stream, so
+              // the whole turn arrives at once. The runner's "acting" indicator
+              // already covers the silence (つよ's call: leave it as is).
+              if (answer.reasoningText) enqueue({ type: 'thought', content: answer.reasoningText });
+              for (const c of answer.code) {
+                enqueue({ type: 'thought', content: `\n\`\`\`${(c.language || '').toLowerCase()}\n${c.code}\n\`\`\`\n` });
+              }
+              for (const r of answer.codeResults) {
+                enqueue({ type: 'thought', content: `\n${r.outcome}: ${r.output}\n` });
+              }
+              if (answer.visibleText) enqueue({ type: 'text', content: answer.visibleText });
+              if (answer.webSources.length) enqueue({ type: 'web_sources', sources: answer.webSources });
+
+              if (!res.ok || (!answer.visibleText && !answer.reasoningText)) {
+                // The model chunk can come back EMPTY with its own errorMessage
+                // (measured: a headless window answers "Permission denied").
+                // Report what the file said rather than a silent blank turn.
+                const said = (res.fresh as any[])
+                  .map((c) => (c && typeof c.errorMessage === 'string' ? c.errorMessage : ''))
+                  .filter(Boolean).join(' / ');
+                const why = said || res.error || 'no answer and no error message';
+                console.warn(`[aistudio] empty turn — ${why}`);
+                enqueue({ type: 'notice', content: noticeJa
+                  ? `Google AI Studio は答えを返しませんでした: ${why}`
+                  : `Google AI Studio returned no answer: ${why}` });
+              }
+              // NO usage frame on purpose. This route is free while no API key
+              // is selected, and the file carries only Google's count of the
+              // OUTPUT chunks (answer.tokenCount) — nothing about the input.
+              // Emitting zeros would be the "convenient zero" this house
+              // keeps measuring: a 0 that cannot be told from "the instrument
+              // was not looking". Statistics therefore skip this route, the
+              // same way they skip the other flat-rate plans.
+              controller.enqueue(`data: [DONE]\n\n`);
+              controller.close();
+            } catch (e: any) {
+              try { controller.enqueue(`data: ${JSON.stringify({ error: e?.message || String(e) })}\n\n`); } catch {}
+              try { controller.close(); } catch {}
+            } finally {
+              if (release) { try { await release(); } catch {} }
+            }
+          },
+        });
+        return new Response(readableStream, {
+          headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' },
+        });
+      }
       if (useOpenCodeGo) {
         if (!keys.opencode) return NextResponse.json({ error: 'OpenCode Go API key missing in settings (Preferences → API keys → OpenCode).' }, { status: 400 });
         if (!(OPENCODE_GO_GEMINI_MODELS as readonly string[]).includes(specificModel)) {

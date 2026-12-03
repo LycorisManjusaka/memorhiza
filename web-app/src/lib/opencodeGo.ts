@@ -67,9 +67,19 @@ export interface GoModel {
  * (`workspace/opencode_probe/models_2026-11-27.json`, 37 entries; these are the
  * 20 Lizard-kun picked — the ones Memorhiza already has a family for).
  *
- * The allowance is PER MODEL (`go.monthly_usage`, list dollars), so the one
- * percentage the gauge shows is not a single shared pool of tokens; it is each
- * window's spend measured against that model's own ceiling.
+ * `go.monthly_usage` is HOW MANY LIST DOLLARS THIS MODEL BUYS — not an
+ * allowance of its own.
+ *
+ * ⚠ An earlier version of this comment called it "PER MODEL", and that
+ * phrasing is FALSE. 先輩 read it 2026-12-03 as "another model's full 100% is
+ * free once Argon runs out" and built a plan on it — a reasonable reading of
+ * what was written. MEASURED that day (workspace/opencode_probe): three
+ * grok-4.7 calls, with Argon never touched, moved the SAME rolling window
+ * 9%->10% and weekly 64%->65%; `/v1/usage` takes no model and returns three
+ * numbers; and `monthly_usage x multiplier = 240` held for 33/33 catalog
+ * entries. One wallet, divided at a different rate per model. The percentages
+ * ARE a single shared pool; what differs is how fast each model drains it
+ * (glm-5.3 buys $400 of list, gemini-4-argon $60 after the 2026-12-01 change).
  */
 export const OPENCODE_GO_CATALOG: readonly GoModel[] = [
   { id: 'gemini-4-argon',      family: 'Gemini',   label: 'Gemini 4 Argon',       maxOutput: 65536 },
