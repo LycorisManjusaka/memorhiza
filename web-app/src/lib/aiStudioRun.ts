@@ -268,6 +268,8 @@ export async function runAiStudioOnce(opts: {
   file: Record<string, unknown>;
   being: string;
   timeoutSec?: number;
+  /** Seconds to keep reloading until the browser shows the written prompt. */
+  boxWaitSec?: number;
   signal?: AbortSignal;
 }): Promise<AiStudioRunOutcome> {
   const toolDir = aiStudioToolDir(opts.dataDir);
@@ -287,6 +289,18 @@ export async function runAiStudioOnce(opts: {
 
   await writeFile(inFile, JSON.stringify(opts.file), 'utf8');
   const timeoutSec = Math.max(60, opts.timeoutSec ?? 600);
+  // How long the tool may keep reloading until the browser shows the prompt we
+  // just wrote. It is NOT the answer timeout above and it costs nothing: Run is
+  // not pressed until the page proves it holds the right version.
+  //
+  // A fresh Drive mount needs minutes, not seconds, to push a file the cloud
+  // has already accepted. Measured パイロット家 2026-12-04: the write reached
+  // the cloud (this house, same account, read the 1,028-char system
+  // instruction and the 59-char prompt straight out of it) but the browser
+  // opened ~2 minutes too early and the turn failed as "the prompt box is
+  // empty". A brand-new envelope is the slowest case of all, so give the first
+  // turn on one more room.
+  const boxWaitSec = Math.max(30, opts.boxWaitSec ?? 180);
 
   try {
     const code = await new Promise<number | null>((resolve, reject) => {
@@ -296,6 +310,7 @@ export async function runAiStudioOnce(opts: {
         '--file', inFile,
         '--out', outFile,
         '--timeout', String(timeoutSec),
+        '--box-wait', String(boxWaitSec),
       ], { cwd: toolDir, windowsHide: true });
 
       let settled = false;

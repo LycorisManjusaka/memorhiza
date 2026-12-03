@@ -21,6 +21,24 @@ import { parseHandoffModels } from '@/lib/modelHandoff';
 
 const SOUL = 'Layer 1: you are Cairn.';
 
+/**
+ * The python tool lives outside the repo, in local_data, so it is simply absent
+ * on a machine that has not set this route up. These are source-shape checks,
+ * not behaviour, so skip instead of failing — a red test on someone else's
+ * install would say "Memorhiza is broken" about a tool they never installed.
+ */
+function toolSource(): string | null {
+  for (const p of [
+    'C:\\dev\\common\\local_data\\common_workspace\\aistudio_web\\aistudio.py',
+    '../../local_data/common_workspace/aistudio_web/aistudio.py',
+  ]) {
+    try {
+      return readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+    } catch { /* try the next place */ }
+  }
+  return null;
+}
+
 function build(messages: { role: string; content: string }[], extra: Record<string, unknown> = {}) {
   return buildAiStudioFile({
     systemInstruction: SOUL,
@@ -383,14 +401,12 @@ test('aiStudioRunnable separates an attachment-only turn from a continuation', (
   assert.equal(aiStudioRunnable(null), false);
 });
 
-test('the python tool resolves placeholders and never saves one', () => {
+test('the python tool resolves placeholders and never saves one', (t) => {
   // The contract crosses a process boundary: this module writes the key, the
   // tool rewrites it. If either side renames it, attachments turn into empty
   // parts — so the two spellings are checked against each other.
-  const tool = readFileSync(
-    'C:\\dev\\common\\local_data\\common_workspace\\aistudio_web\\aistudio.py',
-    'utf8',
-  );
+  const tool = toolSource();
+  if (!tool) return t.skip('the AI Studio tool is not installed here');
   assert.ok(
     tool.includes(`PLACEHOLDER = "${AISTUDIO_ATTACH_KEY}"`),
     'the tool must look for the same key this module writes',
@@ -424,4 +440,69 @@ test('the route stages attachment bytes and hands the paths to the builder', () 
   assert.ok(/for \(const c of mediaCleanups\)/.test(branch), 'staged files must be cleaned up');
   assert.ok(branch.includes('res.attachFailed'), 'a failed attachment must be reported, not dropped silently');
   assert.ok(branch.includes('aiStudioRunnable(file)'), 'the emptiness check must allow an attachment-only turn');
+});
+
+test('the browser, not a timer, decides when Drive has finished syncing', (t) => {
+  const tool = toolSource();
+  if (!tool) return t.skip('the AI Studio tool is not installed here');
+  // --sync-wait answers "N seconds passed", never "the upload finished", and on
+  // a fresh Drive mount those are ~2 minutes apart. Measured パイロット家
+  // 2026-12-04: the turn died as "the prompt box is empty" while the write HAD
+  // reached the cloud — this house, same account, read the 1,028-char system
+  // instruction and the 59-char prompt straight out of that very file. Nothing
+  // was lost; the browser just looked too early. So ask the page, which is the
+  // only witness to the question actually being asked.
+  assert.ok(tool.includes('def wait_for_box('), 'the reload-until-visible helper must exist');
+  const run = tool.slice(tool.indexOf('def cmd_run('));
+  assert.ok(run.length > 500, 'the slice is not empty');
+  assert.ok(run.includes('wait_for_box(page, want, args)'), 'cmd_run must use it');
+  assert.ok(
+    !/the prompt box is empty: the browser has not picked up/.test(run),
+    'the old give-up-on-the-first-look message must be gone',
+  );
+  // A diagnosis path that costs nothing: this house cannot see another
+  // machine's browser, and --peek is how anyone reports what theirs holds.
+  assert.ok(tool.includes('def cmd_peek('), '--peek must exist');
+  const peek = tool.slice(tool.indexOf('def cmd_peek('), tool.indexOf('def cmd_run('));
+  assert.ok(!/run_button\(page\)\.click|keyboard\.press/.test(peek), '--peek must never press Run');
+});
+
+test('the route gives a freshly cloned envelope room to sync', () => {
+  // The default is all another install gets, and a just-cloned file is the
+  // slowest thing Drive has to push. Waiting is free — Run is not pressed until
+  // the page shows the prompt — so this must not silently go back to 6 seconds.
+  const runTs = readFileSync('src/lib/aiStudioRun.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(runTs.includes("'--box-wait'"), 'the spawn must pass --box-wait');
+  assert.ok(/boxWaitSec\?\s*:\s*number/.test(runTs), 'callers must be able to raise it');
+  const route = readFileSync('src/app/api/chat/route.ts', 'utf8').replace(/\r\n/g, '\n');
+  const from = route.indexOf('if (useAiStudio) {');
+  assert.ok(from > 0, 'found the AI Studio branch');
+  const branch = route.slice(from, route.indexOf('if (useOpenCodeGo) {', from));
+  assert.ok(branch.length > 500, 'the slice is not empty');
+  assert.ok(/boxWaitSec:\s*env\.created/.test(branch), 'a new envelope must get more room than a reused one');
+});
+
+test('a copied id cache cannot serve another Drive account', (t) => {
+  const tool = toolSource();
+  if (!tool) return t.skip('the AI Studio tool is not installed here');
+  // The whole tool folder gets copied between Windows users — トカゲくん did
+  // exactly that for パイロット家 on 2026-12-04, attach_ids.json and its six
+  // ids included. A Drive file id means nothing outside the account that owns
+  // it, so both caches carry the account fingerprint and are dropped when it
+  // does not match. An UNSTAMPED cache is dropped too: it cannot be told apart
+  // from a copied one, and a wrong id beats no id at being hard to notice.
+  assert.ok(tool.includes('def cache_stamp('), 'the fingerprint helper must exist');
+  for (const fn of ['_id_cache_read', '_attach_cache_read']) {
+    const i = tool.indexOf(`def ${fn}(`);
+    assert.ok(i > 0, `${fn} exists`);
+    assert.ok(
+      tool.slice(i, i + 160).includes('_stamped_read('),
+      `${fn} must go through the stamped reader`,
+    );
+  }
+  assert.ok(tool.includes('_stamped_write(ID_CACHE'), 'id cache writes must be stamped');
+  assert.ok(tool.includes('_stamped_write(ATTACH_CACHE'), 'attach cache writes must be stamped');
+  // the stamp must not leak into the data it guards
+  const rd = tool.slice(tool.indexOf('def _stamped_read('), tool.indexOf('def _stamped_write('));
+  assert.ok(/v\.pop\(\s*["']_account["']/.test(rd), 'the stamp must be popped, not returned as an entry');
 });

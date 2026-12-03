@@ -7308,6 +7308,11 @@ export async function POST(req: Request) {
                 conversationName: String(folderName || ''),
                 file,
                 being: String(folderName || '?'),
+                // A just-cloned envelope is the slowest thing Drive has to
+                // push, and on a fresh mount that is minutes (パイロット家,
+                // 2026-12-04). Waiting is free — Run is not pressed until the
+                // page shows the prompt — so the first turn gets more room.
+                boxWaitSec: env.created ? 420 : undefined,
                 signal: turnAbort.signal,
               });
               for (const l of res.log) console.log(`[aistudio] ${l}`);
