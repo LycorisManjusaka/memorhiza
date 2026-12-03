@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   keyPresence, familyAvailable, visibleFamilies, availableRoutes, routeChoice, FAMILY_ROUTES,
+  AI_STUDIO_PRESENCE_KEY,
 } from '@/lib/providerAccess';
 import { BASE_MODEL_FAMILIES } from '@/lib/beingVessel';
 
@@ -81,6 +82,13 @@ test('the key names in the table are fields the keys screen actually edits', () 
   const src = fs.readFileSync(path.join(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8');
   const names = new Set<string>();
   for (const routes of Object.values(FAMILY_ROUTES)) for (const r of routes) names.add(r.key);
+  // One route has no API key to ask about (Gemini via AI Studio, 2026-12-03):
+  // its `key` is a boolean synthesised from /api/runtime-flags, and keys.json
+  // must never grow a field by that name — so the keys screen correctly does
+  // not mention it. The check that something DOES supply it is in
+  // tests/aiStudioPicker.test.ts, so removing it here does not leave the name
+  // unverified.
+  names.delete(AI_STUDIO_PRESENCE_KEY);
   for (const k of ['qwen', 'deepseek', 'kimi', 'grok', 'cohere', 'minimax', 'openai', 'mimo', 'bytedance', 'meta']) names.add(k);
   for (const k of names) {
     assert.ok(new RegExp(`keys\\.${k}\\b|['"]${k}['"]`).test(src), `SettingsModal never mentions key "${k}"`);

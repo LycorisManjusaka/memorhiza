@@ -377,7 +377,7 @@ import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice } from '@/lib/aiStudioBridge';
-import { runAiStudioOnce, acquireAiStudioBrowser } from '@/lib/aiStudioRun';
+import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope } from '@/lib/aiStudioRun';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
@@ -7229,6 +7229,30 @@ export async function POST(req: Request) {
                   } catch { /* client gone */ }
                 },
               });
+
+              // The being's conversation file, cloned from `_template` the
+              // first time. Inside the lock because it drives the same one
+              // browser; costs no model call. This is why the Model tab can
+              // offer the route without a file being made by hand first.
+              const env = await ensureAiStudioEnvelope({
+                dataDir: MEMORHIZA_DATA_DIR,
+                name: String(folderName || ''),
+                signal: turnAbort.signal,
+              });
+              for (const l of env.log) console.log(`[aistudio] ${l}`);
+              if (!env.ok) {
+                enqueue({ type: 'notice', content: noticeJa
+                  ? `Google AI Studio の会話ファイルを用意できませんでした：${env.error || '理由は伝えられていません'}`
+                  : `Could not prepare the Google AI Studio conversation file: ${env.error || 'no reason given'}` });
+                controller.enqueue(`data: [DONE]\n\n`);
+                controller.close();
+                return;
+              }
+              if (env.created) {
+                enqueue({ type: 'notice', content: noticeJa
+                  ? `Google AI Studio に ${folderName} の会話ファイルを作りました（雛形 _template の複製）。`
+                  : `Created a Google AI Studio conversation file for ${folderName} (a copy of the _template).` });
+              }
 
               const res = await runAiStudioOnce({
                 dataDir: MEMORHIZA_DATA_DIR,

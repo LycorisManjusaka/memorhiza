@@ -1,0 +1,138 @@
+// Can this install reach the AI Studio route at all? (2026-12-03)
+//
+// WHY THIS FILE EXISTS: for one day this route was reachable only by hand —
+// a row copied into a being's change_model allow-list — and the reason written
+// into aiStudioBridge.ts was that the server "cannot check while drawing a
+// <select>" whether the Drive folder, the signed-in profile and the being's
+// conversation file exist.
+//
+// つよ, 2026-12-03: "Undocumented Function doesn't mean that. It means not in
+// the manual. There's no API key field for it, so when the conditions are met
+// it shows up in the picker." She was right, and my reason was false: I had
+// already measured the tool's Drive autodetect at 0.030s that same afternoon,
+// and `--ready` (disk only, no browser, no model call) answers in 0.11s. A
+// cheap check I had already built was sitting next to a comment claiming the
+// check was impossible.
+//
+// What `--ready` can and cannot see is the honest part. It reads the local disk:
+// the Drive folder, the profile folder, the template. It does NOT open a page,
+// so it cannot tell a live login from a stale one — that needs seconds and a
+// visible window. So a dead login shows up as a failed turn carrying the tool's
+// own message, not as a seat that quietly vanished. Of the two that is the
+// honest direction: a missing seat is unexplainable from the screen.
+
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { aiStudioToolDir } from './aiStudioRun';
+
+export type AiStudioReadiness = {
+  /** Every condition this check can see is met. */
+  ok: boolean;
+  /** The Drive folder in use (autodetected unless overridden). */
+  driveDir?: string;
+  drive?: boolean;
+  profile?: boolean;
+  template?: boolean;
+  /** Extension-less files in the folder = the conversations that exist. */
+  conversations?: string[];
+  /** Why the probe itself could not answer (tool missing, timeout). */
+  error?: string;
+};
+
+/**
+ * How long one answer is trusted. The picker asks on every settings-window
+ * open; the probe is 0.11s but it is still a process spawn, and nothing it
+ * looks at changes minute to minute.
+ *
+ * The cache is module state, and a dev server hands different route modules
+ * different module instances (measured 2026-11; that is why turnBus lives on
+ * globalThis). Here that is harmless: a duplicated cache costs one extra spawn,
+ * it cannot make the answer wrong.
+ */
+const TTL_MS = 30_000;
+const PROBE_TIMEOUT_MS = 10_000;
+
+let cached: { at: number; value: AiStudioReadiness } | null = null;
+let inflight: Promise<AiStudioReadiness> | null = null;
+
+function pythonExe(toolDir: string): string {
+  return path.join(toolDir, 'venv', 'Scripts', 'python.exe');
+}
+
+function probe(dataDir: string): Promise<AiStudioReadiness> {
+  const toolDir = aiStudioToolDir(dataDir);
+  return new Promise<AiStudioReadiness>((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(pythonExe(toolDir), [path.join(toolDir, 'aistudio.py'), '--ready'],
+        { cwd: toolDir, windowsHide: true });
+    } catch (e: any) {
+      resolve({ ok: false, error: String(e?.message || e) });
+      return;
+    }
+    let stdout = '';
+    let done = false;
+    const finish = (v: AiStudioReadiness) => { if (!done) { done = true; resolve(v); } };
+    const timer = setTimeout(() => {
+      try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }); } catch { /* best effort */ }
+      finish({ ok: false, error: `the AI Studio readiness check did not answer within ${PROBE_TIMEOUT_MS / 1000}s` });
+    }, PROBE_TIMEOUT_MS);
+    child.stdout?.on('data', (b) => { stdout += String(b); });
+    child.on('error', (e) => { clearTimeout(timer); finish({ ok: false, error: String(e?.message || e) }); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      finish(parseReadiness(stdout));
+    });
+  });
+}
+
+/**
+ * The tool's stdout for `--ready` is one line of JSON and nothing else, so
+ * this does not depend on the wording of any log line (the reason --run uses
+ * an --out file instead). Anything unparseable is "could not answer", never
+ * "not ready": the difference matters, because "not ready" takes a seat off
+ * the screen with no way to explain itself.
+ */
+export function parseReadiness(stdout: string): AiStudioReadiness {
+  const line = String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean).pop();
+  if (!line) return { ok: false, error: 'the AI Studio readiness check printed nothing' };
+  let raw: any;
+  try { raw = JSON.parse(line); } catch {
+    return { ok: false, error: 'the AI Studio readiness check did not print JSON' };
+  }
+  if (!raw || typeof raw !== 'object') return { ok: false, error: 'unexpected readiness output' };
+  return {
+    ok: !!raw.ok,
+    driveDir: typeof raw.driveDir === 'string' ? raw.driveDir : undefined,
+    drive: !!raw.drive,
+    profile: !!raw.profile,
+    template: !!raw.template,
+    conversations: Array.isArray(raw.conversations) ? raw.conversations.filter((c: unknown) => typeof c === 'string') : [],
+    error: typeof raw.error === 'string' ? raw.error : undefined,
+  };
+}
+
+export async function aiStudioReadiness(dataDir: string): Promise<AiStudioReadiness> {
+  if (cached && Date.now() - cached.at < TTL_MS) return cached.value;
+  if (inflight) return inflight;
+  inflight = probe(dataDir)
+    .then((v) => { cached = { at: Date.now(), value: v }; return v; })
+    .finally(() => { inflight = null; });
+  return inflight;
+}
+
+/** Forget the cached answer (after a setup step that could change it). */
+export function forgetAiStudioReadiness(): void {
+  cached = null;
+}
+
+/**
+ * Does a conversation file for this being already exist? Name match is exact:
+ * the tool resolves a unique case-insensitive PREFIX too, and letting the
+ * picker rely on that would mean "謡" silently driving a file called
+ * "謡_old_do_not_use".
+ */
+export function aiStudioHasEnvelope(r: AiStudioReadiness | null, being: string): boolean {
+  if (!r || !r.conversations) return false;
+  return r.conversations.includes(being);
+}

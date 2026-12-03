@@ -20,9 +20,10 @@ import ModelPriceSelect from './ModelPriceSelect';
 import { tagPriceOptions } from '@/lib/modelPriceLabel';
 import { retiredModelLabel } from '@/lib/retiredModels';
 import { isOpenCodeModel, OPENCODE_PREFIX, openCodeGoModel, openCodeGoModelsFor } from '@/lib/opencodeGo';
+import { AISTUDIO_CATALOG, AISTUDIO_PREFIX, aiStudioServes, bareAiStudioModelId, isAiStudioModel } from '@/lib/aiStudioBridge';
 import { defaultModelForFamily } from '@/lib/beingVessel';
 import { useT, renderRich } from '@/lib/i18n';
-import { routeChoice, FAMILY_ROUTES, familyOffersOpenCodeRoute, type AccessOpts } from '@/lib/providerAccess';
+import { routeChoice, FAMILY_ROUTES, familyOffersRouteSwitch, type AccessOpts } from '@/lib/providerAccess';
 import { useKeyPresence } from '@/lib/useKeyPresence';
 
 // A provider with no alternative on this install: named, not offered as a
@@ -59,7 +60,13 @@ export { RetiredOption };
  * a host).
  */
 const NATIVE_ROUTE_HOST: Record<string, string> = {
-  google: 'Google AI Studio — generativelanguage.googleapis.com',
+  // ⚠ Was "Google AI Studio — generativelanguage.googleapis.com" until
+  // 2026-12-03: the name AI Studio is where the API KEY is created, not the
+  // host the turn goes to. Harmless until the actual AI Studio route appeared
+  // one line below it in the same <select>, and then the screen offered two
+  // options both called Google AI Studio with no way to tell them apart. The
+  // host name is what says where the turn goes, so this one says the host.
+  google: 'Gemini API — generativelanguage.googleapis.com',
   zai: 'Z.AI (Zhipu) — api.z.ai',
   digitalocean: 'DigitalOcean Inference — inference.do-ai.run',
   dashscope: 'Alibaba DashScope — dashscope-intl.aliyuncs.com',
@@ -95,35 +102,44 @@ function GoRoute({
   t: (k: string) => string;
 }) {
   const goModels = openCodeGoModelsFor(family);
-  if (!goModels.length) return null;
+  const hasAiStudio = (FAMILY_ROUTES[family] ?? []).some((r) => r.id === 'aistudio');
+  if (!goModels.length && !hasAiStudio) return null;
   // Go serves claude-haiku-5-5, but Claude's routes are an auth MODE held in
   // state, not a model-id prefix — and this switch can only rewrite the id. It
   // listed api-key / oauth raw and did nothing when one was picked (2026-11-27
   // 14:29: OAuth unselectable, two switches for one question on the Model tab).
   // Claude keeps its own billing switch below, which is the one that can set it.
-  if (!familyOffersOpenCodeRoute(family)) return null;
+  if (!familyOffersRouteSwitch(family)) return null;
   const onGo = isOpenCodeModel(model);
   // The route in use is read off the model id — one field, nothing to drift.
   const current = onGo ? 'opencode'
-    : (family === 'GLM' && (model || '').startsWith('digitalocean/')) ? 'digitalocean'
-      : (FAMILY_ROUTES[family] ?? [])[0]?.id ?? '';
+    : isAiStudioModel(model) ? 'aistudio'
+      : (family === 'GLM' && (model || '').startsWith('digitalocean/')) ? 'digitalocean'
+        : (FAMILY_ROUTES[family] ?? [])[0]?.id ?? '';
   const choice = routeChoice(family, presence, current, accessOpts);
   const routes = (choice.mode === 'choose' ? choice.routes : [choice.route])
-    // A seat that cannot use any of this family's Go models (the sense bridges
-    // filter by capability) is not offered the route at all.
-    .filter((r) => r === current || r !== 'opencode' || !keep || goModels.some((m) => keep(OPENCODE_PREFIX + m.id)));
+    // A seat that cannot use any of this family's models on a route (the sense
+    // bridges filter by capability) is not offered that route at all.
+    .filter((r) => {
+      if (r === current || !keep) return true;
+      if (r === 'opencode') return goModels.some((m) => keep(OPENCODE_PREFIX + m.id));
+      if (r === 'aistudio') return AISTUDIO_CATALOG.some((m) => keep(AISTUDIO_PREFIX + m.id));
+      return true;
+    });
   // The host is the same word in every language; what it costs is not, so the
   // two halves come from different places. (Seen on screen 2026-11-27: with
   // only the host table, a Japanese screen read
   // "Moonshot — api.moonshot.ai (per token)" next to "OpenCode Go（月額の枠）".)
   const label = (r: string) => {
     if (r === 'opencode') return t('model.route.opencode');
+    if (r === 'aistudio') return t('model.route.aistudio');
     const host = NATIVE_ROUTE_HOST[r];
     if (!host) return r;
     return host + ' ' + t(r === 'digitalocean' ? 'model.route.meteredDO' : 'model.route.metered');
   };
   const pick = (r: string) => {
     if (r === 'opencode') { onModel(OPENCODE_PREFIX + goModels[0].id); return; }
+    if (r === 'aistudio') { onModel(AISTUDIO_PREFIX + AISTUDIO_CATALOG[0].id); return; }
     if (r === current) return;
     // Native -> native has to move the model id as well, or the <select> snaps
     // back to whatever is stored. GLM's own switch did this rewrite before this
@@ -152,27 +168,36 @@ function GoRoute({
 }
 
 /**
- * The model list for a family while it is on the Go route: only what Go serves
- * for it. No price tags — the allowance is flat-rate, so a per-token "$" here
- * would name a number nobody is billed. A saved id Go no longer serves stays
- * at the top as itself (lib/retiredModels.ts: a select whose saved value has no
- * option displays its first child and lies about what the folder holds).
+ * The model list for a family while it is on a route of its own: only what
+ * that route serves. No price tags — both such routes are flat-rate, so a
+ * per-token "$" here would name a number nobody is billed. A saved id the
+ * route no longer serves stays at the top as itself (lib/retiredModels.ts: a
+ * select whose saved value has no option displays its first child and lies
+ * about what the folder holds).
+ *
+ * One component for both routes on purpose (2026-12-03): the Gemini block used
+ * to hold a hand-written copy of the Go switch, and that duplication is what
+ * this whole file was extracted to stop. Adding AI Studio as a second copy of
+ * this select would have been the same mistake one layer down.
  */
-function GoModelSelect({
-  family, model, onModel, keep, t,
+function RouteModelSelect({
+  options, prefix, known, labelKey, noteKey, model, onModel, keep, t,
 }: {
-  family: string;
+  options: readonly { id: string; label: string }[];
+  prefix: string;
+  /** Is the saved id one this route serves? */
+  known: boolean;
+  labelKey: string;
+  noteKey: string;
   model: string;
   onModel: (m: string) => void;
   keep?: (id: string) => boolean;
   t: (k: string) => string;
 }) {
-  const all = openCodeGoModelsFor(family);
-  const offered = all.filter((m) => !keep || keep(OPENCODE_PREFIX + m.id));
-  const known = !!openCodeGoModel(model);
+  const offered = options.filter((m) => !keep || keep(prefix + m.id));
   return (
     <div className="mb-4">
-      <label className="text-xs font-medium text-muted-foreground block mb-1">{t('model.route.goModelLabel')}</label>
+      <label className="text-xs font-medium text-muted-foreground block mb-1">{t(labelKey)}</label>
       <select
         value={model}
         onChange={(e) => onModel(e.target.value)}
@@ -180,10 +205,10 @@ function GoModelSelect({
       >
         {!known && <option value={model}>{model}</option>}
         {offered.map((m) => (
-          <option key={m.id} value={OPENCODE_PREFIX + m.id}>{m.label}</option>
+          <option key={m.id} value={prefix + m.id}>{m.label}</option>
         ))}
       </select>
-      <p className="model-help text-[10px] text-muted-foreground mt-1 leading-relaxed">{renderRich(t('model.route.goNote'))}</p>
+      <p className="model-help text-[10px] text-muted-foreground mt-1 leading-relaxed">{renderRich(t(noteKey))}</p>
     </div>
   );
 }
@@ -223,11 +248,12 @@ export default function FamilyModelPicker({
   const claudeRouteLabel = (mode: string) => (mode === 'api-key' ? t('model.claude.tokenPaid') : t('model.claude.monthlyPaid'));
   const ks = keep ? (v: string) => keep(v) : undefined;
   const ksLocal = keep ? (v: string) => keep(v, !!localModelsMeta[v]?.vision) : undefined;
-  // On the OpenCode Go route the family's own model list does not apply: Go
-  // serves a different (usually smaller, differently-spelled) set, so the
-  // native block is replaced rather than filtered. The route switch stays
-  // above either way — it is the way back.
+  // On a route of its own the family's own model list does not apply: OpenCode
+  // Go and AI Studio each serve a different (usually smaller, differently
+  // spelled) set, so the native block is replaced rather than filtered. The
+  // route switch stays above either way — it is the way back.
   const onGoRoute = isOpenCodeModel(model);
+  const onAiStudioRoute = isAiStudioModel(model);
   return (
     <div className={compact ? '[&_.model-help]:hidden' : undefined}>
     <GoRoute
@@ -235,7 +261,19 @@ export default function FamilyModelPicker({
       presence={presence} accessOpts={accessOpts} keep={ks} t={t}
     />
     {onGoRoute ? (
-      <GoModelSelect family={family} model={model} onModel={onModel} keep={ks} t={t} />
+      <RouteModelSelect
+        options={openCodeGoModelsFor(family)} prefix={OPENCODE_PREFIX}
+        known={!!openCodeGoModel(model)}
+        labelKey="model.route.goModelLabel" noteKey="model.route.goNote"
+        model={model} onModel={onModel} keep={ks} t={t}
+      />
+    ) : onAiStudioRoute ? (
+      <RouteModelSelect
+        options={AISTUDIO_CATALOG} prefix={AISTUDIO_PREFIX}
+        known={aiStudioServes(bareAiStudioModelId(model))}
+        labelKey="model.route.aistudioModelLabel" noteKey="model.route.aistudioNote"
+        model={model} onModel={onModel} keep={ks} t={t}
+      />
     ) : (
     <>
     {family === 'Claude' && (

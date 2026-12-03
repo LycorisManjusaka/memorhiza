@@ -1,0 +1,219 @@
+// The AI Studio route IN THE PICKER (2026-12-03).
+//
+// For one day this route existed but could only be reached by copying a row
+// into a being's change_model allow-list, because I wrote that the server
+// "cannot check while drawing a <select>" whether its conditions hold. That
+// was false — the tool's `--ready` answers from disk in 0.11s — and つよ said
+// so plainly: "Undocumented Function means not in the manual."
+//
+// So what these tests hold is the pair of properties that makes a seat honest:
+// it appears only when the server has actually confirmed the conditions, and
+// a seat already in use is never taken away.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import {
+  FAMILY_ROUTES, AI_STUDIO_PRESENCE_KEY, NO_AISTUDIO_ROUTES,
+  availableRoutes, routeChoice, familyAvailable, familyOffersRouteSwitch, keyPresence,
+} from '@/lib/providerAccess';
+import { parseReadiness, aiStudioHasEnvelope } from '@/lib/aiStudioReady';
+import { AISTUDIO_CATALOG, AISTUDIO_PREFIX } from '@/lib/aiStudioBridge';
+
+const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8');
+
+test('Gemini has a third route and its presence key cannot come from keys.json', () => {
+  const gemini = FAMILY_ROUTES.Gemini.map((r) => r.id);
+  assert.deepEqual(gemini, ['google', 'opencode', 'aistudio']);
+  const aistudio = FAMILY_ROUTES.Gemini.find((r) => r.id === 'aistudio')!;
+  assert.equal(aistudio.key, AI_STUDIO_PRESENCE_KEY);
+  // keyPresence() copies whatever keys.json holds, so this name must not be a
+  // plausible API-key field — otherwise a stray file field would decide
+  // whether the seat appears.
+  const everyOtherKey = Object.values(FAMILY_ROUTES).flat()
+    .filter((r) => r.id !== 'aistudio').map((r) => r.key);
+  assert.ok(!everyOtherKey.includes(AI_STUDIO_PRESENCE_KEY));
+  // And the server must not be serving it from /api/keys at all.
+  const flags = read('src/app/api/runtime-flags/route.ts');
+  assert.match(flags, /flags\.aiStudioReady = true/);
+  assert.match(flags, /aiStudioReadiness\(DATA_DIR\)/);
+  // Absence discipline: only set when true, never written as false.
+  assert.doesNotMatch(flags, /aiStudioReady = false/);
+});
+
+test('the browser only ever learns the flag from the server', () => {
+  // ⚠ Added after a break-check caught nothing (2026-12-03). Setting this line
+  // to a literal `true` makes the seat appear on every install, whether the
+  // Drive folder and profile exist or not — and every other test here still
+  // passed, because they check the pure rules and the server, not the one
+  // client line that feeds them. The whole property of this route ("offered
+  // only when confirmed") lived in a line nothing watched.
+  const src = read('src/lib/useKeyPresence.ts');
+  assert.match(src, /fetch\('\/api\/runtime-flags'\)/);
+  assert.match(src, /\[AI_STUDIO_PRESENCE_KEY\]\s*=\s*\(flagData as any\)\?\.aiStudioReady === true;/);
+  // Never set from anywhere else, and never a constant.
+  assert.equal(src.split('AI_STUDIO_PRESENCE_KEY]').length - 1, 1);
+  assert.doesNotMatch(src, /\[AI_STUDIO_PRESENCE_KEY\]\s*=\s*(true|false)\b/);
+});
+
+test('the seat appears only when the server confirmed the conditions', () => {
+  const withKey = keyPresence({ gemini: 'x' });
+  // Not confirmed -> not offered.
+  assert.deepEqual(availableRoutes('Gemini', withKey), ['google']);
+  // Confirmed -> offered.
+  const ready = { ...withKey, [AI_STUDIO_PRESENCE_KEY]: true };
+  assert.deepEqual(availableRoutes('Gemini', ready), ['google', 'aistudio']);
+  // null presence (fetch in flight) hides nothing, as for every other route.
+  assert.ok(availableRoutes('Gemini', null).includes('aistudio'));
+  // The route alone makes the family reachable: this one needs no API key, so
+  // an install with no gemini key at all can still use Gemini through it.
+  assert.equal(familyAvailable('Gemini', keyPresence({})), false);
+  assert.equal(familyAvailable('Gemini', { [AI_STUDIO_PRESENCE_KEY]: true }), true);
+});
+
+test('a conversation already on the route keeps it even when unconfirmed', () => {
+  // The same rule as retiredModels: a <select> whose saved value has no option
+  // displays its first child and lies about what the folder holds.
+  const c = routeChoice('Gemini', keyPresence({ gemini: 'x' }), 'aistudio');
+  assert.equal(c.mode, 'choose');
+  assert.ok(c.mode === 'choose' && c.routes.includes('aistudio'));
+  // ...and it stays offered in a seat that restricts routes, too.
+  const r = routeChoice('Gemini', { [AI_STUDIO_PRESENCE_KEY]: true, gemini: true }, 'aistudio', { only: NO_AISTUDIO_ROUTES });
+  assert.ok(r.mode === 'choose' ? r.routes.includes('aistudio') : r.route === 'aistudio');
+});
+
+test('seats that run inside or right after another turn cannot choose it', () => {
+  // The route holds one browser behind a file lock. An anchor fires as a turn
+  // ends and a subagent runs inside one, so either would wait for a lock the
+  // parent still holds.
+  const ready = { [AI_STUDIO_PRESENCE_KEY]: true, gemini: true, opencode: true };
+  assert.deepEqual(availableRoutes('Gemini', ready, { only: NO_AISTUDIO_ROUTES }), ['google', 'opencode']);
+  const chat = read('src/components/ChatArea.tsx');
+  // Both of those two call sites pass the restriction; the Model tab's own
+  // picker (the being's vessel) does not.
+  assert.equal(chat.split('routeOnly={NO_AISTUDIO_ROUTES}').length - 1, 2);
+  // The sense bridges already restrict Gemini to Google only, so they are
+  // covered by their own SENSE_ROUTES.
+  const sense = read('src/components/SenseModelPicker.tsx');
+  assert.match(sense, /SENSE_ROUTES\s*=\s*\{[^}]*Gemini:\s*\['google'\]/);
+});
+
+test('the route switch is kept away from auth-mode families only', () => {
+  assert.equal(familyOffersRouteSwitch('Claude'), false);   // api-key / oauth
+  assert.equal(familyOffersRouteSwitch('Gemini'), true);
+  assert.equal(familyOffersRouteSwitch('glm'), true);       // case-insensitive
+  assert.equal(familyOffersRouteSwitch('Local'), false);    // no routes at all
+});
+
+test('the picker draws the route and its own model list', () => {
+  const picker = read('src/components/FamilyModelPicker.tsx');
+  // Which route is in use is read off the model id — one field, nothing to drift.
+  assert.match(picker, /isAiStudioModel\(model\) \? 'aistudio'/);
+  // Picking it rewrites the id, which is all this switch can do.
+  assert.match(picker, /if \(r === 'aistudio'\) \{ onModel\(AISTUDIO_PREFIX \+ AISTUDIO_CATALOG\[0\]\.id\); return; \}/);
+  assert.match(picker, /if \(r === 'aistudio'\) return t\('model\.route\.aistudio'\)/);
+  // ONE select component for both own-route model lists. A second copy is the
+  // duplication this component was extracted to stop, one layer down.
+  assert.equal(picker.split('function RouteModelSelect(').length - 1, 1);
+  assert.equal(picker.split('<RouteModelSelect').length - 1, 2);
+  // No price tags on this route: it is flat-rate, so a per-token "$" would
+  // name a number nobody is billed.
+  const sel = picker.slice(picker.indexOf('function RouteModelSelect('), picker.indexOf('export interface FamilyModelPickerProps'));
+  assert.ok(sel.length > 400);
+  assert.doesNotMatch(sel, /ModelPriceSelect|tagPriceOptions/);
+  // A saved id this route no longer serves stays selectable as itself.
+  assert.match(sel, /\{!known && <option value=\{model\}>\{model\}<\/option>\}/);
+});
+
+test('readiness output that cannot be parsed is "could not answer", not "not ready"', () => {
+  // The difference matters: "not ready" takes a seat off the screen with no
+  // way to explain itself, while an error is reported by the turn that fails.
+  for (const junk of ['', '   ', 'Traceback (most recent call last):', '{broken']) {
+    const r = parseReadiness(junk);
+    assert.equal(r.ok, false);
+    assert.ok(r.error && r.error.length > 0, `no error for ${JSON.stringify(junk)}`);
+  }
+  // A real answer, verbatim from the tool on 2026-12-03.
+  const real = parseReadiness('{"driveDir": "G:\\\\x", "drive": true, "profile": true, "template": true, "conversations": ["Default", "_template", "\u5148\u8f29"], "ok": true}');
+  assert.equal(real.ok, true);
+  assert.equal(real.template, true);
+  assert.deepEqual(real.conversations, ['Default', '_template', '先輩']);
+  assert.equal(real.error, undefined);
+  // Missing pieces come back as a usable, false-y shape rather than throwing.
+  const half = parseReadiness('{"drive": true, "profile": false, "template": false, "ok": false}');
+  assert.equal(half.ok, false);
+  assert.equal(half.profile, false);
+});
+
+test('an envelope matches by exact name, never by prefix', () => {
+  // The tool itself resolves a unique case-insensitive PREFIX, which is handy
+  // on a command line and wrong here: "謡" must not silently drive a file
+  // called "謡_old_do_not_use".
+  const r = parseReadiness('{"ok": true, "conversations": ["\u8b21_old_do_not_use", "Default"]}');
+  assert.equal(aiStudioHasEnvelope(r, '謡'), false);
+  assert.equal(aiStudioHasEnvelope(r, 'Default'), true);
+  assert.equal(aiStudioHasEnvelope(null, 'Default'), false);
+});
+
+test('the turn creates the being\'s conversation file and says so', () => {
+  const route = read('src/app/api/chat/route.ts');
+  const branch = route.slice(route.indexOf('if (useAiStudio) {'), route.indexOf('if (useAiStudio) {') + 9000);
+  // Inside the lock (it drives the same one browser) and before the Run.
+  // Matched WITH the awaited call shape, not on the bare name: a break-check
+  // that replaced the call with `ensureAiStudioEnvelopeX(...)` behind a stub
+  // passed this test, because the name was a substring of the broken one
+  // (2026-12-03).
+  const lock = branch.indexOf('await acquireAiStudioBrowser(');
+  const ensure = branch.indexOf('await ensureAiStudioEnvelope({');
+  const run = branch.indexOf('await runAiStudioOnce({');
+  assert.ok(lock > 0 && ensure > lock && run > ensure, `order lock=${lock} ensure=${ensure} run=${run}`);
+  // A failure ends the turn with a reason instead of pressing Run on whatever
+  // file happened to be there.
+  assert.match(branch, /if \(!env\.ok\) \{/);
+  assert.match(branch, /env\.error \|\| /);
+  // Creating one is said out loud: a file appearing in someone's Drive with no
+  // notice is the sort of thing that reads as a fault later.
+  assert.match(branch, /if \(env\.created\) \{/);
+});
+
+test('both languages describe what this route has and has not', () => {
+  const i18n = read('src/lib/i18n.tsx');
+  for (const k of ['model.route.aistudio', 'model.route.aistudioModelLabel', 'model.route.aistudioNote']) {
+    assert.equal(i18n.split(`'${k}':`).length - 1, 2, `${k} must exist in both languages`);
+  }
+  // The absence of tools is the Ephemeris hole (2026-11-11: a true tool
+  // description became a promise Memorhiza could not keep). It must be stated
+  // where the administrator chooses the route, not only in the soul.
+  const ja = i18n.slice(i18n.indexOf("'model.route.aistudioNote': '", i18n.indexOf("'model.route.label': 'この会話")));
+  const jaNote = ja.slice(0, ja.indexOf("',\n"));
+  assert.match(jaNote, /道具呼び出しが在りません/);
+  assert.match(jaNote, /\[->名前\]/);
+  assert.match(jaNote, /学習/);
+});
+
+test('the per-model allowance wording is gone from both languages', () => {
+  // ⚠ 2026-12-02, measured: the OpenCode Go allowance is ONE pool. Calling it
+  // "per model" is how 先輩 came to read "another model's full allowance is
+  // free", and the words were on screen as well as in my desk note.
+  const i18n = read('src/lib/i18n.tsx');
+  assert.doesNotMatch(i18n, /counted \*\*per model\*\*/);
+  assert.doesNotMatch(i18n, /枠は\*\*器ごと\*\*に別々/);
+  assert.match(i18n, /one shared pool, not per model/);
+  assert.match(i18n, /全部の器で共通の1つ/);
+  // And in the source comment the same claim came from.
+  const go = read('src/lib/opencodeGo.ts');
+  assert.doesNotMatch(go, /allowance is PER MODEL/);
+});
+
+test('the catalog the picker offers is the one the route can actually serve', () => {
+  // Carbon and Genie 4 carry a Paid badge and answer "only available with a
+  // Google AI Ultra plan, or pay per request with an API key" — a seat for
+  // them would be a seat that cannot be taken.
+  const ids = AISTUDIO_CATALOG.map((m) => m.id);
+  assert.ok(ids.includes('gemini-4-argon'));
+  assert.ok(!ids.some((i) => i.includes('carbon')));
+  assert.ok(!ids.some((i) => i.includes('genie')));
+  assert.equal(AISTUDIO_PREFIX, 'aistudio/');
+});

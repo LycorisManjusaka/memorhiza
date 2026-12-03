@@ -87,14 +87,19 @@ export function aiStudioServes(bareId: string): boolean {
  * Rows for the change_model reference window (`family | specificModel | on|off
  * | label`), to be copied by hand into a being's allow-list.
  *
- * A row is the ONLY way onto this route: it is deliberately absent from the
- * Model tab's picker. The picker can show a provider switch only for routes it
- * can verify — `providerAccess.ts` asks "is there a key?", and this route has
- * no key to ask about. What it actually needs is a Drive folder, a signed-in
- * Chrome profile and a conversation file named after the being, none of which
- * the server can check while drawing a <select>. Offering a seat that may not
- * exist is the `<select>` lie in another costume, so the way in stays a row a
- * human copies after setting the tool up (つよ: keep it undocumented).
+ * These rows exist for the same reason every other route has them: so a being
+ * can be handed one by name. The route is ALSO in the Model tab's picker.
+ *
+ * ⚠ For one day this comment said a row was the only way in, because "the
+ * server cannot check while drawing a <select>" whether the Drive folder, the
+ * profile and the being's conversation file exist. THAT WAS FALSE, and the
+ * refutation was already on my own desk: the tool's Drive autodetect measured
+ * 0.030s that same afternoon, and `--ready` (disk only, no browser, no model
+ * call) answers in 0.11s — /api/runtime-flags asks it, and the file is created
+ * from `_template` on first use. つよ, 2026-12-03: "Undocumented Function
+ * doesn't mean that. It means not in the manual. There's no API key field for
+ * it, so when the conditions are met it shows up in the picker." Undocumented
+ * is about the manual, not about reachability.
  */
 export function aiStudioHandoffRows(): string[] {
   return AISTUDIO_CATALOG.map(

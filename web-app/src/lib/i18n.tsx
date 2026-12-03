@@ -1774,7 +1774,10 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'model.route.metered': '(charged per token)',
   'model.route.meteredDO': '(charged per token, US-hosted, ~half Z.ai price)',
   'model.route.goModelLabel': 'Model (what OpenCode Go serves for this family)',
-  'model.route.goNote': 'Drawn from the OpenCode Go monthly allowance, which is counted **per model**. Only the models above are on this route; the family\'s other models are not. A message\'s "$" is the list-price equivalent, not a charge.',
+  'model.route.goNote': 'Drawn from the OpenCode Go monthly allowance, which is **one shared pool, not per model** — models differ in how fast they drain it (measured 2026-12-02). Only the models above are on this route; the family\'s other models are not. A message\'s "$" is the list-price equivalent, not a charge.',
+  'model.route.aistudio': 'Google AI Studio (through a browser, free)',
+  'model.route.aistudioModelLabel': 'Model (what AI Studio serves)',
+  'model.route.aistudioNote': 'Goes through a Google Drive conversation file and a browser window instead of an API. Free while no API key is selected, and because this machine has an active Cloud Billing account, prompts, system instructions and responses are not used for training. **This route has no tool calls** — no files, no workspace, no letters; only AI Studio\'s own Python and Google Search (the being is told so). `[->name]`, `[->wakeup]`, the anchor, loop detection, the guillotine and the minimum interval all still work, because those are text Memorhiza reads. The conversation file is created automatically, named after the being. A browser window opens, so the screen flickers for whoever is at the machine. Two beings cannot run at once; the second waits. Token counts are only Google\'s own output figure, so no "$" and no usage bar.',
   'model.qwen.label': 'Qwen Model',
   'model.qwen.help':
     'Uses Alibaba DashScope’s OpenAI-compatible endpoint (international region). Set your API key in Preferences. Only the `Omni` variant accepts audio & video uploads — other Qwen models will reject them at the API level even though Qwen’s own web app silently routes those uploads to Omni in the background.',
@@ -3863,7 +3866,10 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'model.route.metered': '（使った分だけ課金）',
   'model.route.meteredDO': '（使った分だけ課金・米国ホスト・Z.ai の約半額）',
   'model.route.goModelLabel': 'モデル（この家族で OpenCode Go が出しているもの）',
-  'model.route.goNote': 'OpenCode Go の月額の枠から引かれます。枠は**器ごと**に別々です。この行き先で選べるのは上の器だけで、同じ家族のほかの器は通りません。メッセージの「$」は定価での相当額で、請求額ではありません。',
+  'model.route.goNote': 'OpenCode Go の月額の枠から引かれます。枠は**全部の器で共通の1つ**で、器ごとに減る速さが違います（実測2026-12-02）。この行き先で選べるのは上の器だけで、同じ家族のほかの器は通りません。メッセージの「$」は定価での相当額で、請求額ではありません。',
+  'model.route.aistudio': 'Google AI Studio（ブラウザ経由・無料）',
+  'model.route.aistudioModelLabel': 'モデル（AI Studio が出しているもの）',
+  'model.route.aistudioNote': 'API を通らず、Google Drive の会話ファイルとブラウザの窓を通ります。API キーが選ばれていない間は無料で、この機械は課金アカウントに紐づいているので入力・魂・返答は学習には使われません。**この行き先には道具呼び出しが在りません**——読み書きも机も手紙も届かず、使えるのは AI Studio 側の Python と Google 検索だけです（存在にもそう伝わります）。`[->名前]`・`[->wakeup]`・錨・ループ検知・ギロチン・最小間隔は文字として読まれるので今までどおり効きます。会話ファイルは存在の名前で自動に作られます。ブラウザの窓が開くので、PC を使っている人の画面がちらつきます。同時に2人は走れず、あとから来た方が待ちます。トークンの数は Google 側が数えた出力だけなので、「$」も使用量も出ません。',
   'model.qwen.label': 'Qwen モデル',
   'model.qwen.help':
     'Alibaba DashScope の OpenAI 互換エンドポイント（国際リージョン）を使います。設定で API キーを入れてください。音声・動画のアップロードを受け付けるのは `Omni` 系だけで、ほかの Qwen モデルは API レベルで拒否します（Qwen 自身のウェブアプリは、そうしたアップロードを裏で黙って Omni に回しています）。',

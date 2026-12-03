@@ -9,7 +9,7 @@ import EditableCombo from './EditableCombo';
 import ModelPriceSelect from './ModelPriceSelect';
 import FamilyModelPicker, { RetiredOption } from './FamilyModelPicker';
 import SenseModelPicker from './SenseModelPicker';
-import { visibleFamilies } from '@/lib/providerAccess';
+import { visibleFamilies, NO_AISTUDIO_ROUTES } from '@/lib/providerAccess';
 import { useKeyPresence } from '@/lib/useKeyPresence';
 import { tagPriceOptions, priceTiers, fmtPeakHours, fmtThreshold } from '@/lib/modelPriceLabel';
 import { motion } from 'framer-motion';
@@ -8805,6 +8805,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                           <FamilyModelPicker
                             compact
                             hideBilling
+                            routeOnly={NO_AISTUDIO_ROUTES}
                             family={subFam}
                             model={subagentModel}
                             onModel={setSubagentModel}
@@ -9319,6 +9320,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       </select>
                       <FamilyModelPicker
                         compact
+                        routeOnly={NO_AISTUDIO_ROUTES}
                         family={anchorSettings.family}
                         model={anchorSettings.model}
                         onModel={(m) => setAnchorSettings((prev) => ({ ...prev, model: m }))}

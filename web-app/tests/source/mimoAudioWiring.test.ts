@@ -41,8 +41,17 @@ import { wireCarriesMedia, type DeliveryContext } from '@/lib/attachmentVisibili
 
 const ROUTE = path.join(process.cwd(), 'src', 'app', 'api', 'chat', 'route.ts');
 const VISIBILITY = path.join(process.cwd(), 'src', 'lib', 'attachmentVisibility.ts');
-const route = fs.readFileSync(ROUTE, 'utf-8');
-const visibility = fs.readFileSync(VISIBILITY, 'utf-8');
+// ⚠ Newlines normalised (found 2026-12-03). The working tree is CRLF
+// (core.autocrlf=true: 11,407 CRLF and zero bare LF in route.ts), while the
+// gate-2 check below searches for a literal "...'mimo'\n        && ..." — so
+// indexOf returned -1 and the test ACCUSED CORRECT CODE of not gating the
+// audio branch on the model. The source was right the whole time.
+//
+// Two bugs, not one: `slice(-1)` yields the file's last character, and the
+// `branch.length > 0` guard passed on that single "\n". A length guard does
+// not catch a failed indexOf; only checking the index does.
+const route = fs.readFileSync(ROUTE, 'utf-8').replace(/\r\n/g, '\n');
+const visibility = fs.readFileSync(VISIBILITY, 'utf-8').replace(/\r\n/g, '\n');
 
 const V26 = ['mimo-v2.6-pro', 'mimo-v2.6-flash', 'mimo-v2.6-pro-ultraspeed'];
 
@@ -82,8 +91,9 @@ describe('MiMo audio: the three gates agree', () => {
   it('gate 2 — the block is gated on the MODEL, not on the family', () => {
     // Kimi and Claude ride the same adapter and have no audio surface. A
     // family-wide gate would send them a block they cannot parse.
-    const branch = route.slice(route.indexOf("provider === 'mimo'\n        && media.mimeType?.startsWith('audio/')"));
-    assert.ok(branch.length > 0, 'the audio branch is not gated on provider === mimo + audio/*');
+    const at = route.indexOf("provider === 'mimo'\n        && media.mimeType?.startsWith('audio/')");
+    assert.ok(at >= 0, 'the audio branch is not gated on provider === mimo + audio/*');
+    const branch = route.slice(at);
     assert.match(branch.slice(0, 400), /isAudioCapable\(model\)/, 'the audio branch must be gated on isAudioCapable(model)');
   });
 

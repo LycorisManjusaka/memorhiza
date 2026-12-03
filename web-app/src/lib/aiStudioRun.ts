@@ -107,6 +107,80 @@ export async function acquireAiStudioBrowser(
 }
 
 /**
+ * Run the tool once and collect its lines. One place for the Windows detail:
+ * handing `signal` to spawn lets node kill the parent while the browser it
+ * started lives on as an orphan (there are no process groups — lib/shellTool.ts
+ * carries the same note), so the tree is killed explicitly instead.
+ */
+function spawnTool(
+  toolDir: string, argv: string[], signal?: AbortSignal,
+): Promise<{ code: number | null; log: string[] }> {
+  const log: string[] = [];
+  return new Promise((resolve, reject) => {
+    const child = spawn(pythonExe(toolDir), argv, { cwd: toolDir, windowsHide: true });
+    let settled = false;
+    const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
+    const onAbort = () => {
+      try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }); } catch { /* best effort */ }
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.stdout?.on('data', (b) => { for (const l of String(b).split('\n')) if (l.trim()) log.push(l.trimEnd()); });
+    child.stderr?.on('data', (b) => { for (const l of String(b).split('\n')) if (l.trim()) log.push(l.trimEnd()); });
+    child.on('error', (e) => finish(() => reject(e)));
+    child.on('close', (code) => {
+      signal?.removeEventListener('abort', onAbort);
+      finish(() => resolve({ code, log }));
+    });
+  });
+}
+
+/**
+ * Make sure a conversation file named after the being exists, cloning the
+ * empty `_template` if it does not.
+ *
+ * This is what lets the Model tab offer the route at all instead of a human
+ * creating one file per being first (つよ, 2026-12-03). We cannot write the
+ * file ourselves: a file we create lands as application/octet-stream and the
+ * library refuses to open it — /prompts/<id> silently redirects to /library
+ * (measured). "Make a copy" in AI Studio's own menu produces a real one.
+ *
+ * It costs no model call, but it DOES drive the browser, so the caller must
+ * already hold the lock.
+ */
+export async function ensureAiStudioEnvelope(opts: {
+  dataDir: string;
+  name: string;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; created: boolean; error?: string; log: string[] }> {
+  const toolDir = aiStudioToolDir(opts.dataDir);
+  const dir = workDir(opts.dataDir);
+  await mkdir(dir, { recursive: true });
+  const outFile = path.join(dir, `ensure_${Date.now()}_${process.pid}.json`);
+  try {
+    const { code, log } = await spawnTool(toolDir, [
+      path.join(toolDir, 'aistudio.py'),
+      '--ensure', opts.name,
+      '--out', outFile,
+    ], opts.signal);
+    let parsed: any = null;
+    try { parsed = JSON.parse(await readFile(outFile, 'utf8')); } catch { /* fall through */ }
+    if (!parsed) {
+      return { ok: false, created: false, log, error: `could not make a conversation file for ${opts.name} (exit ${code}). Last lines: ${log.slice(-3).join(' | ') || '(none)'}` };
+    }
+    return {
+      ok: !!parsed.ok,
+      created: !!parsed.created,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+      log,
+    };
+  } catch (e: any) {
+    return { ok: false, created: false, log: [], error: String(e?.message || e) };
+  } finally {
+    try { await unlink(outFile); } catch { /* fine */ }
+  }
+}
+
+/**
  * Write the conversation file, press Run, read the answer.
  *
  * Paths handed to the tool are ABSOLUTE on purpose: it is spawned with cwd set

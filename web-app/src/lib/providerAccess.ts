@@ -30,6 +30,14 @@ export function keyPresence(keys: unknown): KeyPresence {
 export type ProviderRoute = { id: string; key: string };
 
 /**
+ * The presence flag for a route that has no API key (Gemini via AI Studio).
+ * Deliberately not a plausible keys.json field name: `keyPresence()` copies
+ * whatever keys.json holds, so a collision here would let a stray file field
+ * decide whether a seat appears.
+ */
+export const AI_STUDIO_PRESENCE_KEY = 'aiStudioReady';
+
+/**
  * Families with more than one way in. `id` is what the picker's switch uses:
  * Claude's billing mode, and the provider derived from the model id prefix for
  * Gemini (opencode/) and GLM (digitalocean/).
@@ -45,8 +53,15 @@ export const FAMILY_ROUTES: Record<string, ProviderRoute[]> = {
   // same question on one screen (its own billing switch, and the shared route
   // switch). The chat route accepts `opencode/claude-haiku-5-5` — only the
   // picker does not offer it.
+  // Gemini's third road has no API key at all: the turn goes through a Drive
+  // file and a browser window (lib/aiStudioBridge.ts). Its `key` is therefore
+  // not a keys.json field but a synthesised boolean — /api/runtime-flags asks
+  // the tool `--ready` (disk only, 0.11s measured) and useKeyPresence merges
+  // the answer in under this name. keys.json has no field by this name and must
+  // never grow one; see the note in /api/runtime-flags for why it is not served
+  // from /api/keys.
   Claude: [{ id: 'api-key', key: 'claude' }, { id: 'oauth', key: 'claudeOAuthToken' }],
-  Gemini: [{ id: 'google', key: 'gemini' }, { id: 'opencode', key: 'opencode' }],
+  Gemini: [{ id: 'google', key: 'gemini' }, { id: 'opencode', key: 'opencode' }, { id: 'aistudio', key: AI_STUDIO_PRESENCE_KEY }],
   GLM: [{ id: 'zai', key: 'glm' }, { id: 'digitalocean', key: 'digitalocean' }, { id: 'opencode', key: 'opencode' }],
   Qwen: [{ id: 'dashscope', key: 'qwen' }, { id: 'opencode', key: 'opencode' }],
   DeepSeek: [{ id: 'deepseek', key: 'deepseek' }, { id: 'opencode', key: 'opencode' }],
@@ -92,9 +107,27 @@ function norm(family: string): string {
  * asking the same question. FAMILY_ROUTES already said Claude has no
  * `opencode` route; the switch simply never asked.
  */
-export function familyOffersOpenCodeRoute(family: string): boolean {
-  return (FAMILY_ROUTES[norm(family)] ?? []).some((r) => r.id === 'opencode');
+export function familyOffersRouteSwitch(family: string): boolean {
+  const routes = FAMILY_ROUTES[norm(family)] ?? [];
+  if (!routes.length) return false;
+  return !routes.some((r) => AUTH_MODE_ROUTES.has(r.id));
 }
+
+/**
+ * Routes that are an auth MODE rather than a model-id prefix. The shared
+ * switch can only rewrite the id, so a family holding one of these stays out
+ * of it (Claude; see familyOffersRouteSwitch above).
+ */
+const AUTH_MODE_ROUTES = new Set(['api-key', 'oauth']);
+
+/**
+ * For seats that run INSIDE or immediately after another turn: the anchor
+ * (fires as a turn ends) and subagents (inside one). The AI Studio route holds
+ * one browser window behind a file lock, so such a seat would sit waiting for
+ * a lock the parent turn still holds. A seat already saved on that route keeps
+ * it (routeChoice never drops `current`) — this only stops it being chosen.
+ */
+export const NO_AISTUDIO_ROUTES: AccessOpts['only'] = { Gemini: ['google', 'opencode'] };
 
 /** Routes of `family` that have a key, in declared order. */
 export function availableRoutes(family: string, presence: KeyPresence | null, opts?: AccessOpts): string[] {

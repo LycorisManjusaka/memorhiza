@@ -15,7 +15,7 @@ import {
   OPENCODE_GO_GEMINI_MODELS, OPENCODE_PREFIX,
   openCodeGoModel, openCodeGoModelsFor, openCodeGoUsesGeminiWire,
 } from '@/lib/opencodeGo';
-import { FAMILY_ROUTES, routeChoice, familyAvailable, familyOffersOpenCodeRoute } from '@/lib/providerAccess';
+import { FAMILY_ROUTES, routeChoice, familyAvailable, familyOffersRouteSwitch } from '@/lib/providerAccess';
 import { isVisionCapable } from '@/lib/modelVision';
 
 const ROUTE = () => fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/route.ts'), 'utf8');
@@ -148,21 +148,21 @@ test('the route switch exists once, not once per family', () => {
   // catalog, not ten hand-written copies. Gemini's and GLM's own provider
   // switches were folded into it, so neither family may name a route again.
   assert.equal(picker.split('function GoRoute(').length - 1, 1);
-  assert.equal(picker.split('function GoModelSelect(').length - 1, 1);
+  assert.equal(picker.split('function RouteModelSelect(').length - 1, 1);
   // Rendered once each, from the top level — not inside a family block.
   // (`<GoRoute>` also appears in the two comments left where Gemini's and
   // GLM's own switches used to be, so the element itself is matched here.)
   assert.equal(picker.split('<GoRoute\n').length - 1, 1);
-  assert.equal(picker.split('<GoModelSelect family=').length - 1, 1);
+  assert.equal(picker.split('<RouteModelSelect').length - 1, 2);
   assert.doesNotMatch(picker, /model\.gemini\.provider/);
   // A family whose routes are an auth MODE rather than a model-id prefix must
   // not be drawn by this switch: it can only rewrite the id, so picking one
   // would do nothing and snap back (2026-11-27: Claude's OAuth unselectable).
-  assert.match(picker, /if \(!familyOffersOpenCodeRoute\(family\)\) return null;/);
-  assert.equal(familyOffersOpenCodeRoute('Claude'), false);
-  assert.equal(familyOffersOpenCodeRoute('Gemini'), true);
-  assert.equal(familyOffersOpenCodeRoute('glm'), true); // case-insensitive, as norm() is
-  assert.equal(familyOffersOpenCodeRoute('Local'), false);
+  assert.match(picker, /if \(!familyOffersRouteSwitch\(family\)\) return null;/);
+  assert.equal(familyOffersRouteSwitch('Claude'), false);
+  assert.equal(familyOffersRouteSwitch('Gemini'), true);
+  assert.equal(familyOffersRouteSwitch('glm'), true); // case-insensitive, as norm() is
+  assert.equal(familyOffersRouteSwitch('Local'), false);
   assert.doesNotMatch(picker, /model\.glm\.providerLabel/);
   // Leaving the Go route hands back the family default from the one table the
   // conversation loader and the sidebar already read.
