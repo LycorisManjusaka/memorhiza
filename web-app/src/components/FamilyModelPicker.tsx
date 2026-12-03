@@ -22,6 +22,7 @@ import { retiredModelLabel } from '@/lib/retiredModels';
 import { isOpenCodeModel, OPENCODE_PREFIX, openCodeGoModel, openCodeGoModelsFor } from '@/lib/opencodeGo';
 import { AISTUDIO_CATALOG, AISTUDIO_PREFIX, aiStudioServes, bareAiStudioModelId, isAiStudioModel } from '@/lib/aiStudioBridge';
 import { defaultModelForFamily } from '@/lib/beingVessel';
+import { ZAI_GLM_MODEL_IDS } from '@/lib/zaiGlmModels';
 import { useT, renderRich } from '@/lib/i18n';
 import { routeChoice, FAMILY_ROUTES, familyOffersRouteSwitch, type AccessOpts } from '@/lib/providerAccess';
 import { useKeyPresence } from '@/lib/useKeyPresence';
@@ -607,7 +608,7 @@ export default function FamilyModelPicker({
             const isDO = (model || '').startsWith('digitalocean/');
             const valid = isDO
               ? ['digitalocean/glm-5.2', 'digitalocean/glm-5.1', 'digitalocean/glm-5']
-              : ['glm-5.3','glm-5.3-flash','glm-5.2','glm-5.1','glm-5','glm-5-turbo','glm-5v-turbo','glm-4.7','glm-4.6','glm-4.6v','glm-4.6v-flash','glm-4.5-air'];
+              : ZAI_GLM_MODEL_IDS;
             return valid.includes(model || '') ? model : '';
           })()}
           onChange={(e) => onModel(e.target.value)} keep={ks}
@@ -624,10 +625,11 @@ export default function FamilyModelPicker({
             </>
           ) : (
             <>
-              {(model && !['glm-5.3','glm-5.3-flash','glm-5.2','glm-5.1','glm-5','glm-5-turbo','glm-5v-turbo','glm-4.7','glm-4.6','glm-4.6v','glm-4.6v-flash','glm-4.5-air'].includes(model)) && (
+              {(model && !ZAI_GLM_MODEL_IDS.includes(model)) && (
                 <option value="" disabled>{t('model.glm.notOnZai').replace('{model}', model || '')}</option>
               )}
-              <option value="glm-5.3">GLM-5.3 (latest, 1M context, reasoning always on)</option>
+              <option value="glm-5.4">GLM-5.4 (latest, multimodal, 1M context, reasoning always on)</option>
+              <option value="glm-5.3">GLM-5.3 (1M context, reasoning always on)</option>
               <option value="glm-5.3-flash">GLM-5.3 Flash (multimodal, 1M context, reasoning always on)</option>
               <option value="glm-5.2">GLM-5.2</option>
               <option value="glm-5.1">GLM-5.1</option>

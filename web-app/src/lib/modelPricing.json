@@ -365,6 +365,13 @@
     "cacheWrite": 0,
     "output": 2.5
   },
+  "_NOTE_glm-5.4": "GLM-5.4 (released 2026-12-03): multimodal flagship — image + PDF input, 1M context, 128K output, tool calling. NOT video (the OpenCode catalog's modalities list text/jpeg/png/pdf only, while glm-5.3-flash does carry video). Reasoning CANNOT be turned off: Z.AI direct returns 400 code 1210 \"This model always engages in thinking and cannot be disabled; please use low, high, or max\" (measured 2026-12-04). The effort vocabulary is low/high/max — `medium` is a hard 400 on BOTH wires. Prices below are from Z.AI's own pricing page read 2026-12-04 and are identical to glm-5.3's. On OpenCode Go the allowance is NOT identical: go-plus monthly_usage is 60 for glm-5.4 vs 400 for glm-5.3, so the same conversation drains the shared wallet 6.67x faster (33% off list, same rate as gemini-4-argon).",
+  "glm-5.4": {
+    "input": 1.4,
+    "cachedInput": 0.26,
+    "cacheWrite": 0,
+    "output": 4.4
+  },
   "glm-5.3": {
     "input": 1.4,
     "cachedInput": 0.26,

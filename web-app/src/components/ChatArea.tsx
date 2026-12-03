@@ -226,8 +226,9 @@ DeepSeek | deepseek-chat                | off | DeepSeek Chat (legacy alias)
 DeepSeek | deepseek-v3.2                | on  | DeepSeek V3.2 (hybrid reasoning)
 
 # ── GLM (Z.AI) ─────────────────────────────────────────────────────
-# glm-5.3 / glm-5.3-flash reasoning is ALWAYS on (Z.AI rejects
+# glm-5.4 / glm-5.3 / glm-5.3-flash reasoning is ALWAYS on (Z.AI rejects
 # thinking:{type:'disabled'}), so the on/off column is advisory for those rows.
+GLM      | glm-5.4                      | on  | GLM-5.4 Thinking (multimodal: image + PDF, 1M context)
 GLM      | glm-5.3                      | on  | GLM-5.3 Thinking
 GLM      | glm-5.3-flash                | on  | GLM-5.3 Flash Thinking (multimodal)
 GLM      | glm-5.2                      | on  | GLM-5.2 Thinking

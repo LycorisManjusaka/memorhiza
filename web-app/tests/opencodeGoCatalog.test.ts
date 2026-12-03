@@ -22,7 +22,8 @@ const ROUTE = () => fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/r
 const PICKER = () => fs.readFileSync(path.join(process.cwd(), 'src/components/FamilyModelPicker.tsx'), 'utf8');
 
 test('the catalog is well formed and every id is unique', () => {
-  assert.equal(OPENCODE_GO_CATALOG.length, 20);
+  // 20 at the 2026-11-27 build-out; glm-5.4 joined 2026-12-04.
+  assert.equal(OPENCODE_GO_CATALOG.length, 21);
   const ids = OPENCODE_GO_CATALOG.map((m) => m.id);
   assert.equal(new Set(ids).size, ids.length);
   for (const m of OPENCODE_GO_CATALOG) {

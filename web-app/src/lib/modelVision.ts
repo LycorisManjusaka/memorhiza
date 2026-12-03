@@ -131,11 +131,17 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   'deepseek-reasoner',            // legacy alias, now served by V4.1-Flash (sees images — verified live)
 
   // ── GLM (Z.AI) ─────────────────────────────────────────────────────────────
-  // The 'v' variants AND glm-5.3-flash are multimodal. glm-5.3-flash is the
-  // first natively multimodal GLM-5 model (image + video + file input, 1M
-  // context). glm-5.3 / glm-5.2 / glm-5.1 / glm-5 / glm-5-turbo / glm-4.7 /
-  // glm-4.6 / glm-4.5-air are text-only.
+  // The 'v' variants AND glm-5.3-flash AND glm-5.4 are multimodal.
+  // glm-5.3-flash is the first natively multimodal GLM-5 model (image + video
+  // + file input, 1M context). glm-5.4 (2026-12-03) takes image + PDF but NOT
+  // video — the OpenCode catalog lists its input modalities as text,
+  // image/jpeg, image/png, application/pdf, with no video entry, while
+  // glm-5.3-flash's list does carry three video types (read 2026-12-04). So it
+  // belongs here and NOT in VIDEO_CAPABLE_MODELS below. glm-5.3 / glm-5.2 /
+  // glm-5.1 / glm-5 / glm-5-turbo / glm-4.7 / glm-4.6 / glm-4.5-air are
+  // text-only.
   'glm-5.3-flash',
+  'glm-5.4',
   'glm-4.6v',
   'glm-4.6v-flash',
   'glm-5v-turbo',

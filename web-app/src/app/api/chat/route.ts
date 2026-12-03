@@ -9019,14 +9019,17 @@ export async function POST(req: Request) {
       // Z.AI-direct only. DigitalOcean's OpenAI-compatible surface exposes
       // reasoning through `reasoning_effort` and has no `thinking` object at
       // all, so Preserved Thinking is simply unavailable on that route.
-      const isGLM53Wire = isGLM && !useDigitalOcean && /glm-5\.3/i.test(String(localModel || ''));
-      // GLM-5.3 always reasons (it rejects `thinking: { type: 'disabled' }`),
-      // so preservation applies regardless of the Thinking-Mode toggle. On
-      // every other GLM the toggle genuinely turns reasoning off, and with no
-      // reasoning there is nothing to preserve.
+      const isGlmAlwaysThinkingWire = isGLM && !useDigitalOcean && /glm-5\.[34]/i.test(String(localModel || ''));
+      // glm-5.3 and glm-5.4 always reason (both reject
+      // `thinking: { type: 'disabled' }`), so preservation applies regardless
+      // of the Thinking-Mode toggle. On every other GLM the toggle genuinely
+      // turns reasoning off, and with no reasoning there is nothing to
+      // preserve. Kept in step with `isGlmAlwaysThinking` further down — the
+      // two regexes must stay identical or Preserved Thinking silently stops
+      // applying to a model whose request body still asks for it.
       const glmPreservedThinking =
         isGLM && !useDigitalOcean &&
-        (isGLM53Wire || modelParams.qwenEnableThinking !== false);
+        (isGlmAlwaysThinkingWire || modelParams.qwenEnableThinking !== false);
       // Set when the pre-load below fails, emitted once the stream is open.
       // Declared out here because `enqueue` does not exist yet at this point —
       // this whole section still runs on the plain request/response path and
@@ -9938,8 +9941,17 @@ export async function POST(req: Request) {
         // (the documented default), OFF → 'low' (the shallowest reasoning the
         // model will accept). Turning the toggle off cannot silence reasoning
         // entirely on this model.
-        const isGLM53 = isGLM && !useDigitalOcean && /glm-5\.3/i.test(String(requestBody.model || ''));
-        if (isGLM53) {
+        // glm-5.4 (released 2026-12-03) inherits this exception EXACTLY —
+        // measured 2026-12-04 on the Z.AI wire: `thinking: { type:'disabled' }`
+        // returns 400 code 1210 "This model always engages in thinking and
+        // cannot be disabled; please use low, high, or max". The error names
+        // the vocabulary, and `reasoning_effort: 'medium'` is a hard 400 on
+        // BOTH wires (Z.AI direct and OpenCode Go), so the ON→'max' /
+        // OFF→'low' mapping below is the only safe pair. Match on the minor
+        // version, not the exact id, so the next always-thinking GLM does not
+        // silently fall through to the generic branch and 400 the turn.
+        const isGlmAlwaysThinking = isGLM && !useDigitalOcean && /glm-5\.[34]/i.test(String(requestBody.model || ''));
+        if (isGlmAlwaysThinking) {
           requestBody.thinking = {
             type: 'enabled',
             // See the Preserved Thinking comment above `glmPreservedThinking`.

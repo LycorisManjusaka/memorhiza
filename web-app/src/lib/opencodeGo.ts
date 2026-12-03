@@ -80,6 +80,11 @@ export interface GoModel {
  * entries. One wallet, divided at a different rate per model. The percentages
  * ARE a single shared pool; what differs is how fast each model drains it
  * (glm-5.3 buys $400 of list, gemini-4-argon $60 after the 2026-12-01 change).
+ * Same family does NOT mean same rate: glm-5.4 arrived 2026-12-03 with the
+ * SAME list price as glm-5.3 ($1.4/$0.26/$4.4) but go-plus monthly_usage 60,
+ * not 400 — the identical conversation drains the shared wallet 6.67x faster
+ * on 5.4 than on 5.3 (measured 2026-12-04). Read monthly_usage per model id;
+ * never carry a rate across a version bump.
  */
 export const OPENCODE_GO_CATALOG: readonly GoModel[] = [
   { id: 'gemini-4-argon',      family: 'Gemini',   label: 'Gemini 4 Argon',       maxOutput: 65536 },
@@ -88,6 +93,7 @@ export const OPENCODE_GO_CATALOG: readonly GoModel[] = [
   { id: 'deepseek-v4.1-flash', family: 'DeepSeek', label: 'DeepSeek V4.1 Flash',  maxOutput: 384000 },
   { id: 'glm-5.3',             family: 'GLM',      label: 'GLM-5.3',              maxOutput: 131072 },
   { id: 'glm-5.3-flash',       family: 'GLM',      label: 'GLM-5.3 Flash',        maxOutput: 131072 },
+  { id: 'glm-5.4',             family: 'GLM',      label: 'GLM-5.4',              maxOutput: 131072 },
   { id: 'gpt-5.6-luna',        family: 'ChatGPT',  label: 'GPT-5.6 Luna',         maxOutput: 128000 },
   { id: 'gpt-6-luna',          family: 'ChatGPT',  label: 'GPT-6 Luna',           maxOutput: 128000 },
   { id: 'grok-4.7',            family: 'Grok',     label: 'Grok 4.7',             maxOutput: 500000 },
