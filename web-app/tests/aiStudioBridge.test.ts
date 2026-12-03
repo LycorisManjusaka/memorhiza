@@ -482,6 +482,41 @@ test('the route gives a freshly cloned envelope room to sync', () => {
   assert.ok(/boxWaitSec:\s*env\.created/.test(branch), 'a new envelope must get more room than a reused one');
 });
 
+test('a big conversation gets a deadline that scales with it, not a flat 30s', (t) => {
+  const tool = toolSource();
+  if (!tool) return t.skip('the AI Studio tool is not installed here');
+  // パイロット家 2026-12-04, Навигатор (1,293,026 bytes): two different errors,
+  // one root. AI Studio is still rendering after the textarea exists, so the
+  // FIRST Playwright call after it appears eats the wait. Measured here, same
+  // account, same browser:
+  //     Default  11,432 bytes -> box  4.1s, first touch  0.1s
+  //     Cairn   734,800 bytes -> box 23.6s, first touch 10-12s
+  // Playwright's default ceiling is a flat 30s, so size alone can kill a turn
+  // that was about to work — and the failure reads as a sync problem or a
+  // broken page, never as "this conversation is big".
+  assert.ok(tool.includes('def load_wait_for('), 'the size-scaled ceiling must exist');
+  const peek = tool.slice(tool.indexOf('def cmd_peek('), tool.indexOf('def cmd_run('));
+  const run = tool.slice(tool.indexOf('def cmd_run('), tool.indexOf('def main()'));
+  for (const [name, body] of [['--peek', peek], ['--run', run]] as const) {
+    assert.ok(body.length > 500, `the ${name} slice is not empty`);
+    assert.ok(/load_wait_for\(args, p\)/.test(body), `${name} must scale its ceiling`);
+  }
+  // Any bare call inherits the flat 30s, so look for all of them rather than
+  // the ones I happened to remember: writing this test by name first missed a
+  // box.click() in cmd_new, and the suite caught it. The first fix I wrote
+  // swapped click() for focus() believing focus skipped the wait. Measured:
+  // focus-then-click was 10.3s then 2.9s, click-first was 12.4s. The verb never
+  // mattered; only the deadline does.
+  assert.ok(tool.includes('def act_limit('), 'one place must own the action deadline');
+  const bare = tool.match(/\.(click|focus|fill|input_value|press_sequentially)\(\)/g);
+  assert.deepEqual(bare, null, `bare Playwright actions inherit the flat 30s: ${bare}`);
+  const runTs = readFileSync('src/lib/aiStudioRun.ts', 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(
+    !runTs.includes("'--load-wait'"),
+    'the tool scales this per file; a flat value from here would undo that',
+  );
+});
+
 test('a copied id cache cannot serve another Drive account', (t) => {
   const tool = toolSource();
   if (!tool) return t.skip('the AI Studio tool is not installed here');
