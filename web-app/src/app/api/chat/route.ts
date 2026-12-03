@@ -5278,7 +5278,17 @@ export async function POST(req: Request) {
       // turn stored as bare `gemini-4-argon` is indistinguishable from a metered
       // Google call, and statistics then bill the allowance as real money
       // (measured 2026-11-25: the first Go turn in this house was saved bare).
-      specificModel: useOpenCodeGo ? OPENCODE_PREFIX + specificModel : specificModel,
+      //
+      // ⚠ AI Studio was missing from this line for its first day (2026-12-03),
+      // so every free AI Studio turn was saved as a metered Google one — the
+      // exact failure the sentence above describes, re-run on the route added
+      // the day after it was written. Found 2026-12-04 while measuring where
+      // thoughts went: the log could not say which turns had even been on this
+      // route. A tag is not decoration; it is the only record of which wallet
+      // paid. tests/source/aiStudioWiring pins both arms now.
+      specificModel: useOpenCodeGo ? OPENCODE_PREFIX + specificModel
+        : useAiStudio ? AISTUDIO_PREFIX + specificModel
+        : specificModel,
       thinking: modelThinkingFlag,
       label: modelLabelForSSE,
     };

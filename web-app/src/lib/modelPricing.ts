@@ -79,10 +79,22 @@ const M = 1_000_000;
 
 /** Normalize a model id to the JSON key form: lowercase, no "moonshotai/". */
 function normalizeId(id?: string | null): string {
-  // `opencode/` is NEXUS's routing tag for the OpenCode Go allowance: the list
-  // price is the bare model's, shown as an equivalent the same way Claude OAuth
-  // messages are. Whether it is real money is the stats filter's job.
-  return (id || '').trim().replace(/^opencode\//i, '').replace(/^moonshotai\//i, '').toLowerCase().trim();
+  // `opencode/` and `aistudio/` are Memorhiza's routing tags (lib/opencodeGo.ts,
+  // lib/aiStudioBridge.ts): the list price is the bare model's, shown as an
+  // equivalent the same way Claude OAuth messages are. A tag says which wallet
+  // paid, never what the call would have cost — whether it is real money is the
+  // stats filter's job (splitBySubscription / isSubscriptionFamily).
+  //
+  // ⚠ `aistudio/` was missing here on 2026-12-04, so an AI Studio row came back
+  // `unpriced` instead of priced-but-excluded. Only visible with the "exclude
+  // subscription plans" box UNCHECKED — i.e. exactly when someone is asking
+  // "what would this have cost?" and an answer of "unknown" is the least
+  // useful thing the table can say.
+  return (id || '').trim()
+    .replace(/^opencode\//i, '')
+    .replace(/^aistudio\//i, '')
+    .replace(/^moonshotai\//i, '')
+    .toLowerCase().trim();
 }
 
 /** Look up the price row for a model id, or null if it isn't in the table. */

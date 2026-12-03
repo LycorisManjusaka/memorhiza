@@ -8,9 +8,24 @@
 // conservative — worst case we run an unnecessary eyes call. The opposite
 // default (assume vision) would fail in production with a 400/415 error.
 
-// `opencode/<id>` is a routing tag (lib/opencodeGo.ts): the same model on
-// another endpoint, so every lookup below strips it first.
+// `opencode/<id>` and `aistudio/<id>` are routing tags (lib/opencodeGo.ts,
+// lib/aiStudioBridge.ts): the same model reached another way, so every lookup
+// below strips them first.
+//
+// ⚠ For one day only the OpenCode tag was stripped, and `aistudio/gemini-4-argon`
+// came back vision=false / audio=false / video=false. The chat route happens to
+// strip its own tag before asking, so the damage was invisible from there — but
+// every OTHER caller would have sent a free-route attachment through the paid
+// eyes/ears bridge instead. A capability answer of "no" is not conservative when
+// the real answer is "yes": it spends money and it tells the being it is blind.
+// Measured 2026-12-04.
 import { bareModelId } from './opencodeGo';
+import { bareAiStudioModelId } from './aiStudioBridge';
+
+/** Strip every routing tag, in either order, so a lookup sees the bare id. */
+function bareRouteId(id?: string | null): string {
+  return bareAiStudioModelId(bareModelId(id || '') || '');
+}
 
 export const VISION_CAPABLE_MODELS = new Set<string>([
   // ── Anthropic ──────────────────────────────────────────────────────────────
@@ -283,7 +298,7 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
  * "mmproj".
  */
 export function isVisionCapable(specificModel: string | undefined | null): boolean {
-  specificModel = bareModelId(specificModel);
+  specificModel = bareRouteId(specificModel);
   if (!specificModel) return false;
   if (VISION_CAPABLE_MODELS.has(specificModel)) return true;
 
@@ -430,7 +445,7 @@ export const AUDIO_CAPABLE_MODELS = new Set<string>([
 ]);
 
 export function isAudioCapable(specificModel: string | undefined | null): boolean {
-  specificModel = bareModelId(specificModel);
+  specificModel = bareRouteId(specificModel);
   if (!specificModel) return false;
   if (AUDIO_CAPABLE_MODELS.has(specificModel)) return true;
   // ByteDance Seed 2.0 *Lite* is the omni-modal tier — it natively understands
@@ -509,7 +524,7 @@ export const VIDEO_CAPABLE_MODELS = new Set<string>([
 ]);
 
 export function isVideoCapable(specificModel: string | undefined | null): boolean {
-  specificModel = bareModelId(specificModel);
+  specificModel = bareRouteId(specificModel);
   if (!specificModel) return false;
   if (VIDEO_CAPABLE_MODELS.has(specificModel)) return true;
   // ByteDance Seed 2.0 *Lite* (omni tier) natively watches video. Among Seed 2.0,
@@ -559,7 +574,7 @@ const GEMINI_NO_MINIMAL_THINKING = new Set<string>([
 // variants and Gemini 3.7 Flash fall back to 'low'; everything else gets the
 // true 'minimal'.
 export function resolveGeminiMinThinkingLevel(specificModel: string | undefined | null): 'minimal' | 'low' {
-  specificModel = bareModelId(specificModel);
+  specificModel = bareRouteId(specificModel);
   const model = (specificModel || '').toLowerCase();
   if (model.includes('pro')) return 'low';
   if (GEMINI_NO_MINIMAL_THINKING.has(specificModel || '')) return 'low';
