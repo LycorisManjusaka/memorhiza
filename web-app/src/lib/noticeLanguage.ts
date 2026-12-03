@@ -3,8 +3,11 @@
 // WHY THIS IS NOT `body.language`
 // A turn request carries one `language` field, and it answers a DIFFERENT
 // question: which built-in language a being's hidden instructions default to
-// (tool descriptions, the Base Binding, letter framings — 85 keys in
-// DEFAULT_AGENT_INSTRUCTIONS_JA). That one is house-wide by necessity: it goes
+// (the Base Binding, the classifier vaccine, the `[->name]` and attachment and
+// cwd notes — SEVEN keys actually differ between 'ja' and 'en'; the other 80
+// are byte-identical, measured 2026-12-03. An earlier note here said 85, and
+// that inflated number is why nobody touched it for a month). It is house-wide
+// by necessity: it goes
 // into the being's own context, so it must not flip with whichever device sent
 // the message, or a being's tool descriptions would change language by phone
 // vs. desktop and break prompt caching on every alternation.
@@ -16,9 +19,11 @@
 //
 // MEASURED 2026-11-06 (トカゲくん reported the undelivered-interjection notice
 // arriving in English on a Japanese install):
-//   * `user_settings.json` has NO `language` key — only `userName`.
+//   * `user_settings.json` had NO `language` key — only `userName`. (つよ had
+//     it added on 2026-12-03, so every being's Binding is Japanese again; this
+//     file is unaffected either way, since a notice follows the screen.)
 //   * The server reads `loadUserSettings()` as `globalSettings`, so
-//     `g?.language || 'en'` has been 'en' on every server-side turn.
+//     `g?.language || 'en'` was 'en' on every server-side turn for 34 days.
 //   * The deleted browser turn engine passed the REACT state (loaded from
 //     localStorage, which does carry `language`), so this worked until the
 //     2026-10-30 runner migration. Sixth field lost in that migration.

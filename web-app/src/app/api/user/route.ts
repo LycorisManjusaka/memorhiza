@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { loadUserSettings, saveUserSettings } from '@/lib/fsStorage';
-import { pickMirroredGlobalSettings } from '@/lib/serverGlobalSettings';
+import { pickMirroredGlobalSettings, keptUserSettings } from '@/lib/serverGlobalSettings';
 import { serverSpeech, speechModeFromSettings } from '@/lib/serverSpeech';
 
 export async function GET() {
@@ -12,10 +12,23 @@ export async function GET() {
   }
 }
 
+/**
+ * REPLACE user_settings.json — except for the keys no browser can author.
+ *
+ * `language` is set by hand and by hand only: it is deliberately not mirrored
+ * (lib/serverGlobalSettings.ts), so it is never in any body sent here, and a
+ * plain replace would delete it while looking like a normal save. It decides
+ * which built-in Binding every being in the house receives, so losing it is not
+ * a lost preference — it silently puts the whole house back on the English
+ * Binding, which is exactly what happened for 34 days after the 2026-10-30
+ * runner migration. No client code POSTs here at all today; this guard is for
+ * the day one does.
+ */
 export async function POST(req: Request) {
   try {
     const data = await req.json();
-    await saveUserSettings(data);
+    const current = (await loadUserSettings()) || {};
+    await saveUserSettings({ ...data, ...keptUserSettings(current, data) });
     return NextResponse.json({ success: true });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });

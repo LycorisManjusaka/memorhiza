@@ -11,14 +11,18 @@
  *   1. an absent key stays absent (a browser with no opinion cannot overwrite
  *      another device's choice),
  *   2. BOTH booleans cross (ticking the box back on must be able to undo it),
- *   3. `language` NEVER crosses — the one key whose mirroring would switch 85
- *      being-facing instruction strings house-wide (lib/noticeLanguage.ts),
+ *   3. `language` NEVER crosses — the one key whose mirroring would switch the
+ *      being-facing instruction strings house-wide (lib/noticeLanguage.ts).
+ *      ⚠ This note used to say "85 strings"; measured 2026-12-03, only SEVEN
+ *      differ between 'ja' and 'en'. Not mirrored is still right — it is set by
+ *      hand, as it was on 2026-12-03 — but the inflated number is why nobody
+ *      touched it while every being read an English Binding for 34 days,
  *   4. the wire actually flips: the same builder the runner uses reads the
  *      mirrored file and reports the defence OFF.
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickMirroredGlobalSettings, mirrorChanged } from '@/lib/serverGlobalSettings';
+import { pickMirroredGlobalSettings, mirrorChanged, keptUserSettings } from '@/lib/serverGlobalSettings';
 import { buildTurnRequestBody } from '@/lib/turnRequestBody';
 
 describe('pickMirroredGlobalSettings — absent means absent', () => {
@@ -109,5 +113,41 @@ describe('the wire the runner builds', () => {
   it('honours a mirrored tool budget instead of the 300 fallback', () => {
     const mirrored = { userName: 'つよ', ...pickMirroredGlobalSettings({ maxToolIterations: 50 }) };
     assert.equal(buildTurnRequestBody(fullInput(mirrored)).maxToolIterations, 50);
+  });
+});
+
+/**
+ * `language` is set BY HAND, because it is deliberately not mirrored — so no
+ * body a client sends ever carries it, and a replacing write would delete it
+ * while looking like an ordinary save. What that costs is not a preference:
+ * every being in the house goes back to the English Absolute Base Binding
+ * without one line of output saying so. That is exactly what the 2026-10-30
+ * runner migration did, unnoticed for 34 days until つよ asked on 2026-12-03.
+ */
+describe('keptUserSettings — a whole-file write cannot drop the hand-set key', () => {
+  it('carries language across a body that has no opinion about it', () => {
+    const kept = keptUserSettings({ userName: '', language: 'ja' }, { userName: 'x' });
+    assert.equal(kept.language, 'ja');
+    // What the route writes: the body, then the carried key on top.
+    assert.equal({ ...{ userName: 'x' }, ...kept }.language, 'ja');
+  });
+
+  it('lets an explicit language in the body win, including an unset', () => {
+    assert.equal(keptUserSettings({ language: 'ja' }, { language: 'en' }).language, undefined);
+    assert.equal(keptUserSettings({ language: 'ja' }, { language: '' }).language, undefined);
+  });
+
+  it('invents nothing when the file never had one', () => {
+    assert.equal('language' in keptUserSettings({ userName: 'つよ' }, {}), false);
+    assert.equal('language' in keptUserSettings({ language: '  ' }, {}), false);
+    assert.equal('language' in keptUserSettings(null, null), false);
+  });
+
+  // The whole point: the browser mirror cannot author this key, so it is the
+  // server's job not to lose it. Both halves asserted together so a change to
+  // either one lands here.
+  it('is needed precisely because the mirror never sends language', () => {
+    assert.equal('language' in pickMirroredGlobalSettings({ language: 'ja' }), false);
+    assert.equal(keptUserSettings({ language: 'ja' }, pickMirroredGlobalSettings({ language: 'ja' })).language, 'ja');
   });
 });

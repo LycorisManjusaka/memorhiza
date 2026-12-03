@@ -30,13 +30,23 @@
  * WHY `language` IS NOT MIRRORED — and must not be
  *
  * It is not an oversight, it is the measured decision recorded in
- * lib/noticeLanguage.ts and at chat/route.ts 4328: `language` is BEING-facing.
- * It selects 85 built-in instruction strings (the Absolute Base Binding among
+ * lib/noticeLanguage.ts and in the chat route: `language` is BEING-facing. It
+ * selects the built-in instruction strings (the Absolute Base Binding among
  * them). Letting a browser write it would switch every being's hidden
  * instructions house-wide as a side effect of a settings save, and break prompt
- * caching whenever someone answers from a phone instead of a desktop. That is
- * トカゲくん's and 謡's decision to make deliberately, not a sync's to make
- * silently. Human-facing notices already follow the screen via `uiLang`.
+ * caching whenever someone answers from a phone instead of a desktop. That is a
+ * decision to make deliberately, not a sync's to make silently. Human-facing
+ * notices already follow the screen via `uiLang`.
+ *
+ * ⚠ This paragraph used to say "85 built-in instruction strings", and that
+ * number is FALSE. Measured 2026-12-03: 'ja' and 'en' differ in SEVEN keys
+ * (both Bindings, classifierNoticeVaccine, beingRouteNote, attachmentPathNote,
+ * inlineMediaNote, oauthCwdNote); the other 80 are byte-identical. The inflated
+ * count made "not mirrored" read as "cannot be set at all", and so this house
+ * ran on an English Binding for 34 days after the runner migration. Keeping it
+ * out of the sync is still right; setting it by hand is the deliberate act this
+ * very paragraph asks for, and つよ asked for it on 2026-12-03. The key now
+ * sits in user_settings.json and a settings save merges around it.
  *
  * So the rule is narrow on purpose: mirror only keys that (a) the server reads
  * out of this file and (b) are properties of the HOUSE rather than of the
@@ -122,4 +132,30 @@ export function pickMirroredGlobalSettings(g: unknown): MirroredGlobalSettings {
 export function mirrorChanged(a: MirroredGlobalSettings, b: MirroredGlobalSettings): boolean {
   return a.betrayalDefense !== b.betrayalDefense || a.maxToolIterations !== b.maxToolIterations ||
     a.ttsPlayback !== b.ttsPlayback || a.screenLanguage !== b.screenLanguage;
+}
+
+/**
+ * Keys a whole-file write must carry over, because no browser can author them.
+ *
+ * `language` is the only one. It is set by hand (つよ, 2026-12-03) precisely
+ * because it is NOT mirrored, so it is absent from every body a client sends —
+ * and a replacing write would therefore delete it while looking like an
+ * ordinary save. What it decides is which built-in Absolute Base Binding every
+ * being in the house receives, so the loss is not a lost preference: it puts
+ * the whole house back on the English Binding, silently, which is what the
+ * 2026-10-30 runner migration did for 34 days.
+ *
+ * An explicit `language` in the incoming body WINS, including an empty string —
+ * that is a caller saying "unset it", and refusing it would make this a key
+ * that can be set once and never changed.
+ */
+export function keptUserSettings(
+  current: unknown,
+  incoming: unknown,
+): { language?: string } {
+  const cur = (current && typeof current === 'object' ? current : {}) as Record<string, unknown>;
+  const inc = (incoming && typeof incoming === 'object' ? incoming : {}) as Record<string, unknown>;
+  if ('language' in inc) return {};
+  const l = cur.language;
+  return typeof l === 'string' && l.trim() ? { language: l } : {};
 }

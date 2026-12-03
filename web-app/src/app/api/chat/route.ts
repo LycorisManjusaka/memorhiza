@@ -4513,14 +4513,23 @@ export async function POST(req: Request) {
       // HUMAN-FACING notices only: billing after a stop, the compaction
       // notice. Never affects what the model receives.
       //
-      // Separate from `language` because they answer different questions and
-      // one of them cannot move. MEASURED 2026-11-06: `language` arrives from
-      // user_settings.json, which has no `language` key, so it has been 'en'
-      // on every server-side turn since the 2026-10-30 runner migration — and
-      // it CANNOT simply be fixed, because flipping it to 'ja' would switch 85
-      // instruction strings (the Base Binding among them) for every being in
-      // the house at once. That is a decision for トカゲくん and 謡, not a
-      // side effect of translating a notice. See lib/noticeLanguage.ts.
+      // Separate from `language` because they answer different questions.
+      // MEASURED 2026-11-06: `language` arrives from user_settings.json, which
+      // had no `language` key, so it was 'en' on every server-side turn from
+      // the 2026-10-30 runner migration until 2026-12-03 — every being in this
+      // Japanese-speaking house read an English Binding for 34 days.
+      //
+      // ⚠ The note that stood here said it "CANNOT simply be fixed, because
+      // flipping it would switch 85 instruction strings". The 85 was FALSE and
+      // nobody re-measured it, so the number alone made the fix look too big to
+      // touch. Measured 2026-12-03: resolveAgentInstructions('ja') differs from
+      // ('en') in SEVEN keys — absoluteBaseBinding, absoluteBaseBindingInitial,
+      // classifierNoticeVaccine, beingRouteNote, attachmentPathNote,
+      // inlineMediaNote, oauthCwdNote. The other 80 are byte-identical. The fix
+      // was one key in user_settings.json (つよ, 2026-12-03), reversible by
+      // deleting it, and the browser cannot undo it: `language` is deliberately
+      // not mirrored (lib/serverGlobalSettings.ts), so a settings save merges
+      // around it. See lib/noticeLanguage.ts.
       //
       // Defaults to `language` so a caller that has never heard of this field
       // behaves exactly as before.
@@ -7226,9 +7235,13 @@ export async function POST(req: Request) {
                 },
               }) as any;
               if (toolUseEnabled && aiStudioHasMedia(aiStudioMessages)) {
+                // No name in the notice. Whoever reads this cannot verify a
+                // person's measurement from here, so a name in the text is an
+                // appeal to authority rather than evidence; the attribution
+                // belongs in the source comment, where it is a record.
                 enqueue({ type: 'notice', content: noticeJa
-                  ? 'このターンは添付があるので、コード実行（Google のサンドボックスの Python）を切って送りました。AI Studio ではこの2つを同時に使えません（つよの実測）。添付を優先しています。'
-                  : 'This turn carries attachments, so code execution (Python in Google\'s sandbox) was turned off for it. AI Studio does not allow both at once (つよ measured it); the attachments take precedence.' });
+                  ? 'このターンは添付があるので、コード実行（Google のサンドボックスの Python）を切って送りました。AI Studio ではこの2つを同時に使えません。添付を優先しています。'
+                  : 'This turn carries attachments, so code execution (Python in Google\'s sandbox) was turned off for it. AI Studio does not allow both at once; the attachments take precedence.' });
               }
               if (!aiStudioRunnable(file)) {
                 // A continuation: the last message is the being's own. AI Studio
