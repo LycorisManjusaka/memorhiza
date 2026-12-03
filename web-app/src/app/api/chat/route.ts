@@ -20,6 +20,7 @@ import { readAttachmentBase64, readAttachmentText, putBytes, mimeForRef, refPath
 import { findAttachmentsByRefPrefix, searchAttachments, formatAttachmentSearchForTool } from '@/lib/attachmentIndex';
 import { compileSafeRegex, grepLines } from '@/lib/safeRegex';
 import { parseRetryDelayMs } from '@/lib/providerErrors';
+import { buildGeminiFailureRecord } from '@/lib/geminiFailDump';
 import { deepseekWireModel, DEEPSEEK_FLASH } from '@/lib/deepseekModels';
 import { openAiCannotUseTools, openAiOffEffort, openAiToolsNeedNoneEffort } from '@/lib/openaiEffort';
 import { chatMessagesToResponsesInput, chatToolsToResponsesTools, RESPONSES_EVENT } from '@/lib/openaiResponses';
@@ -7741,7 +7742,34 @@ export async function POST(req: Request) {
             return await runGeminiAttempt(contents, controller, emitFlag);
           } catch (e: any) {
             const waitMs = parseRetryDelayMs(e);
-            if (waitMs === null || emitFlag.emitted || attempt >= GEMINI_QUOTA_MAX_RETRIES) throw e;
+            if (waitMs === null || emitFlag.emitted || attempt >= GEMINI_QUOTA_MAX_RETRIES) {
+              // Record the SHAPE of what we actually sent — only on failure.
+              // Four hand-rebuilt versions of 睡's failing turn each answered
+              // 200 while the screen kept 400ing; a rebuild is my account of
+              // the request, and only the route knows the real one. Shapes and
+              // lengths only: no prose, no base64 (lib/geminiFailDump).
+              try {
+                const rec = buildGeminiFailureRecord({
+                  at: new Date().toISOString(),
+                  model: geminiModelId,
+                  conversationId: String(convoId || ''),
+                  beingName: folderName,
+                  error: e,
+                  contents,
+                  config: geminiConfig,
+                });
+                const dir = pathModule.resolve(process.cwd(), '..', 'local_data', 'gemini_fail');
+                await fsp.mkdir(dir, { recursive: true });
+                const stamp = String(rec.at).replace(/[:.]/g, '-');
+                const file = pathModule.join(dir, `${stamp}_${folderName || 'unknown'}.json`);
+                await fsp.writeFile(file, JSON.stringify(rec, null, 1), 'utf8');
+                console.log(`[gemini] FAILED — wire shape written to ${file}`);
+                console.log('[gemini] summary:', JSON.stringify(rec.summary));
+              } catch (dumpErr) {
+                console.log('[gemini] failure dump could not be written:', dumpErr);
+              }
+              throw e;
+            }
             const secs = Math.round(waitMs / 1000);
             console.log(`[gemini] quota 429 — waiting ${secs}s then retrying (attempt ${attempt + 2}/${GEMINI_QUOTA_MAX_RETRIES + 1})`);
             // Surfaced as a notice (never as reply text) so the pause is visible
