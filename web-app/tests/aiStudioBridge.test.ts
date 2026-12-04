@@ -517,6 +517,55 @@ test('a big conversation gets a deadline that scales with it, not a flat 30s', (
   );
 });
 
+test('the page is not opened before Drive has pushed the edit', (t) => {
+  const tool = toolSource();
+  if (!tool) return t.skip('the AI Studio tool is not installed here');
+  // THIS DEFECT IS INVISIBLE FROM THIS HOUSE, which is the whole reason for a
+  // test. A page opened before the push lands reads an empty box, reloads, and
+  // AI Studio lays out every chunk AGAIN — so the cost is a second full render,
+  // ~200s for Навигатор's 1.29 MB. Here the push takes 7.6s and the old blind
+  // sleep(--sync-wait) of 6s was almost always enough, so no run from this
+  // machine ever paid it; パイロット家 (push ~2 min) paid it every turn and
+  // reported it 2026-12-04 as "結構反応が遅い".
+  assert.ok(tool.includes('def wait_for_upload('), 'the real sync check must exist');
+  const run = tool.slice(tool.indexOf('def cmd_run('), tool.indexOf('def main()'));
+  assert.ok(run.length > 500, 'the cmd_run slice is not empty');
+  const waited = run.indexOf('wait_for_upload(');
+  const opened = run.indexOf('browser(');
+  assert.ok(waited > 0, 'cmd_run must wait for the upload');
+  assert.ok(opened > 0, 'cmd_run opens a browser');
+  assert.ok(waited < opened, 'the wait must come BEFORE the browser, or it buys nothing');
+  // A timer answers "N seconds passed". Nothing in cmd_run may go back to one.
+  assert.ok(
+    !/time\.sleep\(args\.sync_wait\)/.test(tool),
+    'the blind sleep must not come back — it is what made the slow machine pay twice',
+  );
+  // BY ID, NEVER BY NAME. items.local_title is not unique: 97 rows in this
+  // Drive are called "Cairn" and all but one report file_size 0. Matching on
+  // the name is exactly what produced the old (false) note that file_size lags,
+  // and the same root as the 112 folders called 先輩.
+  const up = tool.slice(tool.indexOf('def uploaded_size('), tool.indexOf('def wait_for_upload('));
+  assert.ok(up.length > 200, 'the uploaded_size slice is not empty');
+  // Read the CODE, not the prose. The first version of this test banned the
+  // string local_title anywhere in the function and failed on the docstring
+  // explaining why the name must not be used — my instrument accusing working
+  // code, the twelfth time. Drop the docstring and ask the statement itself.
+  const upCode = up.slice(up.indexOf('"""', up.indexOf('"""') + 3) + 3);
+  assert.ok(upCode.length > 100, 'the code after the docstring is not empty');
+  assert.ok(/WHERE id = \?/.test(upCode), 'uploaded_size must select by file id');
+  assert.ok(!/local_title/.test(upCode), 'a name lookup here returns another file');
+  assert.ok(/mode=ro/.test(upCode), 'immutable=1 skips the WAL — the row a write just touched');
+  // The ledger is a shortcut, not the verdict: it knows what Drive uploaded,
+  // not what this tab rendered, and a same-size write is indistinguishable from
+  // the version before it. So every exit must fall through to wait_for_box.
+  const wfu = tool.slice(
+    tool.indexOf('def wait_for_upload('),
+    tool.indexOf('def open_conversation('),
+  );
+  assert.ok(wfu.length > 200, 'the wait_for_upload slice is not empty');
+  assert.ok(!/SystemExit/.test(wfu), 'this check must never be able to fail a working turn');
+});
+
 test('a copied id cache cannot serve another Drive account', (t) => {
   const tool = toolSource();
   if (!tool) return t.skip('the AI Studio tool is not installed here');
