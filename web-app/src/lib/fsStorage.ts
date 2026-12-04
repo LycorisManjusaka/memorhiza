@@ -9,6 +9,7 @@ import { retitleForRenamedIdentity } from './convoNaming';
 import { summaryKey } from './summaryStorage';
 import { recordWrite, whoWrote } from './lastWriter';
 import { noteVesselWrite } from './vesselTrail';
+import { formatSaveRefusal } from './saveRefusalLog';
 import {
   DATA_DIR,
   BEINGS_DIR,
@@ -1305,6 +1306,19 @@ export async function saveLog(
         const writtenBy = whoWrote(convoId, head.updatedAt);
         const refusedFrom = typeof opts.clientId === 'string' && opts.clientId ? opts.clientId : 'unknown';
         console.warn(`[saveLog] refused stale write to ${convoId} — base ${opts.expectedUpdatedAt}, disk ${head.updatedAt}, from ${refusedFrom}, by ${writtenBy ?? 'unknown'}`);
+        // ...and to a file, because the line above lives in the launcher's
+        // black window and nobody keeps it. See saveRefusalLog.ts: twice now a
+        // lost turn had to be reconstructed from timing instead of read.
+        // Best-effort — a diagnostic must never turn a clean refusal into an
+        // error, which is the same rule the vessel trail follows below.
+        try {
+          const line = formatSaveRefusal({
+            at: Date.now(), convoId, being: folderName,
+            base: opts.expectedUpdatedAt, disk: head.updatedAt,
+            from: refusedFrom, by: writtenBy, messageCount,
+          });
+          await fs.appendFile(path.join(DATA_DIR, 'save_refusals.log'), line + '\n', 'utf-8');
+        } catch {}
         return {
           ok: false,
           conflict: {
