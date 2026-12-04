@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from 'react';
 import { keyPresence, AI_STUDIO_PRESENCE_KEY, type KeyPresence } from './providerAccess';
+import { parseGoRates, type GoRatesFile } from './openCodeRates';
 
 /** Fired by the settings window after it saves keys.json. */
 export const KEYS_CHANGED_EVENT = 'nexus:keys-changed';
@@ -17,6 +18,15 @@ export const KEYS_CHANGED_EVENT = 'nexus:keys-changed';
 let cached: KeyPresence | null = null;
 let inflight: Promise<void> | null = null;
 const listeners = new Set<(p: KeyPresence | null) => void>();
+
+/**
+ * The same /api/runtime-flags answer, kept whole for consumers that need more
+ * than a boolean (2026-12-04: the measured OpenCode Go drain rates, which the
+ * Model tab shows next to the price). Shares this module's single fetch rather
+ * than adding a second one — same endpoint, same refresh triggers.
+ */
+let cachedRates: GoRatesFile | null = null;
+const rateListeners = new Set<(r: GoRatesFile | null) => void>();
 
 /**
  * One route has no API key to ask about (Gemini via AI Studio, 2026-12-03):
@@ -47,10 +57,30 @@ function refresh(): Promise<void> {
       p[AI_STUDIO_PRESENCE_KEY] = (flagData as any)?.aiStudioReady === true;
       cached = p;
       listeners.forEach((fn) => fn(cached));
+      // Validated client-side too: this travelled over HTTP, and the parser is
+      // the same pure function the server writes through.
+      cachedRates = parseGoRates((flagData as any)?.openCodeRates);
+      rateListeners.forEach((fn) => fn(cachedRates));
     })
     .catch(() => {})
     .finally(() => { inflight = null; });
   return inflight;
+}
+
+/** null until the first answer arrives, and null if nothing has run on Go yet. */
+export function useOpenCodeRates(): GoRatesFile | null {
+  const [rates, setRates] = useState<GoRatesFile | null>(cachedRates);
+  useEffect(() => {
+    rateListeners.add(setRates);
+    if (cachedRates) setRates(cachedRates); else void refresh();
+    const onChanged = () => { void refresh(); };
+    window.addEventListener(KEYS_CHANGED_EVENT, onChanged);
+    return () => {
+      rateListeners.delete(setRates);
+      window.removeEventListener(KEYS_CHANGED_EVENT, onChanged);
+    };
+  }, []);
+  return rates;
 }
 
 export function useKeyPresence(): KeyPresence | null {

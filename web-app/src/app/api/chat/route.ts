@@ -33,6 +33,7 @@ import { unfinishedBillingFrames, unfinishedBillingLog } from '@/lib/unfinishedB
 import { renderTranscriptHistory } from '@/lib/transcriptRender';
 import { shouldNoteRateLimit, rateLimitNoteText } from '@/lib/rateLimitNote';
 import { recordRateLimitInfo } from '@/lib/claudeUsageStore';
+import { recordOpenCodeUsage } from '@/lib/openCodeRatesStore';
 
 // Payload field for an attachment the AI produced by reading an image from the
 // workspace. These are persisted into the conversation like any other
@@ -8135,6 +8136,9 @@ export async function POST(req: Request) {
                 cumGeminiUsage.promptTokenCount += Number(usageMetadata.promptTokenCount || 0);
                 cumGeminiUsage.candidatesTokenCount += Number(usageMetadata.candidatesTokenCount || 0);
                 cumGeminiUsage.cachedContentTokenCount += Number(usageMetadata.cachedContentTokenCount || 0);
+                // OpenCode fills in `opencode: {billing_source, list_cost, allowance}`
+                // alongside the token counts; a no-op on every other provider.
+                void recordOpenCodeUsage(usageMetadata, String(specificModel || ''));
               }
               totalVisibleEmitted += visibleText.length;
               lastFinishReason = finishReason;
@@ -10653,6 +10657,9 @@ export async function POST(req: Request) {
                 );
                 cumOaiUsage.prompt_cache_hit_tokens += Number(usage.prompt_cache_hit_tokens || 0);
                 cumOaiUsage.prompt_cache_miss_tokens += Number(usage.prompt_cache_miss_tokens || 0);
+                // OpenCode fills in `opencode: {billing_source, list_cost, allowance}`
+                // alongside the token counts; a no-op on every other provider.
+                void recordOpenCodeUsage(usage, localModel);
               }
               if (CACHE_DEBUG && usage) {
                 const iterCached = Number(

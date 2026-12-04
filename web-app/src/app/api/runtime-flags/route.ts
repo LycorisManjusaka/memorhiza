@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { isBaseBindingOptional } from '@/lib/baseBinding';
 import { refusalFallbackModelEnvValue } from '@/lib/agentEnv';
 import { aiStudioReadiness } from '@/lib/aiStudioReady';
+import { readGoRates } from '@/lib/openCodeRatesStore';
 import { DATA_DIR } from '@/lib/beingPaths';
 
 // GET /api/runtime-flags → process-level switches the interface needs to know
@@ -30,8 +31,16 @@ import { DATA_DIR } from '@/lib/beingPaths';
 // synthesised field mixed into that response gets baked into the file
 // (2026-11-11, the refusalFallbackModel lesson). Same absence discipline — if
 // the route is not usable, the key is simply not here.
+//
+// openCodeRates is the fourth kind: not a switch but a MEASUREMENT this install
+// made (how fast each Go model drains the one shared allowance, read off each
+// turn's own `opencode` usage block — see openCodeRates.ts). It is here for the
+// same two reasons: the browser cannot read local_data, and this is already the
+// endpoint the Model tab polls. Absence discipline holds — a model nobody has
+// run on Go yet simply is not in the table, because an invented rate would be
+// worse than no rate.
 export async function GET() {
-  const flags: Record<string, true | string> = {};
+  const flags: Record<string, true | string | unknown> = {};
   if (isBaseBindingOptional()) flags.bindingOptional = true;
   const refusalFallbackModel = refusalFallbackModelEnvValue();
   if (refusalFallbackModel) flags.refusalFallbackModel = refusalFallbackModel;
@@ -39,5 +48,9 @@ export async function GET() {
     const r = await aiStudioReadiness(DATA_DIR);
     if (r.ok) flags.aiStudioReady = true;
   } catch { /* a readiness probe must never break the flags */ }
+  try {
+    const rates = readGoRates();
+    if (rates && Object.keys(rates.models).length) flags.openCodeRates = rates;
+  } catch { /* same: a meter must never break the flags */ }
   return NextResponse.json(flags);
 }

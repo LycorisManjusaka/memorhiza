@@ -19,13 +19,14 @@ import EditableCombo from './EditableCombo';
 import ModelPriceSelect from './ModelPriceSelect';
 import { tagPriceOptions } from '@/lib/modelPriceLabel';
 import { retiredModelLabel } from '@/lib/retiredModels';
-import { isOpenCodeModel, OPENCODE_PREFIX, openCodeGoModel, openCodeGoModelsFor } from '@/lib/opencodeGo';
+import { isOpenCodeModel, OPENCODE_PREFIX, bareModelId, openCodeGoModel, openCodeGoModelsFor } from '@/lib/opencodeGo';
 import { AISTUDIO_CATALOG, AISTUDIO_PREFIX, aiStudioServes, bareAiStudioModelId, isAiStudioModel } from '@/lib/aiStudioBridge';
 import { defaultModelForFamily } from '@/lib/beingVessel';
 import { ZAI_GLM_MODEL_IDS } from '@/lib/zaiGlmModels';
 import { useT, renderRich } from '@/lib/i18n';
 import { routeChoice, FAMILY_ROUTES, familyOffersRouteSwitch, type AccessOpts } from '@/lib/providerAccess';
-import { useKeyPresence } from '@/lib/useKeyPresence';
+import { useKeyPresence, useOpenCodeRates } from '@/lib/useKeyPresence';
+import { goRateShortTag, goRateView } from '@/lib/openCodeRates';
 
 // A provider with no alternative on this install: named, not offered as a
 // choice (lib/providerAccess.ts routeChoice 'fixed').
@@ -176,13 +177,20 @@ function GoRoute({
  * select whose saved value has no option displays its first child and lies
  * about what the folder holds).
  *
+ * `rateTag` is the one number that DOES mean something on a flat rate
+ * (2026-12-04, 津代: "PickerでOpenCodeを選んだらさぁ、値段と一緒に割引を表示
+ * することって、できる？"). Not a price: how fast this model drains the one
+ * shared allowance, measured from the model's own turns — see
+ * lib/openCodeRates.ts. Absent for a model nobody has run yet, and absent for
+ * AI Studio, which has no allowance at all.
+ *
  * One component for both routes on purpose (2026-12-03): the Gemini block used
  * to hold a hand-written copy of the Go switch, and that duplication is what
  * this whole file was extracted to stop. Adding AI Studio as a second copy of
  * this select would have been the same mistake one layer down.
  */
 function RouteModelSelect({
-  options, prefix, known, labelKey, noteKey, model, onModel, keep, t,
+  options, prefix, known, labelKey, noteKey, model, onModel, keep, t, rateTag, rateNote,
 }: {
   options: readonly { id: string; label: string }[];
   prefix: string;
@@ -194,6 +202,10 @@ function RouteModelSelect({
   onModel: (m: string) => void;
   keep?: (id: string) => boolean;
   t: (k: string) => string;
+  /** Short measured drain rate for one bare model id, or null. */
+  rateTag?: (bareId: string) => string | null;
+  /** Full sentence about the selected model's rate, for under the select. */
+  rateNote?: string | null;
 }) {
   const offered = options.filter((m) => !keep || keep(prefix + m.id));
   return (
@@ -205,10 +217,16 @@ function RouteModelSelect({
         className="w-full px-3 py-2 bg-background border border-border rounded-lg text-sm appearance-none cursor-pointer hover:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
       >
         {!known && <option value={model}>{model}</option>}
-        {offered.map((m) => (
-          <option key={m.id} value={prefix + m.id}>{m.label}</option>
-        ))}
+        {offered.map((m) => {
+          const tag = rateTag?.(m.id) || null;
+          return (
+            <option key={m.id} value={prefix + m.id}>{tag ? `${m.label} · ${tag}` : m.label}</option>
+          );
+        })}
       </select>
+      {rateNote && (
+        <p className="text-[10px] text-amber-500 mt-1 leading-relaxed">{renderRich(rateNote)}</p>
+      )}
       <p className="model-help text-[10px] text-muted-foreground mt-1 leading-relaxed">{renderRich(t(noteKey))}</p>
     </div>
   );
@@ -255,6 +273,25 @@ export default function FamilyModelPicker({
   // route switch stays above either way — it is the way back.
   const onGoRoute = isOpenCodeModel(model);
   const onAiStudioRoute = isAiStudioModel(model);
+  // Measured Go drain rates (null until the first answer, and null for a model
+  // nobody has run on Go yet — see lib/openCodeRates.ts for why nothing is
+  // inferred). Hook order is unconditional; the value is only read on the Go
+  // branch.
+  const goRates = useOpenCodeRates();
+  const goRateTag = (bareId: string) => goRateShortTag(goRateView(goRates, bareId));
+  const goRateNote = (() => {
+    const v = onGoRoute ? goRateView(goRates, bareModelId(model) || '') : null;
+    if (!v) return null;
+    const at = (v.plan && goRates?.models[bareModelId(model) || '']?.at || '').slice(0, 10);
+    const base = v.discountPct !== null ? t('model.route.goRateOff') : t('model.route.goRateRaw');
+    return base
+      .replace('{share}', v.shareOfList === null ? '' : String(Math.round(v.shareOfList * 100)))
+      .replace('{off}', String(v.discountPct ?? ''))
+      .replace('{mult}', v.mult >= 10 ? v.mult.toFixed(1) : v.mult.toFixed(2))
+      .replace('{plan}', v.plan)
+      .replace('{at}', at)
+      .replace('{n}', String(v.samples));
+  })();
   return (
     <div className={compact ? '[&_.model-help]:hidden' : undefined}>
     <GoRoute
@@ -267,6 +304,7 @@ export default function FamilyModelPicker({
         known={!!openCodeGoModel(model)}
         labelKey="model.route.goModelLabel" noteKey="model.route.goNote"
         model={model} onModel={onModel} keep={ks} t={t}
+        rateTag={goRateTag} rateNote={goRateNote}
       />
     ) : onAiStudioRoute ? (
       <RouteModelSelect

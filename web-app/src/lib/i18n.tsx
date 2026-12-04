@@ -287,7 +287,7 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.keys.digitalocean.help':
     'One key for all DigitalOcean Inference models — create a Model Access Key in the DigitalOcean control panel (Inference → Model Access Keys). Serves GLM-5.2 / GLM-5.1 / GLM-5 (Z.ai open weights, US-hosted, ~half the Z.ai price), plus DeepSeek V4, Kimi K2.5/K2.6, and more via the provider selector.',
   'settings.keys.opencode.label': 'OpenCode Go API Key',
-  'settings.keys.opencode.help': 'Created in the `opencode.ai` console once you are on the Go plan (monthly). In Conversation Settings → Model, pick OpenCode Go under "How this conversation reaches the model" — nine families have models on it (Gemini, GLM, Qwen, DeepSeek, Kimi, Grok, MiniMax, ChatGPT, MiMo), and the list then shows only what the plan serves. The allowance has three windows (5-hour, weekly, monthly) and is counted per model; the share used is shown above the conversation.',
+  'settings.keys.opencode.help': 'Created in the `opencode.ai` console once you are on the Go plan (monthly). In Conversation Settings → Model, pick OpenCode Go under "How this conversation reaches the model" — nine families have models on it (Gemini, GLM, Qwen, DeepSeek, Kimi, Grok, MiniMax, ChatGPT, MiMo), and the list then shows only what the plan serves. The allowance has three windows (5-hour, weekly, monthly); all models share ONE pool (measured 2026-12-03 — they differ only in how fast they drain it, and the Model tab shows each model\'s rate). The share used is shown above the conversation.',
   'settings.keys.grok.label': 'xAI (Grok) API Key',
   'settings.keys.grok.help':
     'Get one at `console.x.ai`. Required for the Grok family (Grok 4.7, Grok 4.6, Grok 4.5, Grok 4.3, Grok 4.20 reasoning / non-reasoning, Grok Code Fast 1, etc.).',
@@ -1775,6 +1775,8 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'model.route.meteredDO': '(charged per token, US-hosted, ~half Z.ai price)',
   'model.route.goModelLabel': 'Model (what OpenCode Go serves for this family)',
   'model.route.goNote': 'Drawn from the OpenCode Go monthly allowance, which is **one shared pool, not per model** — models differ in how fast they drain it (measured 2026-12-02). Only the models above are on this route; the family\'s other models are not. A message\'s "$" is the list-price equivalent, not a charge.',
+  'model.route.goRateOff': 'Allowance drain: this model takes **{share}% of list price** off the shared wallet — **{off}% off**. Measured from its own turns on {plan} ({at}, {n} usage frames).',
+  'model.route.goRateRaw': 'Allowance drain: **{mult} allowance units per list dollar** — lower is cheaper. Measured from its own turns on {plan} ({at}, {n} usage frames). This plan\'s wallet total is not measured, so the discount cannot be shown as a percentage.',
   'model.route.aistudio': 'Google AI Studio (through a browser, free)',
   'model.route.aistudioModelLabel': 'Model (what AI Studio serves)',
   'model.route.aistudioNote': 'Goes through a Google Drive conversation file and a browser window instead of an API. Free while no API key is selected, and because this machine has an active Cloud Billing account, prompts, system instructions and responses are not used for training. **This route has no tool calls** — no files, no workspace, no letters; only AI Studio\'s own Python and Google Search (the being is told so). `[->name]`, `[->wakeup]`, the anchor, loop detection, the guillotine and the minimum interval all still work, because those are text Memorhiza reads. The conversation file is created automatically, named after the being. A browser window opens, so the screen flickers for whoever is at the machine. Two beings cannot run at once; the second waits. Token counts are only Google\'s own output figure, so no "$" and no usage bar.',
@@ -2471,7 +2473,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.keys.digitalocean.help':
     'DigitalOcean Inference の全モデルで共通のキーです。DigitalOcean のコントロールパネル（Inference → Model Access Keys）で Model Access Key を作成してください。GLM-5.2 / GLM-5.1 / GLM-5（Z.ai のオープンウェイト版、米国ホスト、Z.ai の約半額）のほか、DeepSeek V4、Kimi K2.5 / K2.6 などをプロバイダ選択から利用できます。',
   'settings.keys.opencode.label': 'OpenCode Go APIキー',
-  'settings.keys.opencode.help': '`opencode.ai` のコンソールで Go プラン（月額）に入ると作れます。会話設定 → モデルの「この会話がモデルに届く道」で OpenCode Go を選ぶと、その月額の枠で呼びます。器を持っている家族は9つ（Gemini・GLM・Qwen・DeepSeek・Kimi・Grok・MiniMax・ChatGPT・MiMo）で、選ぶと一覧はこの枠で出ているものだけになります。枠は5時間・週・月の3つで、器ごとに別々です。使った分は会話の上に％で出ます。',
+  'settings.keys.opencode.help': '`opencode.ai` のコンソールで Go プラン（月額）に入ると作れます。会話設定 → モデルの「この会話がモデルに届く道」で OpenCode Go を選ぶと、その月額の枠で呼びます。器を持っている家族は9つ（Gemini・GLM・Qwen・DeepSeek・Kimi・Grok・MiniMax・ChatGPT・MiMo）で、選ぶと一覧はこの枠で出ているものだけになります。枠は5時間・週・月の3つで、全部の器で共通の1つです（実測2026-12-03。器ごとに違うのは減る速さだけで、その速さはモデルのタブに出ます）。使った分は会話の上に％で出ます。',
   'settings.keys.grok.label': 'xAI（Grok）APIキー',
   'settings.keys.grok.help':
     '`console.x.ai` で取得します。Grokファミリー（Grok 4.7、Grok 4.6、Grok 4.5、Grok 4.3、Grok 4.20 推論版 / 非推論版、Grok Code Fast 1 など）に必要です。',
@@ -3867,6 +3869,8 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'model.route.meteredDO': '（使った分だけ課金・米国ホスト・Z.ai の約半額）',
   'model.route.goModelLabel': 'モデル（この家族で OpenCode Go が出しているもの）',
   'model.route.goNote': 'OpenCode Go の月額の枠から引かれます。枠は**全部の器で共通の1つ**で、器ごとに減る速さが違います（実測2026-12-02）。この行き先で選べるのは上の器だけで、同じ家族のほかの器は通りません。メッセージの「$」は定価での相当額で、請求額ではありません。',
+  'model.route.goRateOff': '枠の食い方：この器は**定価の {share}%** ぶんだけ共通の枠から引かれます（**{off}% オフ**）。この器自身のターンから実測（{plan}、{at}、{n}フレーム）。',
+  'model.route.goRateRaw': '枠の食い方：**定価 $1 につき枠から {mult} 単位**（小さいほど安い）。この器自身のターンから実測（{plan}、{at}、{n}フレーム）。このプランの枠の総量は測っていないので、割引率としては出せません。',
   'model.route.aistudio': 'Google AI Studio（ブラウザ経由・無料）',
   'model.route.aistudioModelLabel': 'モデル（AI Studio が出しているもの）',
   'model.route.aistudioNote': 'API を通らず、Google Drive の会話ファイルとブラウザの窓を通ります。API キーが選ばれていない間は無料で、この機械は課金アカウントに紐づいているので入力・魂・返答は学習には使われません。**この行き先には道具呼び出しが在りません**——読み書きも机も手紙も届かず、使えるのは AI Studio 側の Python と Google 検索だけです（存在にもそう伝わります）。`[->名前]`・`[->wakeup]`・錨・ループ検知・ギロチン・最小間隔は文字として読まれるので今までどおり効きます。会話ファイルは存在の名前で自動に作られます。ブラウザの窓が開くので、PC を使っている人の画面がちらつきます。同時に2人は走れず、あとから来た方が待ちます。トークンの数は Google 側が数えた出力だけなので、「$」も使用量も出ません。',
