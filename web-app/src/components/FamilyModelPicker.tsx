@@ -282,14 +282,13 @@ export default function FamilyModelPicker({
   const goRateNote = (() => {
     const v = onGoRoute ? goRateView(goRates, bareModelId(model) || '') : null;
     if (!v) return null;
-    const at = (v.plan && goRates?.models[bareModelId(model) || '']?.at || '').slice(0, 10);
     const base = v.discountPct !== null ? t('model.route.goRateOff') : t('model.route.goRateRaw');
     return base
       .replace('{share}', v.shareOfList === null ? '' : String(Math.round(v.shareOfList * 100)))
       .replace('{off}', String(v.discountPct ?? ''))
       .replace('{mult}', v.mult >= 10 ? v.mult.toFixed(1) : v.mult.toFixed(2))
       .replace('{plan}', v.plan)
-      .replace('{at}', at)
+      .replace('{at}', v.at)
       .replace('{n}', String(v.samples));
   })();
   return (

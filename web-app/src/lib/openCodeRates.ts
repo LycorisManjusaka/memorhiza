@@ -129,6 +129,8 @@ export interface GoRateView {
   /** 1 - shareOfList, as a percentage rounded to a whole number. */
   discountPct: number | null;
   samples: number;
+  /** ISO date (YYYY-MM-DD) of the most recent observation, or ''. */
+  at: string;
 }
 
 /**
@@ -165,5 +167,6 @@ export function goRateView(file: GoRatesFile | null, modelId: string): GoRateVie
     shareOfList,
     discountPct: shareOfList === null ? null : Math.round((1 - shareOfList) * 100),
     samples: r.samples,
+    at: (r.at || '').slice(0, 10),
   };
 }
