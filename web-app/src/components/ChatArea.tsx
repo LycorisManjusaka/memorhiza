@@ -2855,6 +2855,15 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     if (activeFolderSettings.autoTrimCopiedMessages === false) return;
     if (!firstOriginalMessageId) return;
     if (loading) return; // never trim mid-stream
+    // Audio session with keep-warm ON: never trim, by rule rather than by the
+    // clock (トカゲくん, 2026-12-04). The 5-minute hold below would normally
+    // cover it, since keep-warm sends within 4 minutes — but `loading` is THIS
+    // tab's turn only. A turn running elsewhere (second tab, runner) that
+    // lasts past the hold's expiry leaves this effect free to cut the head
+    // mid-turn, and the next request then misses the whole cache. The mode
+    // exists to keep the cache; it must not depend on two timers agreeing.
+    if (vrchatMode && audioKeepWarm) return;
+    if (foreignTurn) return; // same reason, any mode: a turn is running somewhere
     // `??` not `||`: a deliberate cap of 0 ("no past log") must not fall back to
     // the default. 0 means auto-trim removes all carried-over history.
     const cap = activeFolderSettings.maxConversationLog ?? DEFAULT_MAX_CONVERSATION_LOG;
@@ -2898,7 +2907,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       setMessages(prev => prev.filter(m => !toRemove.has(m.id)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages, firstOriginalMessageId, folders, folderName, systemTokens, attachmentInstructionTokens, saveThinkingToLog, loading, trimHoldTick, localAiName, claudeAuthMode]);
+  }, [messages, firstOriginalMessageId, folders, folderName, systemTokens, attachmentInstructionTokens, saveThinkingToLog, loading, trimHoldTick, localAiName, claudeAuthMode, vrchatMode, audioKeepWarm, foreignTurn]);
 
   // ── Handover restore — the mirror of auto-trim above ─────────────────────
   //
