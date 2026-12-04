@@ -172,6 +172,28 @@ const MarkdownBody = React.memo(function MarkdownBody(
   );
 });
 
+// One voice at a time for AUTO-play (トカゲくん 2026-12-04). MEASURED by him in
+// a company-PC audio session: a keep-warm turn's reply arrived while the
+// previous reply was still being read, and the two played on top of each other.
+// Nothing ordered them - each bubble only knew its own state. `ttsBusyIds` is
+// every bubble of this tab that is synthesizing, playing or paused;
+// `autoPlayWaiters` is the line of replies waiting to auto-play, oldest first.
+// A reply auto-plays only when it is at the head of the line and no OTHER
+// bubble is busy. A manual click is not queued: a person asking for a voice
+// gets it now, as before.
+const ttsBusyIds = new Set<string>();
+const autoPlayWaiters: string[] = [];
+const AUTO_PLAY_RECHECK_MS = 400;
+function autoPlayMayStart(id: string): boolean {
+  if (autoPlayWaiters[0] !== id) return false;
+  for (const busy of ttsBusyIds) if (busy !== id) return false;
+  return true;
+}
+function leaveAutoPlayLine(id: string): void {
+  const i = autoPlayWaiters.indexOf(id);
+  if (i >= 0) autoPlayWaiters.splice(i, 1);
+}
+
 function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAttachment, onToggleThinking, reuseThinking = false, onRerun, onContinue, onAudioStateChange, onSpeakingChange, onTtsStatus, globalSettings, folders, folderName, isVRChatMode, deliveryCtx, isPastMessage = false, isOriginal = true, isFirstOriginal = false, onSetFirstOriginal, onCopyLink, linkCopied = false, onAnchor, anchorBusy = false }: any) {
   const t = useT();
   const houseZone = useHouseTimeZone(); // screen times follow the server process clock (lib/houseClock)
@@ -382,8 +404,17 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
       // `hasAutoPlayed` guard would then block any reschedule. That race made
       // VRChat-mode audio "often not start". The timer is only cancelled by a
       // manual click or by the unmount-only effect below.
-      autoPlayTimerRef.current = setTimeout(() => {
+      if (!autoPlayWaiters.includes(msg.id)) autoPlayWaiters.push(msg.id);
+      const attempt = () => {
         autoPlayTimerRef.current = null;
+        // Another reply is still being read, or an older one is ahead in the
+        // line: look again shortly. The streaming pipeline reads live refs, so
+        // starting late still speaks the whole reply.
+        if (ttsStateRef.current === 'idle' && !autoPlayMayStart(msg.id)) {
+          autoPlayTimerRef.current = setTimeout(attempt, AUTO_PLAY_RECHECK_MS);
+          return;
+        }
+        leaveAutoPlayLine(msg.id);
         // Only auto-play if nothing has happened in the meantime.
         // Dispatch to streaming TTS when the message is still being
         // generated — gives VRChat mode immediate first-line audio without
@@ -400,7 +431,8 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
         } else if (ttsDebug) {
           console.debug('[tts] auto-play skipped — ttsState not idle', { id: msg.id, state: ttsStateRef.current });
         }
-      }, 300);
+      };
+      autoPlayTimerRef.current = setTimeout(attempt, 300);
     }
   }, [msg.autoPlay, msg.content, msg.role]);
 
@@ -412,10 +444,14 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
         clearTimeout(autoPlayTimerRef.current);
         autoPlayTimerRef.current = null;
       }
+      // A bubble that goes away must not hold the line or look busy forever.
+      leaveAutoPlayLine(msg.id);
+      ttsBusyIds.delete(msg.id);
     };
   }, []);
 
   React.useEffect(() => {
+    if (ttsState !== 'idle') ttsBusyIds.add(msg.id); else ttsBusyIds.delete(msg.id);
     if (onAudioStateChange) {
       onAudioStateChange(msg.id, ttsState !== 'idle');
     }
@@ -430,6 +466,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
     // during a normal ttsState change is coalesced within one React batch, so
     // it can't spuriously fire a queued send.)
     return () => {
+      ttsBusyIds.delete(msg.id);
       if (onAudioStateChange) onAudioStateChange(msg.id, false);
     };
   }, [ttsState, msg.id, onAudioStateChange]);
@@ -793,6 +830,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
     }
     if (autoPlayTimerRef.current) {
       clearTimeout(autoPlayTimerRef.current);
+      leaveAutoPlayLine(msg.id); // a manual start takes this reply out of the auto-play line
       autoPlayTimerRef.current = null;
     }
     // Synchronous lock — same pattern as the legacy handleTTS so a second
@@ -1022,6 +1060,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
     // never race.
     if (autoPlayTimerRef.current) {
       clearTimeout(autoPlayTimerRef.current);
+      leaveAutoPlayLine(msg.id); // a manual start takes this reply out of the auto-play line
       autoPlayTimerRef.current = null;
     }
 

@@ -83,7 +83,8 @@ import { logCapGeminiFixed, capScaleModel, capScaleIsVessel, effectiveLogCap } f
 import { liveAnsweringModel } from '@/lib/vesselChange';
 import { trimHold, lastReplyEndMs } from '@/lib/trimHold';
 import { withSpeakerTag } from '@/lib/audioSpeakerTag';
-import { lastTurnTimes, keepWarmWaitMs } from '@/lib/audioKeepWarm';
+import { lastTurnTimes, keepWarmWaitMs, keepWarmMinutes, keepWarmMs, KEEP_WARM_DEFAULT_MIN, KEEP_WARM_MIN_CHOICES } from '@/lib/audioKeepWarm';
+import KeepWarmChip from './KeepWarmChip';
 import { setUnloadGuard, useBusyLabel } from '@/lib/unloadGuard';
 import { applyAutoHide, attachmentTokens, attachmentKind, isUndeliverable, wireCarriesMedia, resolveBridge, resolveKeepMessages, bridgedDescriptionText, isPdfAttachment, pdfInfoFor, rememberPdfInfo } from '@/lib/attachmentVisibility';
 import { ensureAudioPermission } from '@/lib/audioSink';
@@ -788,6 +789,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // Default ON (absent on disk = ON), so nothing changes until unticked.
   const [audioRuleEnabled, setAudioRuleEnabled] = useState(true);
   const [audioKeepWarm, setAudioKeepWarm] = useState(false); // audioKeepWarm: lib/audioKeepWarm.ts
+  const [audioKeepWarmMin, setAudioKeepWarmMin] = useState<number>(KEEP_WARM_DEFAULT_MIN);
   // つよ 2026-11-17: turns nobody asked for wait while the context is at 100%.
   // Default ON (absent on disk = ON). See lib/autoHold.ts.
   const [autoStopAtFull, setAutoStopAtFull] = useState(true);
@@ -1759,6 +1761,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     setVrchatRule(data.vrchatRule !== undefined ? data.vrchatRule : defaultVrchatRule);
     setAudioRuleEnabled(data.audioSessionRuleEnabled !== false);
     setAudioKeepWarm(data.audioKeepWarm === true);
+    setAudioKeepWarmMin(keepWarmMinutes(data.audioKeepWarmMin));
     setAutoStopAtFull(data.autoStopAtFull !== false);
     setAutoSoulUpdate(data.autoSoulUpdate === true);
     setLocalAiName(data.aiName || aiName);
@@ -2119,8 +2122,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // is what keeps the dependency list complete — it caught claudeAuthMode,
   // which the old inline save-effect dep array had silently dropped.
   const buildLogData = useCallback((msgs: unknown[]) => ({
-    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
-  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
+    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
+  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
 
   useEffect(() => {
     // Skip the disk-save POST WHILE a reply is streaming (loading === true).
@@ -4952,7 +4955,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     if (!vrchatMode || !audioKeepWarm || loading || !folderName || !convoId) return;
     const last = lastTurnTimes(messages);
     if (!last || keepWarmFiredRef.current === last.id) return;
-    const wait = keepWarmWaitMs(last, Date.now());
+    const wait = keepWarmWaitMs(last, Date.now(), keepWarmMs(audioKeepWarmMin));
     if (wait === null) return;
     const timer = setTimeout(async () => {
       if (keepWarmFiredRef.current === last.id) return;
@@ -4982,7 +4985,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       void runOnRunner();
     }, wait);
     return () => clearTimeout(timer);
-  }, [vrchatMode, audioKeepWarm, loading, messages, folderName, convoId, uiLanguage, runOnRunner]);
+  }, [vrchatMode, audioKeepWarm, audioKeepWarmMin, loading, messages, folderName, convoId, uiLanguage, runOnRunner]);
 
   // VRChat Queue Processing
   //
@@ -6481,6 +6484,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
           </button>
           {/* Next wake, compact; details in its hover tip (トカゲくん 2026-11-20). */}
           <NextWakeChip folderName={folderName} />
+          {/* When the keep-warm turn starts by itself (トカゲくん 2026-12-04). */}
+          {vrchatMode && audioKeepWarm && !loading && (
+            <KeepWarmChip messages={messages} minutes={audioKeepWarmMin} />
+          )}
           {/* Mobile only: the two numbers worth seeing without asking. The full
               status bar collapses with the toolbar (it is too tall for a phone
               header), but collapsing it must not take the elapsed reading with
@@ -9183,6 +9190,17 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                     <label htmlFor="audioKeepWarm" className="text-sm text-foreground cursor-pointer" title={t('behavior.audio.keepWarmHelp')}>
                       {t('behavior.audio.keepWarm')}
                     </label>
+                    <select
+                      value={audioKeepWarmMin}
+                      onChange={(e) => setAudioKeepWarmMin(keepWarmMinutes(e.target.value))}
+                      disabled={!audioKeepWarm}
+                      title={t('behavior.audio.keepWarmMinHelp')}
+                      className="text-sm rounded border border-border bg-background text-foreground px-1 py-0.5 disabled:opacity-50"
+                    >
+                      {Array.from(new Set<number>([...KEEP_WARM_MIN_CHOICES, audioKeepWarmMin])).sort((a, b) => a - b).map((n) => (
+                        <option key={n} value={n}>{t('behavior.audio.keepWarmMin').replace('{n}', String(n))}</option>
+                      ))}
+                    </select>
                   </div>
                 )}
 

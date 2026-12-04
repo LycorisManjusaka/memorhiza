@@ -39,6 +39,21 @@
 // neither delays them nor counts them.
 
 export const KEEP_WARM_MS = 4 * 60 * 1000;
+
+// THE INTERVAL IS A SETTING (2026-12-05, per conversation, `audioKeepWarmMin`).
+// MEASURED 2026-12-04 on Google direct (desk: gemini_cache_ttl/README.md): the
+// implicit cache of gemini-4-hydrogen was gone at 210 s in 33 of 33 pairs, while
+// gemini-4-argon at conversation size held 241 s in 8 of 8 turns of a real
+// session. One number cannot be right for both, and the lifetime is the
+// provider's to change. Default stays 4 (ふわふわ: 3 makes a session hard to talk
+// in). Whole minutes, 1..10; anything else reads as the default.
+export const KEEP_WARM_DEFAULT_MIN = 4;
+export const KEEP_WARM_MIN_CHOICES = [1, 2, 3, 4, 5] as const;
+export function keepWarmMinutes(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= 10 ? n : KEEP_WARM_DEFAULT_MIN;
+}
+export function keepWarmMs(v: unknown): number { return keepWarmMinutes(v) * 60 * 1000; }
 export const KEEP_WARM_REST_MS = 30 * 1000;
 export const KEEP_WARM_LAPSE_MS = 60 * 1000;
 
@@ -64,9 +79,9 @@ export function lastTurnTimes(messages: readonly any[]): LastTurn | null {
  * When to start the next turn, as a wait from `nowMs`; null = do not (the
  * cache is assumed gone already).
  */
-export function keepWarmWaitMs(last: LastTurn | null, nowMs: number): number | null {
+export function keepWarmWaitMs(last: LastTurn | null, nowMs: number, intervalMs: number = KEEP_WARM_MS): number | null {
   if (!last) return null;
-  const due = Math.max(last.startMs + KEEP_WARM_MS, last.endMs + KEEP_WARM_REST_MS);
+  const due = Math.max(last.startMs + intervalMs, last.endMs + KEEP_WARM_REST_MS);
   if (nowMs > due + KEEP_WARM_LAPSE_MS) return null;
   return Math.max(0, due - nowMs);
 }
