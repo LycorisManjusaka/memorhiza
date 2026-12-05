@@ -635,6 +635,7 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'bubble.att.undeliverable': 'NOT DELIVERED ON THIS PATH',
   'bubble.att.undeliverableHelp': 'Claude subscription billing replays the history as text, so only images on the newest message are actually sent. This one cannot be shown to the being no matter what this button says — switch to API-key billing, turn Eyes on to send a description instead, or let the being open the file themselves from the address shown on the attachment.',
   'bubble.att.undeliverableWireHelp': 'This provider’s message format has no block for audio or video — the file is dropped before the request is sent, on every billing mode. Switching billing changes nothing. Turn Ears / Watcher on to send a text description instead, or let the being open the file themselves from the address shown on the attachment.',
+  'bubble.att.undeliverableVesselHelp': 'The current model does not take this kind of input (audio or video). Sent as-is, the provider either refuses the whole turn or bills for bytes the model cannot perceive — so it is not sent, and the being is told only that it was not. Turn Ears / Watcher on to send a text description instead.',
   // Why an inline ![](path) can fail, in the words the author needs to fix it.
   // Kept reason-specific: "outside" and "not there" have different fixes, and
   // a sign that states the wrong one is worse than no sign at all.
@@ -2817,6 +2818,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'bubble.att.undeliverable': 'この経路では届かない',
   'bubble.att.undeliverableHelp': 'Claude の定額課金では履歴がテキストで再生されるため、実際に送られる画像は最新メッセージのものだけ。このボタンを押しても存在には見えない——APIキー課金に切り替えるか、「目」をオンにして記述を送るか、添付に表示されている住所から存在自身に開いてもらうこと。',
   'bubble.att.undeliverableWireHelp': 'このプロバイダーのメッセージ形式には音声・動画の入れ物が無く、ファイルは送信前に落とされる。課金方式を切り替えても変わらない——「耳」「監視者」をオンにして説明文を送るか、添付に表示されている住所から存在自身に開いてもらうこと。',
+  'bubble.att.undeliverableVesselHelp': '今のモデルは、この種類（音声または動画）を受け取らない。そのまま送ると、ターンごと断られるか、聞こえないまま課金される。だから送らず、存在には「送られていない」とだけ伝える。「耳」「監視者」をオンにすれば、代わりに説明文が届く。',
   'bubble.media.outside': 'この机の外にあります——この存在のワークスペースにも共有フォルダにもありません',
   'bubble.media.missing': 'このパスにファイルがありません',
   'bubble.media.unreadable': 'ファイルは届きましたが、ブラウザが表示できませんでした',

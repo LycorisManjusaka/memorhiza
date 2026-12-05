@@ -133,11 +133,11 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   // ── GLM (Z.AI) ─────────────────────────────────────────────────────────────
   // The 'v' variants AND glm-5.3-flash AND glm-5.4 are multimodal.
   // glm-5.3-flash is the first natively multimodal GLM-5 model (image + video
-  // + file input, 1M context). glm-5.4 (2026-12-03) takes image + PDF but NOT
-  // video — the OpenCode catalog lists its input modalities as text,
-  // image/jpeg, image/png, application/pdf, with no video entry, while
-  // glm-5.3-flash's list does carry three video types (read 2026-12-04). So it
-  // belongs here and NOT in VIDEO_CAPABLE_MODELS below. glm-5.3 / glm-5.2 /
+  // + file input, 1M context). glm-5.4 (2026-12-03) takes image + PDF, and —
+  // corrected 2026-12-05 — video too. This comment used to say "NOT video",
+  // on the strength of the OpenCode catalog listing no video modality for it.
+  // The catalog was read; the model was not sent a clip. Sent one, it sees it
+  // (see VIDEO_CAPABLE_MODELS). glm-5.3 / glm-5.2 /
   // glm-5.1 / glm-5 / glm-5-turbo / glm-4.7 / glm-4.6 / glm-4.5-air are
   // text-only.
   'glm-5.3-flash',
@@ -199,9 +199,8 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   'MiniMax-M3',
   'MiniMax-M2.7',
   // M4 measured 2026-12-05 on api.minimax.io/v1/chat/completions with the
-  // half-green mirror pair (which half is green, and its mirror): 4/4. NOT in
-  // VIDEO_CAPABLE_MODELS: no video part has been sent to it, and the OpenCode
-  // catalog lists only image/* for it (M3's entry lists four video types).
+  // half-green mirror pair (which half is green, and its mirror): 4/4. Video
+  // was sent later the same day and round-trips — see VIDEO_CAPABLE_MODELS.
   'MiniMax-M4',
 
   // ── OpenAI (ChatGPT / GPT-5 family) ──────────────────────────────────────────
@@ -536,6 +535,20 @@ export const VIDEO_CAPABLE_MODELS = new Set<string>([
   // GLM-5.3-Flash — first natively multimodal GLM-5 model, documents image +
   // video + file input (1M context). Not audio.
   'glm-5.3-flash',
+  // GLM-5.4 — measured 2026-12-05 (つよ asked to send it anyway), z.ai direct
+  // AND OpenCode Go: a 2 s mp4 as a `video_url` part, solid blue then red, and
+  // the reverse clip. Both lanes, both orders: "Blue, red" / "Red, blue".
+  // prompt_tokens 37 → 147 against the text-only baseline, so the clip was
+  // encoded, not ignored. The OpenCode catalog lists no video modality for
+  // it; the catalog is wrong about what the endpoint accepts. (The control
+  // arm, glm-5.3-flash, which already ships here, answered "purple, red".)
+  'glm-5.4',
+  // MiniMax-M4 — measured 2026-12-05, same two clips, api.minimax.io AND
+  // OpenCode Go: both orders right on both lanes, prompt_tokens 223 → 673.
+  // Again against the OpenCode catalog, which lists only image/* for it.
+  // `minimax-m4` is the id the Go lane uses (see the vision set above).
+  'MiniMax-M4',
+  'minimax-m4',
 ]);
 
 export function isVideoCapable(specificModel: string | undefined | null): boolean {

@@ -16,11 +16,13 @@ import { openCodeGoModel, OPENCODE_PREFIX } from '@/lib/opencodeGo';
 
 const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8').replace(/\r\n/g, '\n');
 
-test('M4 sees images on both lanes, and is not sent video or audio it was never measured on', () => {
+test('M4 sees images and video on both lanes, and is not sent audio', () => {
   for (const id of ['MiniMax-M4', OPENCODE_PREFIX + 'minimax-m4']) {
     assert.equal(isVisionCapable(id), true, id);
-    // In-before-measured switches the bridge off and drops the part silently.
-    assert.equal(isVideoCapable(id), false, id);
+    // Video measured 2026-12-05 on both lanes (two clips, both orders right).
+    assert.equal(isVideoCapable(id), true, id);
+    // Audio: the Go lane answers 200 to `input_audio` and the model says
+    // "Unknown." — accepted and billed, not heard. Stays out.
     assert.equal(isAudioCapable(id), false, id);
   }
 });

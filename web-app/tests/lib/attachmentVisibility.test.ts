@@ -143,3 +143,84 @@ test('OAuth past images are still reported, independently of the wire', () => {
   assert.equal(undeliverableReason('image', true, c), 'oauth-transcript');
   assert.equal(undeliverableReason('image', false, c), null);
 });
+
+// ── The vessel rule (2026-12-05) ──────────────────────────────────────────
+//
+// Reported from the Pilot's house: opencode/glm-5.3, ears off, one audio file
+// attached → "OpenCode Go: 400 … Upstream request failed: [invalid_request]"
+// and the turn was gone. The wire carries `input_audio`; the model does not
+// hear. Those are two questions and only the first was being asked.
+
+import { vesselPerceivesMedia, notDeliveredTag } from '@/lib/attachmentVisibility';
+import nodeFs from 'node:fs';
+import nodePath from 'node:path';
+
+const glm = (over: Partial<DeliveryContext> = {}): DeliveryContext => ({
+  specificModel: 'opencode/glm-5.3', aiName: 'GLM', isOAuthClaude: false,
+  eyesEnabled: false, earsEnabled: false, watcherEnabled: false, ...over,
+});
+
+test('audio for a vessel that does not hear is undeliverable — the reported case', () => {
+  assert.equal(wireCarriesMedia('audio', glm()), true, 'the wire question still says yes');
+  assert.equal(undeliverableReason('audio', false, glm()), 'vessel');
+  assert.equal(undeliverableReason('audio', true, glm()), 'vessel');
+  assert.equal(undeliverableReason('video', false, glm()), 'vessel');
+});
+
+test('a bridge outranks the vessel rule: with ears on, the description arrives', () => {
+  assert.equal(undeliverableReason('audio', false, glm({ earsEnabled: true })), null);
+  assert.equal(undeliverableReason('video', false, glm({ watcherEnabled: true })), null);
+});
+
+test('vessels that do perceive it are untouched, under every routing tag', () => {
+  for (const m of ['gemini-4-argon', 'opencode/gemini-4-argon', 'aistudio/gemini-4-hydrogen']) {
+    assert.equal(undeliverableReason('audio', false, glm({ specificModel: m, aiName: 'Gemini' })), null, m);
+    assert.equal(undeliverableReason('video', false, glm({ specificModel: m, aiName: 'Gemini' })), null, m);
+  }
+  assert.equal(undeliverableReason('video', false, glm({ specificModel: 'glm-5.4' })), null);
+  assert.equal(undeliverableReason('video', false, glm({ specificModel: 'opencode/minimax-m4', aiName: 'MiniMax' })), null);
+  assert.equal(undeliverableReason('audio', false, glm({ specificModel: 'qwen3.5-omni-flash', aiName: 'Qwen' })), null);
+});
+
+test('images are NOT decided by the vessel rule, and local video still travels as frames', () => {
+  assert.equal(vesselPerceivesMedia('image', glm()), true);
+  assert.equal(undeliverableReason('image', false, glm()), null);
+  const local = glm({ specificModel: 'some-local-gguf', aiName: 'Local' });
+  assert.equal(undeliverableReason('video', false, local), null);
+  assert.equal(undeliverableReason('audio', false, local), 'wire');
+});
+
+test('an unknown model claims nothing', () => {
+  assert.equal(undeliverableReason('audio', false, glm({ specificModel: '' })), null);
+});
+
+test('applyAutoHide excludes the unhearable file, so it is never sent', () => {
+  const msgs = [{ role: 'user', attachments: [{ id: 'a', type: 'audio/mpeg', isAudio: true }] }];
+  const { changed, next } = applyAutoHide(msgs as any[], { audioSession: false, keepMessages: 3, ctx: glm() } as any);
+  assert.equal(changed, true);
+  assert.equal((next[0] as any).attachments[0].excluded, true);
+});
+
+test('the line the being reads states what happened and carries no order', () => {
+  const tag = notDeliveredTag({ name: 'a "b".mp3', type: 'audio/mpeg', size: 9 }, 'audio', 'vessel', 'D:/x/a.mp3');
+  assert.match(tag, /delivered="false"/);
+  assert.match(tag, /does not take audio input/);
+  assert.ok(tag.includes('path="D:/x/a.mp3"'));
+  assert.ok(!tag.includes('"b"'), 'quotes in a file name cannot break the tag');
+  assert.doesNotMatch(tag, /\b(must|do not|don't|never|should)\b/i);
+  assert.match(notDeliveredTag({ name: 'v.mp4' }, 'video', 'wire'), /no video block/);
+});
+
+test('the send path gates on the same rule, in both places bytes could get through', () => {
+  const src = nodeFs.readFileSync(nodePath.join(process.cwd(), 'src/app/api/chat/route.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const start = src.indexOf('const processedMessages = await Promise.all');
+  assert.ok(start > 0);
+  const block = src.slice(start, start + 20000);
+  assert.ok(block.length > 5000, 'the slice really holds the attachment loop');
+  // excluded branch: says "not sent", not "hidden"
+  assert.match(block, /if \(exWhy\) \{\s*contentStr \+= notDeliveredTag\(att, exKind, exWhy, hiddenPath\);\s*continue;/);
+  // pass-through branch: the push is inside the else of the gate
+  assert.match(block, /if \(passWhy\) \{[\s\S]{0,400}notDeliveredTag\([\s\S]{0,200}\} else \{\s*mediaFiles\.push\(\{ mimeType, base64Data, name: att\.name \}\);/);
+  const pushes = block.match(/mediaFiles\.push\(\{ mimeType, base64Data/g) || [];
+  assert.equal(pushes.length, 1, 'one raw pass-through, and it is the gated one');
+});

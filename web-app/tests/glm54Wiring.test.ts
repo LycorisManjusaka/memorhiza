@@ -60,15 +60,18 @@ test('glm-5.4 has list prices, equal to glm-5.3 (Z.AI pricing page, read 2026-12
   assert.ok(resolvePrice('opencode/glm-5.4'));
 });
 
-test('glm-5.4 sees images and PDFs but NOT video', () => {
+test('glm-5.4 sees images, PDFs and video — on both lanes', () => {
   assert.equal(isVisionCapable('glm-5.4'), true);
   assert.equal(isVisionCapable('opencode/glm-5.4'), true);
-  // The catalog lists input modalities text / image/jpeg / image/png /
-  // application/pdf and no video, while glm-5.3-flash's list does carry three
-  // video types. Claiming video here would route video attachments straight at
-  // a model that cannot see them instead of through the video shikigami.
-  assert.equal(isVideoCapable('glm-5.4'), false);
-  assert.equal(isVideoCapable('glm-5.3-flash'), true, 'control: the flash model really does take video');
+  // This test used to assert `false`, from the OpenCode catalog listing no
+  // video modality. A clip was then actually sent (2026-12-05, both lanes,
+  // both orders, 37 → 147 prompt tokens, colours named in order). The catalog
+  // was a reading; this is the measurement.
+  assert.equal(isVideoCapable('glm-5.4'), true);
+  assert.equal(isVideoCapable('opencode/glm-5.4'), true);
+  assert.equal(isVideoCapable('glm-5.3-flash'), true);
+  // glm-5.3 itself was not measured and stays out.
+  assert.equal(isVideoCapable('glm-5.3'), false);
 });
 
 test('the always-thinking branch matches glm-5.4, and both copies of the regex are identical', () => {

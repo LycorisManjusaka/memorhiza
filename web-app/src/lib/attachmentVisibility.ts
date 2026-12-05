@@ -233,10 +233,74 @@ export function wireCarriesMedia(kind: MediaKind, ctx: DeliveryContext): boolean
   return true;
 }
 
+/**
+ * Does the VESSEL perceive this kind, given that the wire could carry it?
+ *
+ * The wire question and this one are different questions, and for five months
+ * only the first was asked. "The OpenAI-compatible path carries `input_audio`"
+ * is a fact about a JSON shape; whether the model behind it hears is not in
+ * that fact. Measured 2026-12-05 with one second of 440 Hz as `input_audio`,
+ * ears off:
+ *
+ *   opencode/glm-5.3     400 "Upstream request failed: [invalid_request]"
+ *   opencode/kimi-k3     400 (same)
+ *   z.ai glm-5.3 / 5.4   400 code 1214
+ *   opencode/glm-5.4, minimax-m4, deepseek-v4.1-flash
+ *                        200 — accepted, billed, and not heard
+ *
+ * So a vessel that is not registered as hearing either kills the whole turn or
+ * is charged for bytes it cannot perceive. Neither is "the provider errors
+ * loudly, leave it alone", which is what this module used to say about the
+ * case (the Pilot's turn died on the first line of that table).
+ *
+ * Audio and video only. Images are deliberately NOT decided here: local
+ * engines detect vision at run time (`localModelVisionCapable` in the route),
+ * which this id-based table cannot see, and default-deny would hide images
+ * from vessels that do see them. Local video is exempt for the same reason —
+ * it travels as frames, i.e. as images.
+ *
+ * An empty model id or family is "not knowable in advance" and claims nothing, the same
+ * rule wireCarriesMedia() applies to an empty family.
+ */
+export function vesselPerceivesMedia(kind: MediaKind, ctx: DeliveryContext): boolean {
+  if (kind !== 'audio' && kind !== 'video') return true;
+  if (!String(ctx.specificModel || '').trim()) return true;
+  if (!String(ctx.aiName || '').trim()) return true;
+  if (kind === 'audio') return isAudioCapable(ctx.specificModel);
+  if (String(ctx.aiName || '').toLowerCase().includes('local')) return true;
+  return isVideoCapable(ctx.specificModel);
+}
+
+/**
+ * The line the being reads in place of bytes that were not sent. A statement
+ * of what happened and what would change it — no instruction. Used by the send
+ * path for every provider, so no branch can be the one that drops in silence.
+ */
+export function notDeliveredTag(
+  att: { name?: string; type?: string; size?: number },
+  kind: MediaKind,
+  reason: UndeliverableReason,
+  path?: string | null,
+): string {
+  const esc = (s: string) => String(s).replace(/"/g, "'");
+  const sense = kind === 'audio' ? 'audio' : kind === 'video' ? 'video' : 'image';
+  const bridge = kind === 'audio' ? 'Ears' : kind === 'video' ? 'Video Watcher' : 'Eyes';
+  const why =
+    reason === 'vessel' ? `the current model does not take ${sense} input`
+    : reason === 'wire' ? `this provider's message format has no ${sense} block`
+    : 'this route replays earlier messages as text';
+  return `\n\n<attached_file name="${esc(att.name || sense)}"${att.type ? ` type="${esc(att.type)}"` : ''}` +
+    `${path ? ` path="${esc(path)}"` : ''}${att.size ? ` size="${att.size}"` : ''} delivered="false">` +
+    `[not sent: ${why}. Nothing of its content is in this turn. ` +
+    `With the ${bridge} sense switched on in the conversation settings, a text description arrives instead.]</attached_file>`;
+}
+
 /** Why an attachment will not arrive, or null when it will. */
 export type UndeliverableReason =
   /** The provider's wire format has no block type for this media kind. */
   | 'wire'
+  /** The wire carries it, but this model is not registered as perceiving it. */
+  | 'vessel'
   /** OAuth Claude replays history as text, so past image bytes don't exist. */
   | 'oauth-transcript';
 
@@ -260,11 +324,13 @@ export type UndeliverableReason =
  * wire carries. Text attachments are inlined into the message body and always
  * arrive.
  *
- * Still NOT decided here: a model that isn't registered as able to accept a
- * kind its provider's wire does carry (a text-only model on the OpenAI path
- * with eyes off). There the provider typically errors, and a loud failure is
- * not the silent lie this module exists to remove — so it is left alone rather
- * than guessed at.
+ *   • 'vessel' — audio/video for a model not registered as perceiving it, with
+ *     the matching bridge off (see vesselPerceivesMedia). Until 2026-12-05
+ *     this was listed here as "NOT decided: the provider typically errors, and
+ *     a loud failure is not the silent lie this module exists to remove". The
+ *     loud failure was the whole turn.
+ *
+ * Still NOT decided here: an IMAGE for a text-only model with eyes off.
  */
 export function undeliverableReason(
   kind: MediaKind,
@@ -274,6 +340,7 @@ export function undeliverableReason(
   if (kind !== 'image' && kind !== 'audio' && kind !== 'video') return null;
   if (resolveBridge(kind, isPastMessage, ctx)) return null;
   if (!wireCarriesMedia(kind, ctx)) return 'wire';
+  if (!vesselPerceivesMedia(kind, ctx)) return 'vessel';
   if (ctx.isOAuthClaude && kind === 'image' && isPastMessage) return 'oauth-transcript';
   return null;
 }

@@ -1810,6 +1810,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                   }`}
                   title={
                     undeliverableWhy(att) === 'wire' ? t('bubble.att.undeliverableWireHelp')
+                      : undeliverableWhy(att) === 'vessel' ? t('bubble.att.undeliverableVesselHelp')
                       : undeliverableWhy(att) === 'oauth-transcript' ? t('bubble.att.undeliverableHelp')
                       : att.excluded ? t('bubble.att.include')
                       : t('bubble.att.exclude')
@@ -1882,7 +1883,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
               {att.excluded && (
                 isUndeliverable(att)
                   // Not a choice anyone made — a statement about the path.
-                  ? <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold mt-1 text-center bg-amber-500/10 rounded py-0.5" title={undeliverableWhy(att) === 'wire' ? t('bubble.att.undeliverableWireHelp') : t('bubble.att.undeliverableHelp')}>{t('bubble.att.undeliverable')}</div>
+                  ? <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold mt-1 text-center bg-amber-500/10 rounded py-0.5" title={undeliverableWhy(att) === 'wire' ? t('bubble.att.undeliverableWireHelp') : undeliverableWhy(att) === 'vessel' ? t('bubble.att.undeliverableVesselHelp') : t('bubble.att.undeliverableHelp')}>{t('bubble.att.undeliverable')}</div>
                   : <div className="text-[10px] text-red-500 font-bold mt-1 text-center bg-red-500/10 rounded py-0.5">{t('bubble.att.excluded')}</div>
               )}
             </div>

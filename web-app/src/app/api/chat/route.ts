@@ -8,7 +8,7 @@ import { buildBackgroundNote, parseWakeSettings, selfWakeBookable } from '@/lib/
 import { isVisionCapable, isAudioCapable, isVideoCapable, resolveGeminiMinThinkingLevel, reportsNormalizedCoords } from '@/lib/modelVision';
 import { beingIsBlockedHere, blockedResponseBody } from '@/lib/blockedBeings';
 import { type ThinkTagState, newThinkTagState, splitThinkTags, enterThinkFromPrefill } from '@/lib/thinkTagSplitter';
-import { resolveBridge, mediaKindOf, bridgedDescriptionText } from '@/lib/attachmentVisibility';
+import { resolveBridge, mediaKindOf, bridgedDescriptionText, attachmentKind, undeliverableReason, notDeliveredTag } from '@/lib/attachmentVisibility';
 import { describeImage } from '@/lib/eyesVision';
 import { describeAudio } from '@/lib/earsBridge';
 import { describeVideo } from '@/lib/videoBridge';
@@ -5372,6 +5372,19 @@ export async function POST(req: Request) {
             //     which read_attachment takes.
             // Neither → it stays dropped from context, exactly as before.
             const hiddenPath = attachmentPathsVisible && att.ref ? refPath(att.ref) : null;
+            // Excluded because it CANNOT arrive (the client auto-excludes an
+            // undeliverable attachment), not because someone hid it. "Hidden
+            // from this turn's context" would be the wrong sentence for that:
+            // it reads as a choice, and with no path and no ref it used to be
+            // no sentence at all — the being was never told a file existed.
+            const exKind = attachmentKind(att);
+            const exWhy = (exKind === 'audio' || exKind === 'video')
+              ? undeliverableReason(exKind, index < messages.length - 1, deliveryCtx)
+              : null;
+            if (exWhy) {
+              contentStr += notDeliveredTag(att, exKind, exWhy, hiddenPath);
+              continue;
+            }
             if (hiddenPath) {
               contentStr += `\n\n<attached_file name="${att.name}" path="${hiddenPath}" size="${att.size || 0}">[hidden from this turn's context — the bytes are on disk at the path above]</attached_file>`;
             } else if (hiddenAttachmentsAccessible && att.ref) {
@@ -5592,10 +5605,25 @@ export async function POST(req: Request) {
                     `[binary file — no readable text content]\n</attached_file>`;
                 }
               } else {
-                // Multimodal primary model or toggle off — pass the media
-                // through unchanged. The provider either handles it (vision/
-                // audio/video model) or rejects it (text-only with toggle off).
-                mediaFiles.push({ mimeType, base64Data, name: att.name });
+                // No bridge. Before the bytes go on: can they arrive at all?
+                // This is the SERVER's own gate, deliberately not left to the
+                // client's auto-exclude — a queued turn, a wake, or a tab that
+                // has not re-rendered since the vessel changed never ran that
+                // effect, and this comment used to end "…or rejects it
+                // (text-only with toggle off)". The rejection was a 400 for the
+                // whole turn (opencode/glm-5.3 + one audio file, reported from
+                // the Pilot's house 2026-12-05). Audio/video only; images keep
+                // the old pass-through (see vesselPerceivesMedia for why).
+                const passKind = mediaKindOf(mimeType);
+                const passWhy = (passKind === 'audio' || passKind === 'video')
+                  ? undeliverableReason(passKind, isPastMessage, deliveryCtx)
+                  : null;
+                if (passWhy) {
+                  // The path, when visible, was already emitted above.
+                  contentStr += notDeliveredTag({ name: att.name, type: mimeType, size: att.size }, passKind, passWhy, null);
+                } else {
+                  mediaFiles.push({ mimeType, base64Data, name: att.name });
+                }
               }
             } catch (e) { /* malformed dataUrl — skip silently */ }
           }
