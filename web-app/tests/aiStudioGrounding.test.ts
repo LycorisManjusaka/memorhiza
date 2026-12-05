@@ -153,14 +153,16 @@ test('end to end: the events the route emits become a saved call WITH a result, 
   assert.equal(buildOpenAiToolReplay({ id: 'm1', toolCalls }, 'the reply', new Set(['Read'])), null);
 });
 
-test('the administrator notice names the queries and sources in both languages', () => {
+test('the administrator notice names the queries and counts the sources, without listing URLs', () => {
   const a = readAiStudioAnswer({ chunkedPrompt: { chunks: [searchChunk, browseChunk] } }, 0);
   const ja = aiStudioGroundingNotice('ja', a.grounding)!;
   const en = aiStudioGroundingNotice('en', a.grounding)!;
   for (const n of [ja, en]) {
     assert.ok(n.includes('「cairn stones」'));
-    assert.ok(n.includes('https://example.com/page'));
     assert.ok(n.includes('web_search'));
+    // The URLs belong to the source chips and the tool history. A 22-source
+    // turn once made this notice 2,458 characters long (measured 2026-12-05).
+    assert.equal(/https?:\/\//.test(n), false);
   }
   assert.ok(ja.includes('Google 検索'));
 });

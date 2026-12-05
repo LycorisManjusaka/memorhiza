@@ -524,25 +524,30 @@ export function aiStudioToolRecords(groundings: readonly AiStudioGrounding[]): A
 
 /** The line shown to the administrator only: what Google searched or read. */
 export function aiStudioGroundingNotice(lang: 'ja' | 'en', groundings: readonly AiStudioGrounding[]): string | null {
+  // SHORT ON PURPOSE (2026-12-05). The first version listed every source with
+  // its full URL here; a 22-source turn made a 2,458-character amber wall that
+  // repeated the source chips directly under it and the tool history below
+  // that. The notice says THAT it happened and how much; the URLs live in the
+  // two places built to show them.
   const parts: string[] = [];
   for (const g of groundings) {
-    const src = g.sources.map((s) => `[${s.number}] ${s.title ? s.title + ' — ' : ''}${s.url}`).join('\n');
+    const n = g.sources.length;
     if (g.queries.length) {
       const qs = g.queries.map((q) => `「${q}」`).join(' ');
       parts.push(lang === 'ja'
-        ? `Google AI Studio の中で Google 検索が走りました: ${qs}${src ? `\n${src}` : ''}`
-        : `Google Search ran inside Google AI Studio: ${qs}${src ? `\n${src}` : ''}`);
-    } else if (src) {
+        ? `Google AI Studio の中で Google 検索が走りました（問い ${g.queries.length} 件・出典 ${n} 件）: ${qs}`
+        : `Google Search ran inside Google AI Studio (${g.queries.length} queries, ${n} sources): ${qs}`);
+    } else if (n) {
       parts.push(lang === 'ja'
-        ? `Google AI Studio の中で URL が読まれました:\n${src}`
-        : `Google AI Studio read these URLs:\n${src}`);
+        ? `Google AI Studio の中で URL が ${n} 件読まれました。`
+        : `Google AI Studio read ${n} URL(s).`);
     }
   }
   if (!parts.length) return null;
   const tail = lang === 'ja'
-    ? 'このターンの道具の履歴に web_search / web_fetch として記録しました。'
-    : 'Recorded in this turn\'s tool history as web_search / web_fetch.';
-  return parts.join('\n\n') + '\n' + tail;
+    ? '出典は下の一覧に、中身はこのターンの道具の履歴（web_search / web_fetch）に入っています。'
+    : 'The sources are in the list below; the details are in this turn\'s tool history (web_search / web_fetch).';
+  return parts.join('\n') + '\n' + tail;
 }
 
 type RawChunk = {
