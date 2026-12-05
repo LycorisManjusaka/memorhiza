@@ -21,7 +21,8 @@ import { tagPriceOptions } from '@/lib/modelPriceLabel';
 import { retiredModelLabel } from '@/lib/retiredModels';
 import { isOpenCodeModel, OPENCODE_PREFIX, bareModelId, openCodeGoModel, openCodeGoModelsFor } from '@/lib/opencodeGo';
 import { AISTUDIO_CATALOG, AISTUDIO_PREFIX, aiStudioServes, bareAiStudioModelId, isAiStudioModel } from '@/lib/aiStudioBridge';
-import { defaultModelForFamily } from '@/lib/beingVessel';
+import { defaultModelForFamily, modelBelongsToFamily } from '@/lib/beingVessel';
+import { routeOfModel, recallRouteModel, readRouteMemory } from '@/lib/routeMemory';
 import { ZAI_GLM_MODEL_IDS } from '@/lib/zaiGlmModels';
 import { useT, renderRich } from '@/lib/i18n';
 import { routeChoice, FAMILY_ROUTES, familyOffersRouteSwitch, type AccessOpts } from '@/lib/providerAccess';
@@ -112,12 +113,8 @@ function GoRoute({
   // 14:29: OAuth unselectable, two switches for one question on the Model tab).
   // Claude keeps its own billing switch below, which is the one that can set it.
   if (!familyOffersRouteSwitch(family)) return null;
-  const onGo = isOpenCodeModel(model);
   // The route in use is read off the model id — one field, nothing to drift.
-  const current = onGo ? 'opencode'
-    : isAiStudioModel(model) ? 'aistudio'
-      : (family === 'GLM' && (model || '').startsWith('digitalocean/')) ? 'digitalocean'
-        : (FAMILY_ROUTES[family] ?? [])[0]?.id ?? '';
+  const current = routeOfModel(family, model);
   const choice = routeChoice(family, presence, current, accessOpts);
   const routes = (choice.mode === 'choose' ? choice.routes : [choice.route])
     // A seat that cannot use any of this family's models on a route (the sense
@@ -140,9 +137,20 @@ function GoRoute({
     return host + ' ' + t(r === 'digitalocean' ? 'model.route.meteredDO' : 'model.route.metered');
   };
   const pick = (r: string) => {
+    if (r === current) return;
+    // Come back to the model last picked on that road (lib/routeMemory.ts),
+    // when it is still one the road serves and this seat may use. Otherwise the
+    // road's first entry, as before.
+    const servedOn = (m: string) => {
+      if (keep && !keep(m)) return false;
+      if (r === 'opencode') return goModels.some((g) => OPENCODE_PREFIX + g.id === m);
+      if (r === 'aistudio') return aiStudioServes(bareAiStudioModelId(m));
+      return modelBelongsToFamily(m, family);
+    };
+    const back = recallRouteModel(readRouteMemory(), family, r, servedOn);
+    if (back) { onModel(back); return; }
     if (r === 'opencode') { onModel(OPENCODE_PREFIX + goModels[0].id); return; }
     if (r === 'aistudio') { onModel(AISTUDIO_PREFIX + AISTUDIO_CATALOG[0].id); return; }
-    if (r === current) return;
     // Native -> native has to move the model id as well, or the <select> snaps
     // back to whatever is stored. GLM's own switch did this rewrite before this
     // component took it over; without it Z.AI <-> DigitalOcean stopped

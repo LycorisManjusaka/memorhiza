@@ -1,0 +1,78 @@
+# aistudio_web — the engine behind the Google AI Studio route
+
+Memorhiza can reach Gemini through a signed-in browser window instead of an
+API key. A Google AI Studio conversation is a plain JSON file in the account's
+Google Drive; this engine rewrites that file (system instruction, history,
+attachments, the next prompt), opens the page, presses Run, and reads the
+answer back out of the same file.
+
+**Nothing here is a documented Google API.** Every field name was read off real
+conversation files in December 2026. Google can change any of it without notice.
+
+## Two folders
+
+| | where | what |
+|---|---|---|
+| engine | `web-app/tools/aistudio_web/` (this folder, in the repository) | `aistudio.py`, `requirements.txt` |
+| state | `local_data/aistudio_web/` | `profile/` (the Google login), `venv/`, `ids.json`, `attach_ids.json` |
+
+An update replaces the engine and never touches the state. The engine learns
+where the state is from `AISTUDIO_STATE_DIR` (Memorhiza sets it) or
+`--state-dir`; with neither it uses its own folder.
+
+## Setting it up
+
+From Memorhiza: **Preferences → API Keys → Google AI Studio → Log in**. The
+button creates the venv, installs Playwright and its browser (first time only),
+then opens a window to sign in. **Clear** deletes the profile.
+
+The person still has to do three things outside Memorhiza:
+
+1. Install **Google Drive for desktop**, signed in to the **same Google
+   account**, with My Drive mounted. The engine finds the AI Studio folder
+   through Drive's local metadata database; there is no path to configure.
+2. In AI Studio, create one conversation and rename it **`_template`**. Each
+   being's conversation file is made as a copy of it. (A file written from
+   outside gets the MIME type `application/octet-stream` and AI Studio refuses
+   to open it; only a copy of a file AI Studio made itself works.)
+3. Decide whether the account is acceptable for what will be sent — see below.
+
+## What Google does with what is sent
+
+From the Gemini API Additional Terms of Service as read on 2026-12-03. Read
+them yourself; terms change.
+
+- **No active Cloud Billing account on the Google account → unpaid service.**
+  Prompts, system instructions and responses are used to improve Google's
+  products, and human reviewers may read them.
+- **Active Cloud Billing account → paid service, even when it costs nothing.**
+  They are not used to improve products. A consumer subscription (Google AI
+  Pro) alone does not meet this condition.
+- **Grounding with Google Search, either way:** the prompt and output of a turn
+  that uses it are stored for 30 days, for producing the grounded results and
+  for debugging and testing that system.
+- **No API key selected = no charge.** The engine refuses to press Run when the
+  page shows a selected API key.
+
+## Limits
+
+- No function calling. Only Google's own search, URL reading and Python run.
+- Code execution and attachments cannot be used in the same turn.
+- One browser, one page: turns queue.
+- A visible window is required. Headless loads everything and then fails the
+  run with a permission error.
+- Large conversations render slowly; waits scale with the file size.
+
+## Running it by hand
+
+Use the venv's Python, and say where the state is:
+
+```
+set AISTUDIO_STATE_DIR=<local_data>\aistudio_web
+<local_data>\aistudio_web\venv\Scripts\python.exe aistudio.py --check
+<local_data>\aistudio_web\venv\Scripts\python.exe aistudio.py --peek NAME
+<local_data>\aistudio_web\venv\Scripts\python.exe aistudio.py --help
+```
+
+`--peek NAME` does every check `--run` does and stops before pressing Run: no
+model call. It is the first thing to try when a turn fails.

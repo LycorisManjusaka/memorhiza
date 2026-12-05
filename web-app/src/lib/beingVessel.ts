@@ -176,7 +176,18 @@ export function defaultModelForFamily(aiName: string): string {
  * family only overwrites the model when the current one doesn't fit.
  */
 export function modelBelongsToFamily(model: string | undefined | null, aiName: string): boolean {
-  const m = (model || '').toLowerCase();
+  // `opencode/<id>` and `aistudio/<id>` are routing tags: the same model
+  // reached another way, so they are dropped before the family is read.
+  //
+  // ⚠ Until 2026-12-05 they were not. `opencode/gemini-4-argon` still passed,
+  // because Gemini matches by `includes` — and that is the one id the routing
+  // tag tests used. Every other family matches by prefix, so
+  // `opencode/glm-5.3` was "not GLM" (and, by the Local rule below, a LOCAL
+  // model). The family switch therefore never remembered a Go model for those
+  // families, and a folder default like it was discarded as a mismatch. Fifth
+  // function found to know one tag and not the family of tags; the others are
+  // listed in tests/subscriptionFamily.test.ts.
+  const m = (model || '').toLowerCase().replace(/^(opencode|aistudio)\//, '');
   if (!m) return false;
   switch (aiName) {
     case 'Claude':     return m.includes('claude');

@@ -21,19 +21,106 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile, unlink, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, unlink, stat, rename } from 'node:fs/promises';
 import path from 'node:path';
 
-/** The tool, next to the other hand-built tools in common_workspace. */
-export function aiStudioToolDir(dataDir: string): string {
+// ENGINE and STATE are two folders (2026-12-05, 津代).
+//
+// Until then the python tool, its venv and the signed-in browser profile all
+// sat in local_data/common_workspace/aistudio_web, outside the repository. So
+// every fix to the tool had to be carried by hand to each house, and carried
+// AROUND the profile — トカゲくん did that for パイロット家 four times in two
+// days, with an ordering rule each time ("copy the tool first, then UPDATE").
+//
+//   engine  web-app/tools/aistudio_web   in the repository; UPDATE.bat brings it
+//   state   local_data/aistudio_web      profile (a Google login), venv, id caches
+//
+// Nothing in the engine folder belongs to a person, and nothing in the state
+// folder is touched by an update.
+
+/** The python engine, shipped with the source. cwd is web-app (as for DATA_DIR). */
+export function aiStudioEngineDir(): string {
+  return path.join(process.cwd(), 'tools', 'aistudio_web');
+}
+
+export function aiStudioEngineScript(): string {
+  return path.join(aiStudioEngineDir(), 'aistudio.py');
+}
+
+/** Everything that belongs to this install: profile, venv, Drive-id caches. */
+export function aiStudioStateDir(dataDir: string): string {
+  return path.join(dataDir, 'aistudio_web');
+}
+
+/** Where all of it lived until 2026-12-05. Read only by the adoption below. */
+export function aiStudioLegacyDir(dataDir: string): string {
   return path.join(dataDir, 'common_workspace', 'aistudio_web');
 }
 
-function pythonExe(toolDir: string): string {
+export function aiStudioPython(dataDir: string): string {
   // The venv's python — playwright is installed there and NOT in the system
-  // one. (The tool's README said `python aistudio.py` for a day; it only ever
-  // worked because the .bat files call the venv copy.)
-  return path.join(toolDir, 'venv', 'Scripts', 'python.exe');
+  // one.
+  return path.join(aiStudioStateDir(dataDir), 'venv', 'Scripts', 'python.exe');
+}
+
+export function aiStudioProfileDir(dataDir: string): string {
+  return path.join(aiStudioStateDir(dataDir), 'profile');
+}
+
+/**
+ * The environment the engine is spawned with. AISTUDIO_STATE_DIR is how it
+ * learns where the profile is; without it the engine falls back to its own
+ * folder and would start a fresh, signed-out profile inside the repository.
+ */
+export function aiStudioSpawnEnv(dataDir: string): NodeJS.ProcessEnv {
+  return { ...process.env, AISTUDIO_STATE_DIR: aiStudioStateDir(dataDir), PYTHONIOENCODING: 'utf-8' };
+}
+
+async function exists(p: string): Promise<boolean> {
+  try { await stat(p); return true; } catch { return false; }
+}
+
+/** The names that make up the state, in the order they are moved. */
+export const AISTUDIO_STATE_ENTRIES = ['profile', 'venv', 'ids.json', 'attach_ids.json'] as const;
+
+/**
+ * Move an install's state from the old shared folder to the new one, once.
+ *
+ * A MOVE, not a copy: two copies of one signed-in profile are two browsers
+ * presenting the same Google cookie, and the one time that happened here
+ * (2026-12-03, a being's own profile copied into the tool) the other browser
+ * was signed out. rename() inside one volume is also instant for a 190 MB
+ * profile and a 130 MB venv.
+ *
+ * Each entry moves only if the new place does not have it, so running this
+ * twice, or after a half-finished move, does no harm. An entry that is in use
+ * (a browser open on the profile, a python running from the venv) refuses the
+ * rename on Windows; that is reported and left for the next call rather than
+ * forced. The caller must not hold a browser on the legacy profile.
+ *
+ * ⚠ 3000 and 3001 here share one local_data. Whichever server runs this first
+ * moves the state for both, and a server still on the old code then finds its
+ * tool folder without a venv until it is updated.
+ */
+export async function adoptLegacyAiStudioState(dataDir: string): Promise<{ moved: string[]; failed: string[] }> {
+  const legacy = aiStudioLegacyDir(dataDir);
+  const state = aiStudioStateDir(dataDir);
+  const moved: string[] = [];
+  const failed: string[] = [];
+  if (!(await exists(legacy))) return { moved, failed };
+  for (const name of AISTUDIO_STATE_ENTRIES) {
+    const from = path.join(legacy, name);
+    const to = path.join(state, name);
+    if (!(await exists(from)) || (await exists(to))) continue;
+    try {
+      await mkdir(state, { recursive: true });
+      await rename(from, to);
+      moved.push(name);
+    } catch {
+      failed.push(name);
+    }
+  }
+  return { moved, failed };
 }
 
 function workDir(dataDir: string): string {
@@ -138,6 +225,13 @@ async function readLock(file: string): Promise<LockFile | null> {
   return null;
 }
 
+/** Who holds the browser right now, or null. Stale locks read as free. */
+export async function aiStudioBrowserHolder(dataDir: string): Promise<string | null> {
+  const held = await readLock(path.join(workDir(dataDir), 'browser.lock'));
+  if (!held || Date.now() - held.startedAt > LOCK_STALE_MS) return null;
+  return held.being || '?';
+}
+
 /**
  * Take the browser, waiting while someone else has it. Returns a release
  * function. `onWait` is called once per minute of waiting so the turn can say
@@ -185,11 +279,11 @@ export async function acquireAiStudioBrowser(
  * carries the same note), so the tree is killed explicitly instead.
  */
 function spawnTool(
-  toolDir: string, argv: string[], signal?: AbortSignal,
+  dataDir: string, argv: string[], signal?: AbortSignal,
 ): Promise<{ code: number | null; log: string[] }> {
   const log: string[] = [];
   return new Promise((resolve, reject) => {
-    const child = spawn(pythonExe(toolDir), argv, { cwd: toolDir, windowsHide: true });
+    const child = spawn(aiStudioPython(dataDir), argv, { cwd: aiStudioEngineDir(), env: aiStudioSpawnEnv(dataDir), windowsHide: true });
     let settled = false;
     const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
     const onAbort = () => {
@@ -224,13 +318,12 @@ export async function ensureAiStudioEnvelope(opts: {
   name: string;
   signal?: AbortSignal;
 }): Promise<{ ok: boolean; created: boolean; error?: string; log: string[] }> {
-  const toolDir = aiStudioToolDir(opts.dataDir);
   const dir = workDir(opts.dataDir);
   await mkdir(dir, { recursive: true });
   const outFile = path.join(dir, `ensure_${Date.now()}_${process.pid}.json`);
   try {
-    const { code, log } = await spawnTool(toolDir, [
-      path.join(toolDir, 'aistudio.py'),
+    const { code, log } = await spawnTool(opts.dataDir, [
+      aiStudioEngineScript(),
       '--ensure', opts.name,
       '--out', outFile,
     ], opts.signal);
@@ -256,8 +349,7 @@ export async function ensureAiStudioEnvelope(opts: {
  * Write the conversation file, press Run, read the answer.
  *
  * Paths handed to the tool are ABSOLUTE on purpose: it is spawned with cwd set
- * to its own folder (that is where its venv and profile live), so a relative
- * name would resolve over there. Measured the hard way 2026-12-03 — the first
+ * to the engine folder, so a relative name would resolve over there. Measured the hard way 2026-12-03 — the first
  * attempt passed `e2e_in.json` and the tool looked for it in its own directory.
  */
 export async function runAiStudioOnce(opts: {
@@ -272,7 +364,6 @@ export async function runAiStudioOnce(opts: {
   boxWaitSec?: number;
   signal?: AbortSignal;
 }): Promise<AiStudioRunOutcome> {
-  const toolDir = aiStudioToolDir(opts.dataDir);
   const dir = workDir(opts.dataDir);
   await mkdir(dir, { recursive: true });
 
@@ -281,10 +372,11 @@ export async function runAiStudioOnce(opts: {
   const outFile = path.join(dir, `out_${stamp}.json`);
   const log: string[] = [];
 
-  try {
-    await stat(pythonExe(toolDir));
-  } catch {
-    return { ok: false, fresh: [], attachFailed: [], log, error: `the AI Studio tool is not set up: ${pythonExe(toolDir)} is missing. Run setup.bat in ${toolDir}.` };
+  // The caller holds the browser lock, so nothing is open on the old profile
+  // and this is the safe moment to bring an older install's state over.
+  await adoptLegacyAiStudioState(opts.dataDir);
+  if (!(await exists(aiStudioPython(opts.dataDir)))) {
+    return { ok: false, fresh: [], attachFailed: [], log, error: `the AI Studio route is not set up on this install (${aiStudioPython(opts.dataDir)} is missing). Open Preferences -> API Keys -> Google AI Studio and press the log-in button; it installs what is needed.` };
   }
 
   await writeFile(inFile, JSON.stringify(opts.file), 'utf8');
@@ -304,14 +396,14 @@ export async function runAiStudioOnce(opts: {
 
   try {
     const code = await new Promise<number | null>((resolve, reject) => {
-      const child = spawn(pythonExe(toolDir), [
-        path.join(toolDir, 'aistudio.py'),
+      const child = spawn(aiStudioPython(opts.dataDir), [
+        aiStudioEngineScript(),
         '--run', opts.conversationName,
         '--file', inFile,
         '--out', outFile,
         '--timeout', String(timeoutSec),
         '--box-wait', String(boxWaitSec),
-      ], { cwd: toolDir, windowsHide: true });
+      ], { cwd: aiStudioEngineDir(), env: aiStudioSpawnEnv(opts.dataDir), windowsHide: true });
 
       let settled = false;
       const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };

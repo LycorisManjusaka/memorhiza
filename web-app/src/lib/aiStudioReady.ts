@@ -20,10 +20,13 @@
 // visible window. So a dead login shows up as a failed turn carrying the tool's
 // own message, not as a seat that quietly vanished. Of the two that is the
 // honest direction: a missing seat is unexplainable from the screen.
+//
+// Since 2026-12-05 "not set up at all" is a third answer (`notSetUp`): no venv
+// yet, so there is nothing to ask. Preferences -> API Keys builds it.
 
 import { spawn } from 'node:child_process';
-import path from 'node:path';
-import { aiStudioToolDir } from './aiStudioRun';
+import { stat } from 'node:fs/promises';
+import { aiStudioEngineDir, aiStudioEngineScript, aiStudioPython, aiStudioSpawnEnv, aiStudioBrowserHolder, adoptLegacyAiStudioState } from './aiStudioRun';
 
 export type AiStudioReadiness = {
   /** Every condition this check can see is met. */
@@ -37,6 +40,8 @@ export type AiStudioReadiness = {
   conversations?: string[];
   /** Why the probe itself could not answer (tool missing, timeout). */
   error?: string;
+  /** The venv does not exist yet: the log-in button has never been pressed here. */
+  notSetUp?: boolean;
 };
 
 /**
@@ -55,17 +60,23 @@ const PROBE_TIMEOUT_MS = 10_000;
 let cached: { at: number; value: AiStudioReadiness } | null = null;
 let inflight: Promise<AiStudioReadiness> | null = null;
 
-function pythonExe(toolDir: string): string {
-  return path.join(toolDir, 'venv', 'Scripts', 'python.exe');
-}
-
-function probe(dataDir: string): Promise<AiStudioReadiness> {
-  const toolDir = aiStudioToolDir(dataDir);
+async function probe(dataDir: string): Promise<AiStudioReadiness> {
+  // An install set up before 2026-12-05 keeps its profile and venv in the old
+  // shared folder. Bring them over here, the first time anyone asks — but only
+  // while no turn holds the browser, because a profile with a window open on
+  // it cannot be moved (and must not be).
+  try {
+    if (!(await aiStudioBrowserHolder(dataDir))) await adoptLegacyAiStudioState(dataDir);
+  } catch { /* adoption is a convenience; the probe below reports what is there */ }
+  // No venv = nothing to ask. Say "not set up" without spawning: spawn() of a
+  // missing exe reports through an 'error' event whose text is an ENOENT path,
+  // which reads like a crash rather than like "press the log-in button".
+  try { await stat(aiStudioPython(dataDir)); } catch { return { ok: false, notSetUp: true }; }
   return new Promise<AiStudioReadiness>((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(pythonExe(toolDir), [path.join(toolDir, 'aistudio.py'), '--ready'],
-        { cwd: toolDir, windowsHide: true });
+      child = spawn(aiStudioPython(dataDir), [aiStudioEngineScript(), '--ready'],
+        { cwd: aiStudioEngineDir(), env: aiStudioSpawnEnv(dataDir), windowsHide: true });
     } catch (e: any) {
       resolve({ ok: false, error: String(e?.message || e) });
       return;

@@ -13,7 +13,7 @@
 // prompt box; pressing Run appends the answer back INTO the same file, thoughts
 // and all. So Memorhiza's part is a data transform — conversation log in, Drive
 // JSON out, answer back out of the file — and the fs/browser half lives in the
-// python tool (`common_workspace/aistudio_web`). This module has no fs, no
+// python engine (`web-app/tools/aistudio_web`). This module has no fs, no
 // spawn and no timers so the transform can be tested directly, exactly like
 // lib/mockModel.ts.
 //

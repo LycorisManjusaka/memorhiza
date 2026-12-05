@@ -1,0 +1,1983 @@
+# -*- coding: utf-8 -*-
+"""
+aistudio_web — drive a Google AI Studio conversation from outside the browser.
+
+The conversation lives as a plain JSON file in Google Drive. We edit that file
+(system instruction, tool switches, the next prompt), then open the page and
+press Run, then read the model's answer back out of the same file.
+
+Nothing here is a documented Google API. Every field name below was read off a
+real conversation file on 2026-12-03. Google can change any of it without notice.
+
+See README.md. Run `aistudio.py --help` with the venv python for the full argument list.
+"""
+import argparse
+import glob
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _state_dir():
+    """Where everything that belongs to ONE install lives: the browser profile
+    (a Google login), the venv, and the two Drive-id caches.
+
+    Split from the engine on 2026-12-05. Until then this file, its venv and the
+    signed-in profile shared one folder in local_data, so every fix to the
+    engine had to be copied by hand to each house, around the profile. Now the
+    engine ships inside Memorhiza (web-app/tools/aistudio_web, updated by
+    UPDATE.bat like any other source file) and the state stays in
+    local_data/aistudio_web, which an update never touches.
+
+    --state-dir > AISTUDIO_STATE_DIR > the engine's own folder. The last one
+    keeps a hand-run copy working exactly as before. Read off argv, not
+    argparse, because PROFILE below is a module constant and other scripts
+    import this file.
+    """
+    for i, a in enumerate(sys.argv):
+        if a == "--state-dir" and i + 1 < len(sys.argv):
+            return os.path.abspath(sys.argv[i + 1])
+        if a.startswith("--state-dir="):
+            return os.path.abspath(a.split("=", 1)[1])
+    env = os.environ.get("AISTUDIO_STATE_DIR")
+    return os.path.abspath(env) if env else HERE
+
+
+STATE = _state_dir()
+PROFILE = os.path.join(STATE, "profile")
+BASE = "https://aistudio.google.com"
+
+# The MIME type AI Studio stamps on its own conversation files. A file we write
+# ourselves gets application/octet-stream, and the library will not open it
+# (verified 2026-12-03: /prompts/<id> silently redirects to /library).
+PROMPT_MIME = "application/vnd.google-makersuite.prompt"
+
+# The empty conversation every new being's file is copied from. It has to be a
+# file AI Studio made itself (see cmd_clone): that is the only kind the library
+# will open, and the only kind "Make a copy" works on.
+TEMPLATE_NAME = "_template"
+
+# Tool switches, as they are named inside runSettings.
+TOOL_KEYS = {
+    "code": "enableCodeExecution",
+    "search": "enableSearchAsATool",
+    "url": "enableBrowseAsATool",
+}
+THINKING = {"off": "THINKING_OFF", "low": "THINKING_LOW",
+            "medium": "THINKING_MEDIUM", "high": "THINKING_HIGH"}
+
+
+# Japanese file names are everywhere here, and Python's stdout defaults to the
+# system ANSI codepage on Windows (cp932), which mangles them. Force UTF-8.
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+def out(*a):
+    print(*a, flush=True)
+
+
+# ── Drive: files on disk, and their cloud IDs ────────────────────────────────
+
+MYDRIVE_NAMES = ("マイドライブ", "My Drive")
+
+
+def autodetect_drive_dir():
+    """Find the AI Studio folder without anyone typing a path. 0.030s measured.
+
+    Three steps, each cheap:
+      1. the account metadata DB knows every file whose MIME type is
+         `application/vnd.google-makersuite.prompt` — that MIME is what makes a
+         file an AI Studio conversation at all (a file we write ourselves gets
+         `application/octet-stream` and the library refuses to open it).
+      2. the mount point is NOT in root_preference_sqlite.db (the `roots` table
+         is empty on a streaming mount, verified), so walk drive letters and
+         look for a folder named My Drive. Nothing is read off the cloud here.
+      3. one level under My Drive, the folder that CONTAINS one of those names
+         is the folder. Matching on names, not on a guessed folder name, means
+         a renamed or numbered folder ("Google AI Studio (1)") still resolves.
+
+    Returns a path, or None. Never raises: this is a convenience, and every
+    caller still honours --drive and AISTUDIO_DRIVE_DIR above it.
+    """
+    try:
+        names = set()
+        for db in sorted(glob.glob(os.path.join(
+                os.environ.get("LOCALAPPDATA", ""), "Google", "DriveFS",
+                "*", "metadata_sqlite_db"))):
+            try:
+                con = open_metadata_db(db)
+            except sqlite3.Error:
+                continue
+            try:
+                for (t,) in con.execute(
+                        "SELECT local_title FROM items "
+                        "WHERE mime_type = ? AND trashed = 0", (PROMPT_MIME,)):
+                    if t:
+                        names.add(t)
+            except sqlite3.Error:
+                pass
+            finally:
+                con.close()
+        if not names:
+            return None
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            root = letter + ":\\"
+            if not os.path.isdir(root):
+                continue
+            try:
+                entries = os.listdir(root)
+            except OSError:
+                continue
+            for m in MYDRIVE_NAMES:
+                if m not in entries:
+                    continue
+                mount = os.path.join(root, m)
+                try:
+                    tops = os.listdir(mount)
+                except OSError:
+                    continue
+                for d in tops:
+                    p = os.path.join(mount, d)
+                    if not os.path.isdir(p):
+                        continue
+                    try:
+                        inner = set(os.listdir(p))
+                    except OSError:
+                        continue
+                    if names & inner:
+                        return p
+    except Exception:
+        return None
+    return None
+
+
+def drive_dir(args):
+    """--drive  >  AISTUDIO_DRIVE_DIR  >  autodetect.  There is no fourth step.
+
+    There used to be one: a hardcoded path naming the machine this was written
+    on. It was machine-specific twice over (the drive letter, and a "(1)" that
+    Drive for Desktop hands out per machine by sync order), so anywhere else it
+    was a signpost to a folder that did not exist. Removed 2026-12-05 when this
+    file moved into the repository. When nothing is found this returns "" —
+    every caller already tests os.path.isdir() and reports the folder missing.
+    """
+    d = getattr(args, "drive", None) or os.environ.get("AISTUDIO_DRIVE_DIR")
+    if d:
+        return d
+    found = autodetect_drive_dir()
+    if found:
+        return found
+    # Autodetect came up empty. Say what it looks for, so the reader fixes
+    # the real thing instead of guessing at a path.
+    out("[!] could not find the AI Studio folder. It is located through Drive "
+        "for Desktop: signed in to the same Google account, My Drive mounted, "
+        "and at least one AI Studio conversation saved there.")
+    out("    Or pass --drive / set AISTUDIO_DRIVE_DIR.")
+    return ""
+
+
+def convo_path(args, name):
+    """Resolve a conversation by exact name, else by unique case-insensitive prefix."""
+    d = drive_dir(args)
+    if not os.path.isdir(d):
+        raise SystemExit(f"[x] Drive folder not found: {d}\n"
+                         f"    Pass --drive, or set AISTUDIO_DRIVE_DIR.")
+    p = os.path.join(d, name)
+    if os.path.isfile(p):
+        return p
+    low = name.lower()
+    hits = [f for f in os.listdir(d)
+            if os.path.isfile(os.path.join(d, f)) and f.lower().startswith(low)]
+    if len(hits) == 1:
+        return os.path.join(d, hits[0])
+    if not hits:
+        raise SystemExit(f"[x] no conversation named {name!r} in {d}")
+    raise SystemExit(f"[x] {name!r} is ambiguous: {', '.join(hits)}")
+
+
+def open_metadata_db(db):
+    """Read-only connection to Drive's metadata DB — WITHOUT `immutable=1`.
+
+    ⚠ MEASURED 2026-12-03, and it had already cost two wrong conclusions.
+    The DB runs in WAL mode (a 6.7 MB `-wal` sat next to a 59 MB db), and
+    `immutable=1` tells SQLite the file cannot change, so it skips the WAL
+    entirely. Everything written in the last checkpoint window is invisible:
+
+        mode=ro&immutable=1 -> 50855 rows, the file just uploaded: NOT FOUND
+        mode=ro             -> 50856 rows, the same file: 1qgvh5iGSni6S8...
+
+    So "Drive has not given it an id yet" was my own instrument: the id was
+    already there. The same blindness is what I wrote down yesterday as "the
+    metadata DB lags the disk by minutes". The lag is real for a rename (two
+    independent sightings), but anything measured with that flag has to be
+    re-measured before it is believed.
+
+    `immutable=1` stays as a fallback: a read-only WAL connection needs to
+    create a lock in the `-shm` file, which fails on a truly read-only volume.
+    A stale answer beats no answer there, and the size fallback in cloud_ids
+    still catches what it misses.
+    """
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        con.execute("select count(*) from items limit 1").fetchone()
+        return con
+    except sqlite3.Error:
+        return sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True)
+
+
+def metadata_db(warn=True):
+    """Find the Drive-for-Desktop metadata DB. One per signed-in account.
+
+    With two accounts signed in there are two DBs and sorted()[0] picks by
+    numeric account id — which is not "the one you meant", it is arbitrary. The
+    id would then be looked up in the wrong account's Drive and come back empty
+    or, worse, as a same-named file belonging to someone else. So say so out
+    loud instead of answering quietly: a wrong attachment id is exactly the
+    class of error nobody re-checks.
+    """
+    pat = os.path.join(os.environ.get("LOCALAPPDATA", ""),
+                       "Google", "DriveFS", "*", "metadata_sqlite_db")
+    hits = sorted(glob.glob(pat))
+    if warn and len(hits) > 1:
+        out(f"[!] {len(hits)} Google accounts are signed into Drive for Desktop.")
+        out(f"    Using {os.path.basename(os.path.dirname(hits[0]))}; attachment IDs")
+        out("    from the other account will NOT resolve. Sign the other one out,")
+        out("    or look the ID up by hand.")
+    return hits[0] if hits else None
+
+
+def _folder_children(con, folder_name):
+    """Rows for the files that actually live in the AI Studio folder.
+
+    Looking an id up by name ALONE is wrong, and quietly so. Measured
+    2026-12-03: this Drive holds 112 items named 先輩 — every one of them a
+    folder belonging to somewhere else — so `WHERE local_title = ? LIMIT 1`
+    answered with an arbitrary stranger's id. It was handing out signposts
+    that pointed at the wrong place, for the mp3 and the .md too; the one
+    attachment I happened to spot-check (Image 20.jpg) agreed by luck.
+    One matching sample does not verify a lookup.
+
+    `stable_parents` gives the real containment, so scope every lookup to the
+    children of the folder. Returns [] when the folder cannot be identified —
+    callers then fall back to no ids, which is the honest answer.
+    """
+    try:
+        rows = con.execute(
+            "SELECT stable_id FROM items WHERE is_folder = 1 AND local_title = ?",
+            (folder_name,)).fetchall()
+    except sqlite3.Error:
+        return []
+    best = []
+    for (sid,) in rows:
+        try:
+            kids = con.execute(
+                "SELECT i.local_title, i.id, i.mime_type, i.file_size "
+                "FROM stable_parents p JOIN items i ON i.stable_id = p.item_stable_id "
+                "WHERE p.parent_stable_id = ? AND i.trashed = 0", (sid,)).fetchall()
+        except sqlite3.Error:
+            continue
+        # Two folders can share the name ("Google AI Studio" and the numbered
+        # copy); the one holding conversations is the one we mean.
+        if any(k[2] == PROMPT_MIME for k in kids) or (kids and not best):
+            if any(k[2] == PROMPT_MIME for k in kids):
+                return kids
+            best = kids
+    return best
+
+
+ID_CACHE = os.path.join(STATE, "ids.json")
+
+
+_STAMP = {}
+
+
+def cache_stamp():
+    """Fingerprint of the Drive account the cached ids belong to.
+
+    Drive for Desktop keeps one metadata DB per signed-in account, inside a
+    folder named after that account, so that folder name is the cheapest honest
+    fingerprint — and the only thing here that changes when someone signs a
+    different Google account in.
+
+    Why it matters: both caches hold Drive FILE IDs, and a file id means nothing
+    outside the account that owns it. This whole tool folder gets copied between
+    Windows users — トカゲくん did exactly that for パイロット家 on 2026-12-04,
+    attach_ids.json and its six ids included. Same account that day, so it
+    worked; the moment the accounts are split, a copied cache would hand out
+    someone else's file ids, silently, and only for files whose bytes happen to
+    match. Same family as the hardcoded drive path above: a value that was true
+    where it was written, carried somewhere it is not.
+
+    A cache with NO stamp is dropped too. It cannot be told apart from a copied
+    one, and a wrong id beats no id at being hard to notice.
+    """
+    if "v" not in _STAMP:
+        try:
+            _STAMP["v"] = os.path.basename(
+                os.path.dirname(metadata_db() or "")) or ""
+        except Exception:
+            _STAMP["v"] = ""
+    return _STAMP["v"]
+
+
+def _stamped_read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        if not isinstance(v, dict):
+            return {}
+    except Exception:
+        return {}
+    if str(v.pop("_account", "")) != cache_stamp():
+        return {}
+    return v
+
+
+def _stamped_write(path, data):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"_account": cache_stamp(), **data}, f,
+                      indent=2, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def _id_cache_read():
+    return _stamped_read(ID_CACHE)
+
+
+def id_cache_put(name, fid, mime=PROMPT_MIME):
+    """Remember an id we learned from the browser URL.
+
+    Only a bridge, never an authority. The metadata DB is Google's truth but it
+    lags: measured 2026-12-03, a file that was already on disk had no DB row
+    past 60s, and a rename took minutes to show up. Without this the file we
+    just created is unusable for several minutes.
+
+    It is dropped the moment the DB knows the name, so it cannot rot into a
+    stale signpost — a hand-set field starts rotting the day it is set, and a
+    machine-written one gets believed without question.
+    """
+    c = _id_cache_read()
+    c[name] = {"id": fid, "mime": mime}
+    _stamped_write(ID_CACHE, c)
+
+
+def id_cache_drop(names):
+    c = _id_cache_read()
+    if not any(n in c for n in names):
+        return
+    for n in names:
+        c.pop(n, None)
+    _stamped_write(ID_CACHE, c)
+
+
+def cloud_ids(names, folder_name=None, drive_path=None):
+    """name -> {id, mime}. READ-ONLY. Scoped to one folder, never Drive-wide.
+
+    `items.id` IS the Drive file ID — verified 2026-12-03 against the
+    `driveImage.id` written by AI Studio itself for the same attachment.
+    (item_properties.value is binary and will not decode as text; we do not
+    need it, so we never read it.)
+
+    The metadata DB can lag the disk: renaming a conversation in the browser
+    changes the local filename immediately while `local_title` still holds the
+    old one (measured 2026-12-03 — the file on disk was 先輩 while the DB said
+    東方創作作品の分析と感想, same id, same 9966 bytes). So when the name misses,
+    fall back to matching on size, and only when exactly one child matches.
+    Ambiguity returns nothing: a blank beats a confident wrong id.
+    """
+    db = metadata_db()
+    if not db:
+        return {}
+    if drive_path is None:
+        drive_path = drive_dir(None)
+    if folder_name is None:
+        folder_name = os.path.basename(os.path.normpath(drive_path))
+    res = {}
+    try:
+        con = open_metadata_db(db)
+    except sqlite3.Error:
+        return {}
+    try:
+        kids = _folder_children(con, folder_name)
+        by_name = {k[0]: k for k in kids if k[0]}
+        for n in names:
+            row = by_name.get(n)
+            if row is None:
+                continue
+            res[n] = {"id": row[1], "mime": row[2], "size": row[3], "by": "name"}
+        # size fallback for the names the DB has not caught up with yet
+        missing = [n for n in names if n not in res]
+        if missing:
+            d = drive_path
+            claimed = {v["id"] for v in res.values()}
+            for n in missing:
+                try:
+                    sz = os.path.getsize(os.path.join(d, n))
+                except OSError:
+                    continue
+                cand = [k for k in kids if k[3] == sz and k[1] not in claimed]
+                if len(cand) == 1:
+                    k = cand[0]
+                    res[n] = {"id": k[1], "mime": k[2], "size": k[3],
+                              "by": "size", "db_name": k[0]}
+    finally:
+        con.close()
+    # the DB has caught up for these; stop carrying our own copy
+    id_cache_drop([n for n in names if n in res])
+    cache = _id_cache_read()
+    for n in names:
+        if n in res or n not in cache:
+            continue
+        c = cache[n]
+        if c.get("id"):
+            res[n] = {"id": c["id"], "mime": c.get("mime"), "size": None,
+                      "by": "cache"}
+    return res
+
+
+# ── the conversation file ────────────────────────────────────────────────────
+
+def load(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def sha256_of(path, _cache={}):
+    key = (path, os.path.getmtime(path), os.path.getsize(path))
+    hit = _cache.get(key)
+    if hit:
+        return hit
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    _cache[key] = h.hexdigest()
+    return _cache[key]
+
+
+# MIME prefix -> the chunk key AI Studio itself writes. All four are id-only
+# references, no base64: a 30 MB mp4 is one line in the file (measured
+# 2026-12-03 on driveImage / driveVideo / driveAudio / driveDocument).
+ATTACH_KINDS = (("image/", "driveImage"), ("video/", "driveVideo"),
+                ("audio/", "driveAudio"))
+
+
+def attach_kind(mime):
+    for pre, key in ATTACH_KINDS:
+        if (mime or "").startswith(pre):
+            return key
+    return "driveDocument"
+
+
+def find_identical(path, drive_path, ids):
+    """Already in the folder with the same bytes? Give back that name and id.
+
+    AI Studio uploads a fresh copy every time the same file is attached, so the
+    folder collects "name (1)" twins. Measured 2026-12-03: three pairs here,
+    sha256-identical, ~38 MB of them. Re-using the existing id costs nothing
+    and uploads nothing.
+
+    Size is read off DISK, not from the metadata DB — but NOT for the reason
+    first written here. That reason was "items.file_size lags (the DB claimed
+    335 KB for a 44 KB file)", and it is FALSE: measured 2026-12-04, the ledger
+    recorded a 736 KB write 8.2 s after it landed. The 335 KB came from reading
+    a row matched BY NAME out of 97 rows sharing one, the same bug as the 112
+    folders called 先輩. The real reason to use the disk is narrower and still
+    stands: the ledger reports what Drive has UPLOADED, so a file still being
+    pushed legitimately disagrees with the bytes we are about to hash.
+    sha256 only runs on
+    the same-size candidates, so a 30 MB video is not hashed to rule out a
+    document. Content is the load-bearing test; the name is not.
+    """
+    try:
+        sz = os.path.getsize(path)
+    except OSError:
+        return None, None
+    cands = []
+    for name in ids:
+        q = os.path.join(drive_path, name)
+        try:
+            if os.path.isfile(q) and os.path.getsize(q) == sz and not os.path.samefile(q, path):
+                cands.append(name)
+        except OSError:
+            continue
+    if not cands:
+        return None, None
+    want = sha256_of(path)
+    for name in sorted(cands):
+        try:
+            if sha256_of(os.path.join(drive_path, name)) == want:
+                return name, ids[name].get("id")
+        except OSError:
+            continue
+    return None, None
+
+
+def save(path, obj):
+    """Write it back the way AI Studio writes it: 2-space indent, raw unicode.
+    (Measured: AI Studio reads a file written this way. See README §traps.)"""
+    txt = json.dumps(obj, indent=2, ensure_ascii=False)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(txt)
+    return len(txt.encode("utf-8"))
+
+
+def chunks_of(obj):
+    return obj.setdefault("chunkedPrompt", {}).setdefault("chunks", [])
+
+
+def describe_chunk(c):
+    role = c.get("role", "?")
+    tok = c.get("tokenCount", "")
+    for k in ("driveImage", "driveVideo", "driveAudio", "driveDocument"):
+        if k in c:
+            return f"{role:5} {k} id={c[k].get('id','?')[:12]}... {tok}t"
+    if c.get("isThought"):
+        t = (c.get("text") or "").replace("\n", " ")
+        return f"{role:5} THOUGHT {tok}t  {t[:60]}"
+    if "executableCode" in c:
+        return f"{role:5} CODE({c['executableCode'].get('language','?')}) {tok}t"
+    if "codeExecutionResult" in c:
+        r = c["codeExecutionResult"]
+        o = (r.get("output") or "").replace("\n", " ")
+        return f"{role:5} CODE-RESULT {r.get('outcome','?')} {o[:40]}"
+    if "grounding" in c:
+        return f"{role:5} GROUNDING"
+    t = (c.get("text") or "").replace("\n", " ")
+    fin = c.get("finishReason", "")
+    return f"{role:5} text {tok}t {fin}  {t[:60]}"
+
+
+def pending_set(obj, text):
+    cp = obj.setdefault("chunkedPrompt", {})
+    cp["pendingInputs"] = [{"text": text, "role": "user"}]
+
+
+def pending_text(obj):
+    p = obj.get("chunkedPrompt", {}).get("pendingInputs") or []
+    return p[0].get("text", "") if p else ""
+
+
+ATTACH_CACHE = os.path.join(STATE, "attach_ids.json")
+
+
+def _attach_cache_read():
+    return _stamped_read(ATTACH_CACHE)
+
+
+def _attach_cache_put(sha, name, fid, mime, size):
+    c = _attach_cache_read()
+    c[sha] = {"name": name, "id": fid, "mime": mime, "size": size}
+    _stamped_write(ATTACH_CACHE, c)
+
+
+def _attach_cache_get(sha, drive_path):
+    """A remembered id, only if the file it names is still there and the same
+    size. Content is the load-bearing test everywhere else in this file, so the
+    cache is keyed on the SOURCE sha256 and the destination is re-checked;
+    anything that does not line up returns nothing rather than a confident
+    wrong id (same rule as cloud_ids' size fallback)."""
+    hit = _attach_cache_read().get(sha)
+    if not isinstance(hit, dict) or not hit.get("id") or not hit.get("name"):
+        return None
+    q = os.path.join(drive_path, hit["name"])
+    try:
+        if os.path.getsize(q) != hit.get("size"):
+            return None
+    except OSError:
+        return None
+    return hit
+
+
+def resolve_attachment(args, raw, wait=90, sha=None):
+    """path -> ({id, mime}, how). Re-uses identical bytes; uploads only if new.
+
+    Four ways a path resolves, cheapest first:
+      0. this sha256 was resolved before          -> cached id, nothing read
+      1. it already lives in the folder           -> use its id
+      2. an existing file has identical sha256    -> use THAT id, upload nothing
+      3. otherwise copy it in and wait for Drive to hand back an id
+
+    Step 0 exists because Memorhiza rebuilds the whole conversation every turn,
+    so EVERY past attachment is offered again on every turn. Without it a
+    conversation with 60 attachments would hash tens of MB per turn to discover
+    what it already knew. `sha` may be supplied by the caller when it has the
+    bytes anyway (the chat route does), which skips reading the file at all.
+    """
+    d = drive_dir(args)
+    src = os.path.abspath(raw)
+    if sha:
+        cached = _attach_cache_get(sha, d)
+        if cached:
+            return cached, "cached id"
+    if not os.path.isfile(src):
+        raise SystemExit(f"[x] not a file: {raw}")
+    sha = sha or sha256_of(src)
+    names = sorted(f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f)))
+    ids = cloud_ids(names, drive_path=d)
+    base = os.path.basename(src)
+    hit, how = None, ""
+    if os.path.dirname(src).lower() == os.path.abspath(d).lower() and base in ids:
+        hit, how = ids[base], "in folder"
+    else:
+        twin, tid = find_identical(src, d, ids)
+        if tid:
+            hit, how = ids[twin], f"re-used {twin!r} (same sha256)"
+            base = twin
+    if hit is None:
+        dst = os.path.join(d, base)
+        if os.path.exists(dst):
+            stem, ext = os.path.splitext(base)
+            base = f"{stem}_{sha[:8]}{ext}"
+            dst = os.path.join(d, base)
+        shutil.copy2(src, dst)
+        out(f"[attach] uploaded {base} ({os.path.getsize(dst)} bytes), waiting for an id")
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            got = cloud_ids([base], drive_path=d).get(base)
+            if got and got.get("id") and not str(got["id"]).startswith("local-"):
+                hit, how = got, "uploaded"
+                break
+            time.sleep(3)
+        if hit is None:
+            raise SystemExit(
+                f"[x] {base} is in the folder but Drive has not given it an id "
+                f"within {wait}s. The file is there; re-run --attach with it "
+                f"once it syncs.")
+    try:
+        _attach_cache_put(sha, base, hit["id"], hit.get("mime"),
+                          os.path.getsize(os.path.join(d, base)))
+    except OSError:
+        pass
+    return hit, how
+
+
+def attach_chunk(hit, mime_hint=None):
+    """Shape copied verbatim from a conversation AI Studio wrote itself
+    (measured 2026-12-03): {createTime, driveXxx:{id}, role:"user", tokenCount}.
+    tokenCount stays 0 — Google fills it in; a user chunk we wrote with 0 came
+    back carrying 955."""
+    key = attach_kind(hit.get("mime") or mime_hint)
+    return key, {
+        "createTime": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+        key: {"id": hit["id"]},
+        "role": "user",
+        "tokenCount": 0,
+    }
+
+
+def attach_files(args, obj, paths, wait=90):
+    """Append one attachment chunk per path, at the END of the chunks."""
+    added = 0
+    for raw in paths:
+        hit, how = resolve_attachment(args, raw, wait)
+        key, chunk = attach_chunk(hit)
+        chunks_of(obj).append(chunk)
+        out(f"[attach] {key} id={hit['id']}  {how}")
+        added += 1
+    return added
+
+
+# The key Memorhiza's chat route writes where an attachment chunk has to end up
+# (lib/aiStudioBridge.ts keeps the same constant). It carries {path, mimeType,
+# name, sha256} and MUST NOT survive into the saved file: a chunk with neither
+# text nor a driveXxx reference is an empty part, and an empty part is a 400
+# from this wire family.
+PLACEHOLDER = "memorhizaAttach"
+
+
+def resolve_placeholders(args, obj, wait=90):
+    """Rewrite every placeholder chunk in place into a real attachment.
+
+    In PLACE, not appended: an attachment belongs to the message it was sent
+    with, and the route interleaves them through the history. Appending would
+    pile every past attachment at the end of the conversation, in front of the
+    current prompt, which is a different conversation than the one that happened.
+
+    A placeholder that cannot be resolved becomes a plain text chunk naming the
+    file and the reason. Dropping it silently would read, to whoever is in the
+    conversation, as "the file arrived and said nothing" — and leaving the
+    placeholder would send an empty part.
+    """
+    cs = chunks_of(obj)
+    done, failed = 0, []
+    for i, c in enumerate(cs):
+        if not isinstance(c, dict) or PLACEHOLDER not in c:
+            continue
+        spec = c.get(PLACEHOLDER) or {}
+        name = spec.get("name") or os.path.basename(spec.get("path") or "?")
+        try:
+            hit, how = resolve_attachment(args, spec.get("path") or "",
+                                          wait=wait, sha=spec.get("sha256"))
+            key, chunk = attach_chunk(hit, spec.get("mimeType"))
+            cs[i] = chunk
+            out(f"[attach] {key} id={hit['id']}  {name}  {how}")
+            done += 1
+        except SystemExit as e:
+            why = str(e).lstrip("[x] ").strip()
+            cs[i] = {"text": f"[Memorhiza: the attachment \"{name}\" could not be "
+                             f"given to Google AI Studio — {why}]",
+                     "role": "user"}
+            out(f"[attach] FAILED {name}: {why}")
+            failed.append({"name": name, "error": why})
+    return done, failed
+
+
+# ── browser ─────────────────────────────────────────────────────────────────
+
+def browser(headless=False):
+    from playwright.sync_api import sync_playwright
+    pw = sync_playwright().start()
+    os.makedirs(PROFILE, exist_ok=True)
+    ctx = pw.chromium.launch_persistent_context(
+        PROFILE, headless=headless, viewport={"width": 1400, "height": 950},
+        args=["--disable-blink-features=AutomationControlled"],
+    )
+    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    return pw, ctx, page
+
+
+def no_api_key(page):
+    """True when the page shows 'No API key selected' — i.e. this run is free.
+    Measured 2026-12-03: that button's innerText is the icon name 'key_off',
+    so it has to be found by aria-label, not by text."""
+    try:
+        return page.locator('button[aria-label="No API key selected"]').count() > 0
+    except Exception:
+        return False
+
+
+def run_button(page):
+    """The Run button carries NO aria-label (measured 2026-12-03); its text is
+    'Run Ctrl keyboard_return' and its class includes ctrl-enter-submits.
+    Try several handles so one Google rename doesn't kill the tool."""
+    for sel in ('button[aria-label^="Run"]',
+                'button.ctrl-enter-submits.ms-button-primary',
+                'button.ctrl-enter-submits'):
+        try:
+            loc = page.locator(sel).first
+            if loc.count():
+                return loc
+        except Exception:
+            pass
+    try:
+        loc = page.get_by_role("button", name="Run", exact=False).first
+        if loc.count():
+            return loc
+    except Exception:
+        pass
+    return None
+
+
+def signed_in(page):
+    """Returns the account label, or None. The account button carries the address."""
+    try:
+        btn = page.locator('button[aria-label*="@"]').first
+        if btn.count():
+            return btn.get_attribute("aria-label")
+    except Exception:
+        pass
+    try:
+        btn = page.locator('button[aria-label*="Google"]').first
+        if btn.count():
+            lab = btn.get_attribute("aria-label") or ""
+            return lab if "@" in lab else None
+    except Exception:
+        pass
+    return None
+
+
+def cmd_login(args):
+    pw, ctx, page = browser()
+    page.goto(f"{BASE}/prompts/new_chat", wait_until="domcontentloaded")
+    out("[login] Sign in to Google in the window, then close it.")
+    try:
+        page.wait_for_event("close", timeout=15 * 60 * 1000)
+    except Exception:
+        pass
+    try:
+        ctx.close()
+    finally:
+        pw.stop()
+    out("[ok] window closed. Login (if completed) is kept in profile/")
+
+
+def cmd_borrow_login(args):
+    """Copy this being's own Memorhiza browser profile into the tool's profile.
+    Same Windows user only: Chrome encrypts cookies with a per-user key."""
+    src = args.borrow_from
+    if not src:
+        if not args.being:
+            raise SystemExit("[x] say whose profile: --being NAME, or --borrow-from PATH")
+        # The state folder is local_data/aistudio_web, so beings/ is its sibling.
+        src = os.path.join(os.path.dirname(STATE), "beings", args.being, "browser_profile")
+    if not os.path.isdir(src):
+        raise SystemExit(f"[x] no profile at {src}")
+    if os.path.isdir(PROFILE) and not args.force:
+        raise SystemExit(f"[x] {PROFILE} already exists. Pass --force to overwrite.")
+    if os.path.isdir(PROFILE):
+        shutil.rmtree(PROFILE, ignore_errors=True)
+    skipped = []
+
+    def ignore(d, names):
+        drop = []
+        for n in names:
+            if n in ("Crashpad", "GrShaderCache", "ShaderCache", "GraphiteDawnCache",
+                     "component_crx_cache", "SingletonLock", "SingletonCookie",
+                     "SingletonSocket", "lockfile"):
+                drop.append(n)
+        return drop
+
+    try:
+        shutil.copytree(src, PROFILE, ignore=ignore, dirs_exist_ok=True)
+    except shutil.Error as e:
+        for item in e.args[0]:
+            skipped.append(item[0])
+    n = sum(len(f) for _, _, f in os.walk(PROFILE))
+    out(f"[ok] copied profile from {src}")
+    out(f"     files: {n}   skipped (locked): {len(skipped)}")
+    if skipped:
+        out("     " + ", ".join(os.path.basename(s) for s in skipped[:6]))
+    out("     Next: python aistudio.py --check")
+
+
+def cmd_reset_profile(args):
+    if not os.path.isdir(PROFILE):
+        out("[ok] no profile to delete.")
+        return
+    if not args.force:
+        ans = input(f"Delete {PROFILE} (= sign out)? type yes: ").strip()
+        if ans != "yes":
+            out("[ok] nothing deleted.")
+            return
+    shutil.rmtree(PROFILE, ignore_errors=True)
+    out("[ok] profile deleted.")
+
+
+# ── commands ────────────────────────────────────────────────────────────────
+
+def cmd_ready(args):
+    """Is this route usable at all? No browser, no cloud, no model call.
+
+    Memorhiza's Model tab asks this while drawing a <select>, so it has to be
+    cheap and it must never hang: every check below reads the local disk only
+    (the Drive autodetect above measures 0.030s).
+
+    What it CANNOT see is whether the profile is still signed in — that needs a
+    real page load, and a page load is seconds plus a visible window. So
+    `profile` means "a profile folder exists", not "signed in". A stale login
+    therefore shows up as a failed turn carrying this tool's own message, not
+    as a seat that quietly disappeared; that is the honest direction of the two
+    (a missing seat is unexplainable from the screen, a failed turn says why).
+
+    `conversations` lists the extension-less files in the folder, which is what
+    an AI Studio conversation looks like on disk. Attachments living in the same
+    folder (.mp3, .jpg) have extensions and are skipped. The MIME type is the
+    real proof and it is NOT read here: that needs the metadata DB, which lags
+    the disk by minutes for a fresh clone (measured 2026-12-03), and a seat that
+    appears minutes after the file does would look broken.
+    """
+    d = drive_dir(args)
+    convos = []
+    drive_ok = os.path.isdir(d)
+    if drive_ok:
+        try:
+            for f in sorted(os.listdir(d)):
+                if os.path.isfile(os.path.join(d, f)) and not os.path.splitext(f)[1]:
+                    convos.append(f)
+        except OSError:
+            drive_ok = False
+    payload = {
+        "driveDir": d,
+        "drive": drive_ok,
+        "profile": os.path.isdir(PROFILE),
+        "template": TEMPLATE_NAME in convos,
+        "conversations": convos,
+    }
+    payload["ok"] = bool(payload["drive"] and payload["profile"] and payload["template"])
+    _result_write(args, payload)
+    out(json.dumps(payload, ensure_ascii=False))
+
+
+def cmd_ensure(args):
+    """Make sure a conversation named `name` exists, cloning the template if not.
+
+    This is what lets the Model tab offer the route without a human creating a
+    file per being first. Cloning costs no model call (Make a copy is a Drive
+    operation), but it DOES need the browser, so the caller must already hold
+    the browser lock.
+
+    Writing a conversation file ourselves is not an option and that is why this
+    exists: a file we create gets application/octet-stream and the library
+    refuses to open it (2026-12-03, /prompts/<id> redirects to /library).
+    """
+    name = args.ensure
+    d = drive_dir(args)
+    if not os.path.isdir(d):
+        payload = {"ok": False, "created": False,
+                   "error": f"Drive folder not found: {d}"}
+        _result_write(args, payload)
+        out(json.dumps(payload, ensure_ascii=False))
+        return
+    if os.path.isfile(os.path.join(d, name)):
+        payload = {"ok": True, "created": False, "name": name}
+        _result_write(args, payload)
+        out(json.dumps(payload, ensure_ascii=False))
+        return
+    if not os.path.isfile(os.path.join(d, TEMPLATE_NAME)):
+        payload = {"ok": False, "created": False,
+                   "error": f"no conversation named {name!r} and no {TEMPLATE_NAME!r} to clone from"}
+        _result_write(args, payload)
+        out(json.dumps(payload, ensure_ascii=False))
+        return
+    args.clone = TEMPLATE_NAME
+    args.as_name = name
+    try:
+        cmd_clone(args)
+    except SystemExit as e:
+        payload = {"ok": False, "created": False, "error": str(e)}
+        _result_write(args, payload)
+        out(json.dumps(payload, ensure_ascii=False))
+        return
+    made = os.path.isfile(os.path.join(d, name))
+    payload = {"ok": made, "created": made, "name": name}
+    if not made:
+        payload["error"] = f"clone finished but {name!r} is not on disk yet"
+    _result_write(args, payload)
+    out(json.dumps(payload, ensure_ascii=False))
+
+
+def cmd_check(args):
+    d = drive_dir(args)
+    out(f"[drive] {d}")
+    if os.path.isdir(d):
+        files = [f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f))]
+        out(f"        {len(files)} file(s)")
+    else:
+        out("        MISSING — is Drive for Desktop running and this folder synced?")
+    db = metadata_db()
+    out(f"[db]    {db or 'NOT FOUND (cloud file IDs unavailable -> no attachments)'}")
+
+    pw, ctx, page = browser(headless=args.headless)
+    try:
+        page.goto(f"{BASE}/prompts/new_chat", wait_until="domcontentloaded")
+        # AI Studio is a heavy SPA: the prompt box and the account button only
+        # appear well after domcontentloaded. Wait for the box, not a fixed time.
+        try:
+            page.wait_for_selector('[aria-label="Enter a prompt"]',
+                                   timeout=args.load_wait * 1000)
+        except Exception:
+            out(f"[!] prompt box did not appear within {args.load_wait}s")
+        page.wait_for_timeout(1500)
+        who = signed_in(page)
+        out(f"[login] {who or 'NOT SIGNED IN — Preferences -> API Keys -> Google AI Studio -> Log in'}")
+        out(f"[key]   {'no API key selected (AI Studio runs are free)' if no_api_key(page) else 'an API key may be selected — runs would be BILLED'}")
+        prompt = page.locator('[aria-label="Enter a prompt"]')
+        rb = run_button(page)
+        out(f"[form]  prompt box: {prompt.count()}   run button: {'found' if rb is not None else 'NOT FOUND'}")
+        if args.billing:
+            page.goto(f"{BASE}/app/billing", wait_until="domcontentloaded")
+            page.wait_for_timeout(5000)
+            txt = page.inner_text("body")
+            has = "請求先アカウント" in txt or "Billing account" in txt
+            no = "請求先アカウントがありません" in txt or "No billing account" in txt
+            out(f"[paid]  {'NO billing account -> Unpaid Service: human reviewers may read your prompts' if (no or not has) else 'billing account present -> AI Studio counts as a Paid Service (not used for training)'}")
+    finally:
+        ctx.close()
+        pw.stop()
+
+
+def cmd_list(args):
+    d = drive_dir(args)
+    files = sorted(f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f)))
+    ids = cloud_ids(files, drive_path=d) if not args.no_ids else {}
+    for f in files:
+        p = os.path.join(d, f)
+        size = os.path.getsize(p)
+        model = nch = "?"
+        if size > 8_000_000:
+            # Don't try to JSON-parse a 30 MB mp4 just to learn it isn't a chat.
+            model, nch = "(media / too large)", "-"
+        else:
+            try:
+                o = load(p)
+                model = (o.get("runSettings", {}).get("model") or "?").replace("models/", "")
+                nch = len(o.get("chunkedPrompt", {}).get("chunks") or [])
+            except Exception:
+                model, nch = "(not a conversation)", "-"
+        info = ids.get(f, {})
+        fid = info.get("id", "")
+        out(f"{os.path.getsize(p):>9}  {str(nch):>4} chunks  {model:<26} {f}")
+        if not fid:
+            continue
+        # Only print the /prompts/ URL for files AI Studio will actually open.
+        # Anything else (a file we wrote ourselves, an attachment) is
+        # application/octet-stream or image/*, and that URL silently redirects
+        # to /library — printing it would be a signpost to nowhere.
+        mime = info.get("mime") or ""
+        if mime == PROMPT_MIME:
+            out(f"           id={fid}   {BASE}/prompts/{fid}")
+        else:
+            out(f"           id={fid}   (not openable: {mime or 'unknown MIME'})")
+
+
+def cmd_show(args):
+    p = convo_path(args, args.show)
+    o = load(p)
+    rs = o.get("runSettings", {})
+    out(f"file: {p}  ({os.path.getsize(p)} bytes)")
+    out(f"model: {rs.get('model')}   thinking: {rs.get('thinkingLevel')}   maxOut: {rs.get('maxOutputTokens')}")
+    on = [k for k, v in TOOL_KEYS.items() if rs.get(v)]
+    out(f"tools on: {', '.join(on) if on else '(none)'}")
+    si = o.get("systemInstruction") or {}
+    sit = si.get("text", "") if isinstance(si, dict) else ""
+    out(f"systemInstruction: {len(sit.encode('utf-8'))} bytes")
+    pend = pending_text(o)
+    out(f"pendingInput: {len(pend.encode('utf-8'))} bytes  {pend[:60]!r}")
+    cs = chunks_of(o)
+    out(f"chunks: {len(cs)}")
+    for c in cs[-args.tail:]:
+        out("  " + describe_chunk(c))
+
+
+def cmd_set(args):
+    p = convo_path(args, args.set)
+    o = load(p)
+    rs = o.setdefault("runSettings", {})
+    before = os.path.getsize(p)
+    did = []
+    if args.model:
+        rs["model"] = args.model if args.model.startswith("models/") else f"models/{args.model}"
+        did.append(f"model={rs['model']}")
+    if args.thinking:
+        rs["thinkingLevel"] = THINKING[args.thinking]
+        did.append(f"thinking={rs['thinkingLevel']}")
+    if args.max_tokens:
+        rs["maxOutputTokens"] = args.max_tokens
+        did.append(f"maxOutputTokens={args.max_tokens}")
+    if args.tools is not None:
+        want = {t.strip() for t in args.tools.split(",") if t.strip()}
+        bad = want - set(TOOL_KEYS)
+        if bad:
+            raise SystemExit(f"[x] unknown tool(s): {', '.join(bad)}. Known: {', '.join(TOOL_KEYS)}")
+        for name, key in TOOL_KEYS.items():
+            rs[key] = name in want
+        did.append("tools=" + (",".join(sorted(want)) or "none"))
+    if args.system_file or args.system is not None:
+        txt = (open(args.system_file, "r", encoding="utf-8").read()
+               if args.system_file else args.system)
+        o["systemInstruction"] = {"text": txt}
+        did.append(f"systemInstruction={len(txt.encode('utf-8'))}B")
+    if not did:
+        raise SystemExit("[x] nothing to set.")
+    n = save(p, o)
+    out(f"[ok] {'; '.join(did)}")
+    out(f"     file {before} -> {n} bytes")
+
+
+def cmd_send(args):
+    p = convo_path(args, args.send)
+    o = load(p)
+    txt = (open(args.text_file, "r", encoding="utf-8").read().rstrip()
+           if args.text_file else (args.text or ""))
+    if not txt and not args.attach:
+        raise SystemExit("[x] --text, --text-file or --attach is required.")
+    if args.attach:
+        attach_files(args, o, args.attach)
+    pending_set(o, txt)
+    n = save(p, o)
+    out(f"[ok] queued {len(txt.encode('utf-8'))} bytes into pendingInputs | file -> {n} bytes")
+    out("     Nothing was sent. Run it with:  python aistudio.py --run " + args.send)
+
+
+def cmd_clone(args):
+    """Copy an existing conversation and rename it. No hands, no model call.
+
+    This is the way to make a conversation file for a new being. Measured
+    2026-12-03, all three steps:
+
+      * "Make a copy" in the more-actions menu creates a real AI Studio file —
+        new id, correct MIME — and it appears on disk within seconds, named
+        "Copy of <template>". A file we write ourselves cannot do this: it
+        lands as application/octet-stream and /prompts/<id> redirects away.
+      * The new id is in the browser URL right after the click. Do not wait for
+        the metadata DB: it lagged past 60s for a file that was already on disk.
+      * os.rename on the local file propagates UP. The cloud title became
+        CAIRN-RENAME-PROBE, the id stayed, the conversation still opened. So
+        the being's name can be set from here; nobody has to type it into the
+        browser.
+
+    Costs nothing: no Run, no model, no quota.
+    """
+    d = drive_dir(args)
+    src = convo_path(args, args.clone)
+    src_name = os.path.basename(src)
+    new_name = (args.as_name or "").strip()
+    if not new_name:
+        raise SystemExit("[x] --as NAME is required (the name the copy should take).")
+    for bad in '\\/:*?"<>|':
+        if bad in new_name:
+            raise SystemExit(f"[x] {bad!r} cannot be in a file name.")
+    if os.path.exists(os.path.join(d, new_name)):
+        raise SystemExit(f"[x] {new_name!r} already exists in {d}")
+
+    ids = cloud_ids([src_name], drive_path=d)
+    hit = ids.get(src_name, {})
+    if hit.get("mime") != PROMPT_MIME:
+        raise SystemExit(f"[x] {src_name!r} is not an AI Studio conversation "
+                         f"(mime={hit.get('mime')}). Only those can be copied.")
+    out(f"[clone] {src_name!r} -> {new_name!r}")
+    before = set(os.listdir(d))
+
+    pw, ctx, page = browser(headless=args.headless)
+    try:
+        page.goto(f"{BASE}/prompts/{hit['id']}", wait_until="domcontentloaded")
+        try:
+            page.wait_for_selector('[aria-label="Enter a prompt"]',
+                                   timeout=args.load_wait * 1000)
+        except Exception:
+            raise SystemExit(f"[x] the page did not finish loading in {args.load_wait}s.")
+        page.wait_for_timeout(2500)
+        who = signed_in(page)
+        if not who:
+            raise SystemExit("[x] not signed in. Sign in again: Preferences -> API Keys -> Google AI Studio -> Log in (or run this file with --login).")
+        out(f"[login] {who}")
+        page.locator('[aria-label="View more actions"]').first.click(timeout=act_limit(args))
+        page.wait_for_timeout(1500)
+        cp = page.locator('[aria-label="Make a copy"]').first
+        if not cp.count() or cp.get_attribute("aria-disabled") == "true":
+            raise SystemExit("[x] 'Make a copy' is not available on this conversation.")
+        out("[clone] Make a copy ...")
+        cp.click(timeout=act_limit(args))
+        new_id = None
+        for _ in range(20):
+            page.wait_for_timeout(1500)
+            if page.url.rstrip("/") != f"{BASE}/prompts/{hit['id']}":
+                new_id = page.url.rstrip("/").rsplit("/", 1)[-1]
+                break
+        if not new_id or new_id == hit["id"]:
+            raise SystemExit("[x] the URL never moved to a new prompt id.")
+        out(f"[clone] new id={new_id}")
+    finally:
+        ctx.close()
+        pw.stop()
+
+    made = None
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        fresh = {f for f in set(os.listdir(d)) - before if not f.endswith(".tmp")}
+        if fresh:
+            made = sorted(fresh)[0]
+            break
+        time.sleep(2)
+    if not made:
+        raise SystemExit(f"[x] the copy exists in the cloud (id={new_id}) but has not "
+                         f"synced to {d} yet. Rename it by hand once it does.")
+    out(f"[clone] on disk as {made!r}")
+    os.rename(os.path.join(d, made), os.path.join(d, new_name))
+    id_cache_put(new_name, new_id)
+    out(f"[ok] {new_name!r}  id={new_id}")
+    out(f"     {BASE}/prompts/{new_id}")
+    out("     The rename propagates to the cloud title; the id does not change.")
+
+
+def cmd_new(args):
+    """Let AI Studio create the conversation file, then report its name.
+
+    Needed because a file we write ourselves lands as application/octet-stream
+    and /prompts/<id> silently redirects to /library — only files AI Studio
+    created are openable (measured 2026-12-03). So the one thing we cannot do
+    on disk is the FIRST step; after that the file is ours to rewrite.
+
+    AI Studio names the file from the first prompt, so --text decides the name.
+    """
+    d = drive_dir(args)
+    if not os.path.isdir(d):
+        raise SystemExit(f"[x] Drive folder not found: {d}")
+    before = set(os.listdir(d))
+    txt = (args.text or "").strip() or "ping"
+    out(f"[new] opening a blank chat; first prompt: {txt[:60]!r}")
+
+    pw, ctx, page = browser(headless=args.headless)
+    try:
+        page.goto(f"{BASE}/prompts/new_chat", wait_until="domcontentloaded")
+        try:
+            page.wait_for_selector('[aria-label="Enter a prompt"]',
+                                   timeout=args.load_wait * 1000)
+        except Exception:
+            raise SystemExit(f"[x] the page did not finish loading in {args.load_wait}s.")
+        page.wait_for_timeout(2500)
+        who = signed_in(page)
+        if not who:
+            raise SystemExit("[x] not signed in. Sign in again: Preferences -> API Keys -> Google AI Studio -> Log in (or run this file with --login).")
+        out(f"[login] {who}")
+        if not no_api_key(page):
+            out("[!] the 'No API key selected' button is gone — a key may be selected, which BILLS.")
+            if not args.force:
+                raise SystemExit("[x] refusing to Run. Pass --force to run anyway.")
+        out("[key] no API key selected — this run is free")
+        box = page.locator('[aria-label="Enter a prompt"]').first
+        focus_prompt_box(page, box, args)
+        box.fill(txt, timeout=act_limit(args))
+        out("[run] Ctrl+Enter ...")
+        page.keyboard.press("Control+Enter")
+
+        # A new chat does NOT reach Drive on its own. Measured 2026-12-03: the
+        # more-actions menu holds "Save prompt", disabled on a blank chat with
+        # the label "No changes to save". So answer first, then save, then wait
+        # for the file. Without this step nothing appears on disk at all — a
+        # 300s wait found no file.
+        saved = False
+        deadline = time.time() + args.timeout
+        while time.time() < deadline:
+            time.sleep(3)
+            try:
+                page.locator('[aria-label="View more actions"]').first.click(timeout=act_limit(args))
+                page.wait_for_timeout(1200)
+                item = page.locator('[aria-label="Save prompt"]').first
+                if item.count() and item.get_attribute("aria-disabled") != "true":
+                    out("[save] Save prompt ...")
+                    item.click(timeout=act_limit(args))
+                    saved = True
+                    break
+                page.keyboard.press("Escape")
+            except Exception:
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:
+                    pass
+        if not saved:
+            raise SystemExit("[x] 'Save prompt' never became available — the answer "
+                             "may still be streaming. Raise --timeout.")
+        page.wait_for_timeout(4000)
+
+        deadline = time.time() + args.timeout
+        found = None
+        while time.time() < deadline:
+            time.sleep(2)
+            try:
+                fresh = set(os.listdir(d)) - before
+            except OSError:
+                continue
+            fresh = {f for f in fresh if not f.endswith(".tmp")}
+            if fresh:
+                found = sorted(fresh)[0]
+                # let the first answer finish landing before anyone rewrites it
+                last = -1
+                for _ in range(15):
+                    time.sleep(2)
+                    try:
+                        now = os.path.getsize(os.path.join(d, found))
+                    except OSError:
+                        continue
+                    if now == last and now > 0:
+                        break
+                    last = now
+                break
+        if not found:
+            raise SystemExit(
+                f"[x] no new file appeared in {d} within {args.timeout}s.\n"
+                f"    The chat may exist in the cloud but not have synced down yet;\n"
+                f"    check with --list in a minute.")
+        ids = cloud_ids([found], drive_path=d)
+        h = ids.get(found, {})
+        out(f"[ok] AI Studio created {found!r}  ({os.path.getsize(os.path.join(d, found))} bytes)")
+        out(f"     mime={h.get('mime')}  id={h.get('id')}")
+        if h.get("mime") == PROMPT_MIME:
+            out(f"     {BASE}/prompts/{h.get('id')}")
+        else:
+            out("     [!] not the conversation MIME yet — Drive may still be settling.")
+    finally:
+        ctx.close()
+        pw.stop()
+
+
+def _result_write(args, payload):
+    """
+    Machine-readable result for a caller that is not a human reading stdout.
+
+    Memorhiza's chat route spawns this tool and must not have to parse the
+    pretty output above: a log line that changes wording would become a silent
+    failure. Everything the route needs goes in this file, errors included, so
+    one read answers "did it work" and "what came back".
+    """
+    if not getattr(args, "out", None):
+        return
+    try:
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False)
+    except Exception as e:          # never let the report break the run
+        out(f"[!] could not write --out {args.out}: {e}")
+
+
+def load_wait_for(args, path):
+    """Ceiling for "has the prompt box appeared yet", scaled by file size.
+
+    Raising a ceiling is free: wait_for_selector returns the moment the box
+    exists, so a small conversation on a fast machine is unaffected. What the
+    headroom buys is a big conversation on a slow machine.
+
+    Measured on this machine 2026-12-04, same account, same browser. "first
+    touch" is whichever Playwright call comes first after the textarea exists:
+        Default     11,432 bytes -> box  4.1s, first touch  0.1s
+        Cairn      734,800 bytes -> box 23.6s, first touch 10-12s
+    パイロット家 hit "no prompt box in 45s" on Навигатор (1,293,026 bytes),
+    so that machine is slower than this one by a factor nobody has measured.
+
+    The slope below (120 s/MB) is about 4x the slope measured here. That is a
+    guess, deliberately generous: being too high only delays an error message,
+    being too low kills a turn that was about to work. It is NOT a measurement
+    and must not be quoted as one.
+    """
+    base = args.load_wait
+    try:
+        mb = os.path.getsize(path) / 1048576.0
+    except OSError:
+        return base
+    return base + int(mb * 120)
+
+
+def act_limit(args):
+    """Deadline for any Playwright action in this tool.
+
+    Playwright's default is a flat 30s and nothing in AI Studio respects it:
+    the first call after the textarea appears waits for the page to finish
+    rendering, which is 0.1s at 11 KB and 10-12s at 735 KB on this machine.
+    No action here should inherit that default, so every click/focus/fill
+    takes this instead — it is already scaled per file by load_wait_for.
+    """
+    return max(30000, int(getattr(args, "load_wait", 45)) * 1000)
+
+
+def focus_prompt_box(page, box, args):
+    """Put the caret in the prompt box, with a deadline scaled to the file.
+
+    パイロット家 2026-12-04 died here on a 1.29 MB conversation:
+
+        locator resolved to <textarea ... aria-label="Enter a prompt" ...>
+        attempting click action
+        waiting for element to be visible, enabled and stable
+
+    ⚠ My first reading was wrong and I measured it wrong. I assumed click()'s
+    actionability check ("stable" = two animation frames with the same box) was
+    the slow part, and that focus() would skip it. Measured on Cairn's 735 KB
+    envelope, same machine, same page:
+
+        click first:            click 12.4s
+        focus first, then click: focus 10.3s, then click 2.9s
+
+    So it is not the kind of action. AI Studio is still rendering after the
+    textarea exists, the main thread is busy, and whichever Playwright call
+    comes FIRST eats the wait. The second one is cheap because the page has
+    settled by then.
+
+    The real fix is therefore the deadline, not the verb: give the first touch
+    the same size-scaled ceiling the page load gets (Playwright's default is a
+    flat 30s, and 735 KB already costs a third of that on a fast machine).
+    focus() stays because placing the caret is all Ctrl+Enter needs — a
+    narrower action for the same job — not because it is faster.
+    """
+    limit = act_limit(args)
+    try:
+        box.focus(timeout=limit)
+    except Exception as e:
+        out(f"[!] focus() failed ({type(e).__name__}) — falling back to a forced click")
+        box.click(force=True, timeout=limit)
+    # "focused it" and "Ctrl+Enter will reach it" are different predicates.
+    try:
+        where = page.evaluate(
+            "() => (document.activeElement && "
+            "document.activeElement.getAttribute('aria-label')) || ''")
+        if where != "Enter a prompt":
+            out(f"[!] the caret landed on {where!r}, not the prompt box")
+    except Exception:
+        pass
+
+
+def uploaded_size(fid):
+    """The size Drive records for this file id, or None if it cannot say.
+
+    READ-ONLY, and BY ID — never by name. `items.local_title` is not unique:
+    this Drive holds 97 rows called "Cairn", one per folder that happens to
+    carry the name, and all but one report file_size 0. Matching on the name
+    and taking a row is what produced the older note "items.file_size lags
+    (the DB claimed 335 KB for a 44 KB file)" — that was a different file.
+    Same root as the 112 folders called 先輩 (fixed 2026-12-03).
+
+    mode=ro, not immutable=1: immutable skips the WAL entirely, and this DB is
+    in WAL mode, so the row a write just touched is exactly the row immutable
+    cannot see (measured 2026-12-03, the day that note was written).
+    """
+    db = metadata_db()
+    if not db:
+        return None
+    try:
+        con = sqlite3.connect("file:" + db.replace("\\", "/") + "?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+    try:
+        row = con.execute("SELECT file_size FROM items WHERE id = ? AND trashed = 0",
+                          (fid,)).fetchone()
+        return row[0] if row else None
+    except sqlite3.Error:
+        return None
+    finally:
+        try:
+            con.close()
+        except sqlite3.Error:
+            pass
+
+
+def wait_for_upload(path, fid, args):
+    """Block until Drive has pushed THIS version, before the browser opens.
+
+    THIS IS NOT AN OPTIMISATION. Opening the page before the push lands costs a
+    whole EXTRA render of the whole conversation: the box reads empty,
+    wait_for_box reloads, and AI Studio lays every chunk out again. One render
+    of a 1.29 MB envelope (Навигатор) is ~200 s, so the old blind
+    `sleep(--sync-wait)` of 6 s turned a slow turn into a doubly slow one —
+    reported from パイロット家 2026-12-04 as "結構反応が遅い".
+
+    MEASURED here 2026-12-04: a 736 KB write converged in 8.2 s. The ledger
+    does record the uploaded size; the older claim that it does not came from
+    reading the wrong row (see uploaded_size).
+
+    THE LEDGER IS A SHORTCUT, NEVER THE VERDICT, and it has two blind spots:
+    a write that does not change the byte count is indistinguishable from the
+    version before it, and a freshly cloned envelope may have no row at all.
+    So every exit from this function leads to wait_for_box, which asks the page
+    — the only witness that can answer "does the browser hold THIS version".
+    """
+    want = os.path.getsize(path)
+    if uploaded_size(fid) == want:
+        return True
+    t0 = time.time()
+    deadline = t0 + max(0, args.sync_wait)
+    saw_row = False
+    while time.time() < deadline:
+        time.sleep(1.5)
+        have = uploaded_size(fid)
+        if have == want:
+            out(f"[sync] Drive has this version ({want} bytes) "
+                f"after {time.time() - t0:.1f}s")
+            return True
+        if have is not None:
+            saw_row = True
+        elif not saw_row and time.time() - t0 > 10:
+            # No row for this id at all. The DB cannot answer, so waiting the
+            # whole ceiling would only stall a turn it is not able to help.
+            out("[sync] the ledger has no row for this file — opening anyway; "
+                "the page decides.")
+            return False
+    out(f"[sync] the ledger still reports {uploaded_size(fid)!r}, wanted {want}, "
+        f"after {args.sync_wait}s — opening anyway; the page decides.")
+    return False
+
+
+def open_conversation(page, fid, args):
+    """Open /prompts/<id> and wait for the prompt box to exist."""
+    url = f"{BASE}/prompts/{fid}"
+    out(f"[open] {url}")
+    page.goto(url, wait_until="domcontentloaded")
+    try:
+        page.wait_for_selector('[aria-label="Enter a prompt"]',
+                               timeout=args.load_wait * 1000)
+    except Exception:
+        raise SystemExit(
+            f"[x] the page did not finish loading in {args.load_wait}s (no prompt "
+            f"box).\n"
+            f"    That ceiling already scales with the file (see load_wait_for), "
+            f"so a bigger conversation gets longer on its own. If this keeps "
+            f"happening, raise --load-wait and say so — the slope is a guess, "
+            f"not a measurement, and a real number from a slow machine would "
+            f"replace it.")
+    page.wait_for_timeout(2500)
+
+
+def wait_for_box(page, want, args):
+    """Reload until the browser shows the queued prompt. Returns what it holds.
+
+    A TIMER CANNOT ANSWER THIS, and wait_for_upload — which now runs first and
+    does ask a real question — still cannot finish the job: the ledger knows
+    what Drive uploaded, not what this browser tab has rendered. Measured パイロット家
+    2026-12-04: --run failed with "the prompt box is empty", yet the file HAD
+    reached the cloud — another machine on the same account could read the
+    1,028-char system instruction and the 59-char prompt out of it. The write
+    was never lost; the browser just opened before Drive finished pushing.
+
+    So stop timing and ask the only witness that can answer the question we
+    actually have — the page itself. Same shape as the --headless lesson: four
+    green checks there each answered a different question than the one asked.
+
+    An empty box is legal for an attachment-only turn, so the caller decides
+    what to do with "" after the deadline.
+    """
+    deadline = time.time() + max(0, args.box_wait)
+    tries = 0
+    while True:
+        try:
+            box = page.locator('[aria-label="Enter a prompt"]').first
+            # Same trap as focus_prompt_box, and worse here: the first touch
+            # after the textarea appears waits for the page to settle, and
+            # Playwright's default ceiling is a flat 30s. Timing out reads as
+            # "the box is empty", which triggers a reload, which starts the
+            # whole slow render over — a loop that burns --box-wait and then
+            # reports a sync problem that was never there.
+            lim = act_limit(args)
+            got = (box.input_value(timeout=lim) or "").strip() if box.count() else ""
+        except Exception:
+            got = ""
+        if got or not (want or "").strip():
+            return got
+        if time.time() >= deadline:
+            return got
+        tries += 1
+        left = int(deadline - time.time())
+        out(f"[sync] the box is still empty — Drive has not finished uploading. "
+            f"reload {tries} ({left}s left) ...")
+        try:
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_selector('[aria-label="Enter a prompt"]',
+                                   timeout=args.load_wait * 1000)
+            page.wait_for_timeout(2500)
+        except Exception:
+            time.sleep(3)
+
+
+def cmd_peek(args):
+    """Open a conversation and report what the browser sees. Never presses Run.
+
+    The diagnosis half of --run: every check --run makes before it would send,
+    with no model call and no allowance spent. Built 2026-12-04 because the one
+    thing nobody could see from this house was what パイロット家's browser was
+    actually holding.
+    """
+    name = args.peek
+    d = drive_dir(args)
+    out(f"[drive] {d}")
+    p = convo_path(args, name)
+    o = load(p)
+    want = pending_text(o)
+    real = os.path.basename(p)
+    si = (o.get("systemInstruction") or {}).get("text") or ""
+    out(f"[file] {real}  {os.path.getsize(p)} bytes, {len(chunks_of(o))} chunks, "
+        f"system {len(si)} chars")
+    out(f"[pending] {len(want)} chars  {want[:80]!r}")
+    eff = load_wait_for(args, p)
+    if eff != args.load_wait:
+        out(f"[wait] {os.path.getsize(p) / 1048576.0:.2f} MB conversation — "
+            f"allowing up to {eff}s for the page (default {args.load_wait}s)")
+        args.load_wait = eff
+
+    ids = cloud_ids([real], drive_path=d)
+    hit = ids.get(real, {})
+    fid = hit.get("id")
+    out(f"[id] {fid}  mime={hit.get('mime')}  matched_by={hit.get('by')}")
+    if fid:
+        up = uploaded_size(fid)
+        same = "same as disk" if up == os.path.getsize(p) else "DIFFERENT from disk"
+        out(f"[sync] ledger size={up!r} ({same})")
+    if not fid:
+        out("[x] no Drive file ID. Is Drive for Desktop signed in to the same "
+            "account as the browser? (--list shows what resolves)")
+        return
+    if hit.get("mime") != PROMPT_MIME:
+        out(f"[x] MIME is {hit.get('mime')!r}, not {PROMPT_MIME} — the library "
+            f"will redirect /prompts/<id> to /library.")
+        return
+
+    pw, ctx, page = browser(headless=args.headless)
+    try:
+        open_conversation(page, fid, args)
+        who = signed_in(page)
+        out(f"[login] {who or '(not signed in — Preferences -> API Keys -> Google AI Studio -> Log in)'}")
+        out(f"[key] {'no API key selected (free)' if no_api_key(page) else '⚠ a key may be selected — WOULD BILL'}")
+        got = wait_for_box(page, want, args)
+        if got:
+            same = got[:40] == (want or "").strip()[:40]
+            out(f"[box] {len(got)} chars, {'matches the queued prompt' if same else 'holds something ELSE'}: {got[:80]!r}")
+        else:
+            out("[box] EMPTY")
+            if (want or "").strip():
+                out(f"    The file on disk has a {len(want)}-char prompt, so the "
+                    f"browser is reading an older version of this conversation. "
+                    f"Drive had {args.box_wait}s and did not finish. Raise "
+                    f"--box-wait, or check that Drive for Desktop is syncing.")
+            else:
+                out("    The file has no pending prompt either — this is only a "
+                    "valid turn if the last chunk is an attachment.")
+        out(f"[run-button] {'found' if run_button(page) is not None else 'NOT found'}")
+        out("[peek] nothing was sent. No model call, no allowance spent.")
+    finally:
+        try:
+            ctx.close()
+        except Exception:
+            pass
+        try:
+            pw.stop()
+        except Exception:
+            pass
+
+
+def cmd_run(args):
+    p = convo_path(args, args.run)
+    name = os.path.basename(p)
+    att_failed = []      # attachments that could not be given an id, for --out
+
+    # --file replaces the WHOLE conversation file. The caller (Memorhiza) holds
+    # the conversation log as the authority and rebuilds every turn from it, so
+    # appending to whatever Drive happens to hold would make a second mirror of
+    # the same history and let the two drift (saveRebase.ts, user_settings.json).
+    if args.file:
+        incoming = json.load(open(args.file, "r", encoding="utf-8"))
+        if not isinstance(incoming, dict) or "chunkedPrompt" not in incoming:
+            raise SystemExit(f"[x] --file {args.file} is not an AI Studio conversation "
+                             f"(no chunkedPrompt).")
+        # Attachments first, so the file Drive sees never holds a placeholder
+        # (an unresolved one would be an empty part, and empty parts 400).
+        n_att, att_failed = resolve_placeholders(args, incoming)
+        # Keep nothing from the old file: the incoming one is complete.
+        save(p, incoming)
+        o = load(p)
+        if args.attach:
+            attach_files(args, o, args.attach)
+            save(p, o)
+        n = len(chunks_of(o))
+        if n_att or att_failed:
+            out(f"[attach] {n_att} resolved, {len(att_failed)} failed")
+        out(f"[file<-] {os.path.getsize(p)} bytes, {n} chunks, "
+            f"system {len((o.get('systemInstruction') or {}).get('text') or '')} chars")
+    elif args.text or args.text_file or args.attach:
+        o = load(p)
+        if args.attach:
+            attach_files(args, o, args.attach)
+        txt = (open(args.text_file, "r", encoding="utf-8").read().rstrip()
+               if args.text_file else (args.text or pending_text(o)))
+        pending_set(o, txt)
+        save(p, o)
+        out(f"[queued] {len(txt.encode('utf-8'))} bytes")
+
+    o = load(p)
+    want = pending_text(o)
+    # Attachments alone are a valid turn: the conversation つよ built this way
+    # (three driveXxx chunks, no text turn) got a full answer out of Argon. So
+    # the box being empty is not by itself an empty turn — a trailing user
+    # attachment chunk is the thing being sent. (lib/aiStudioBridge.ts's
+    # aiStudioRunnable() answers the same question on the Memorhiza side.)
+    tail = (chunks_of(o) or [{}])[-1]
+    tail_is_attachment = (
+        isinstance(tail, dict) and tail.get("role") == "user"
+        and any(k in tail for k in ("driveImage", "driveVideo", "driveAudio", "driveDocument"))
+    )
+    if not want and not args.attach and not tail_is_attachment:
+        raise SystemExit("[x] pendingInputs is empty — pass --text, or queue one with --send.")
+    n_before = len(chunks_of(o))
+    size_before = os.path.getsize(p)
+    out(f"[file] {name}  {size_before} bytes, {n_before} chunks")
+    out(f"[prompt] {want[:100]!r}")
+    eff = load_wait_for(args, p)
+    if eff != args.load_wait:
+        out(f"[wait] {size_before / 1048576.0:.2f} MB conversation — allowing up "
+            f"to {eff}s for the page to render (default {args.load_wait}s)")
+        args.load_wait = eff
+
+    real = os.path.basename(p)
+    ids = cloud_ids([real], drive_path=drive_dir(args))
+    hit = ids.get(real, {})
+    fid = hit.get("id")
+    if not fid:
+        raise SystemExit(f"[x] could not find the Drive file ID for {real!r}. "
+                         f"Is Drive for Desktop signed in? (--list shows what IDs resolve)")
+    if hit.get("mime") != PROMPT_MIME:
+        raise SystemExit(
+            f"[x] {real!r} has MIME {hit.get('mime')!r}, not {PROMPT_MIME}.\n"
+            f"    The library only opens files AI Studio itself created; a file\n"
+            f"    we write gets application/octet-stream and /prompts/<id>\n"
+            f"    silently redirects to /library (measured 2026-12-03).")
+    if hit.get("by") == "size":
+        out(f"[id] matched by size — the metadata DB still calls this "
+            f"{hit.get('db_name')!r}")
+
+    # Before the browser, not after: a page opened too early pays a second
+    # full render of the whole conversation. See wait_for_upload.
+    wait_for_upload(p, fid, args)
+
+    pw, ctx, page = browser(headless=args.headless)
+    try:
+        open_conversation(page, fid, args)
+
+        who = signed_in(page)
+        if not who:
+            raise SystemExit("[x] not signed in. Sign in again: Preferences -> API Keys -> Google AI Studio -> Log in (or run this file with --login).")
+        out(f"[login] {who}")
+
+        got = wait_for_box(page, want, args)
+        if not got and want.strip():
+            raise SystemExit(
+                f"[x] the prompt box is still empty after {args.box_wait}s of "
+                f"reloading.\n"
+                f"    The write itself is not lost: the file on disk holds a "
+                f"{len(want)}-char prompt. The browser is reading an older "
+                f"version, i.e. Drive has not finished pushing this file.\n"
+                f"    Raise --box-wait, or run  --peek {name}  to see exactly "
+                f"what the browser holds (no model call).")
+        box = page.locator('[aria-label="Enter a prompt"]').first
+        if not box.count():
+            raise SystemExit("[x] prompt box not found — did the page load? (try --load-wait 15)")
+        if got[:40] != want.strip()[:40]:
+            out(f"[!] the box holds something else: {got[:60]!r}")
+            if not args.force:
+                raise SystemExit("[x] refusing to Run. Pass --force to send what is in the box.")
+        if got:
+            out(f"[box] holds the queued prompt ({len(got)} chars)")
+        else:
+            # An attachment-only turn: nothing to type, and the files are
+            # already chunks in the loaded conversation.
+            out("[box] empty — attachment-only turn")
+
+        if not no_api_key(page):
+            out("[!] the 'No API key selected' button is gone — a key may be selected, which BILLS.")
+            if not args.force:
+                raise SystemExit("[x] refusing to Run. Pass --force to run anyway.")
+        out("[key] no API key selected — this run is free")
+
+        # Ctrl+Enter is the documented shortcut (the button's own label says
+        # "Run Ctrl keyboard_return"), and it survives Google renaming the
+        # button's class. Fall back to clicking if the shortcut does nothing.
+        if args.click_run:
+            rb = run_button(page)
+            if rb is None:
+                raise SystemExit("[x] Run button not found. Drop --click-run to use Ctrl+Enter.")
+            out("[run] clicking Run ...")
+            rb.click(timeout=act_limit(args))
+        else:
+            out("[run] Ctrl+Enter ...")
+            focus_prompt_box(page, box, args)
+            page.keyboard.press("Control+Enter")
+
+        # Wait for the answer to land in the file. The page streams first, Drive
+        # writes after; the file is the thing we actually need, so watch that.
+        deadline = time.time() + args.timeout
+        last_size = size_before
+        quiet_since = None
+        n_now = n_before
+        while time.time() < deadline:
+            time.sleep(2)
+            try:
+                size = os.path.getsize(p)
+            except OSError:
+                continue
+            if size != last_size:
+                last_size = size
+                quiet_since = None
+                continue
+            if size == size_before:
+                continue
+            # size stopped changing — give it a moment, then check the chunks
+            if quiet_since is None:
+                quiet_since = time.time()
+            elif time.time() - quiet_since >= args.settle:
+                try:
+                    o2 = load(p)
+                except Exception:
+                    quiet_since = None
+                    continue
+                n_now = len(chunks_of(o2))
+                if n_now > n_before and not pending_text(o2):
+                    break
+                quiet_since = None
+        else:
+            out(f"[x] timed out after {args.timeout}s. file {size_before} -> {last_size} bytes.")
+            out("    The answer may still arrive; run --show to look.")
+            # Report the partial state rather than nothing: a turn that timed
+            # out at the browser may still have a complete answer on disk, and
+            # the caller can decide. `ok` stays false either way.
+            try:
+                part = chunks_of(load(p))[n_before:]
+            except Exception:
+                part = []
+            _result_write(args, {"ok": False, "error": f"timeout after {args.timeout}s",
+                                 "sizeBefore": size_before, "sizeAfter": last_size,
+                                 "chunksBefore": n_before, "fresh": part,
+                                 "attachFailed": att_failed})
+            return
+
+        o2 = load(p)
+        cs = chunks_of(o2)
+        _result_write(args, {"ok": True, "sizeBefore": size_before,
+                             "sizeAfter": os.path.getsize(p),
+                             "chunksBefore": n_before, "chunksAfter": len(cs),
+                             "fresh": cs[n_before:],
+                             "attachFailed": att_failed})
+        out(f"[ok] file {size_before} -> {os.path.getsize(p)} bytes, chunks {n_before} -> {len(cs)}")
+        out("")
+        for c in cs[n_before:]:
+            out("  " + describe_chunk(c))
+        out("")
+        for c in cs[n_before:]:
+            if c.get("role") == "model" and not c.get("isThought") and c.get("text"):
+                out("─── answer " + "─" * 58)
+                out(c["text"])
+                out("─" * 69)
+    finally:
+        ctx.close()
+        pw.stop()
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="Drive a Google AI Studio conversation from its Drive JSON file.")
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--ready", action="store_true",
+                   help="is this route usable? disk only, no browser, no model call (JSON out)")
+    g.add_argument("--ensure", metavar="NAME",
+                   help="make sure a conversation NAME exists, cloning the template if not")
+    g.add_argument("--check", action="store_true", help="Drive folder, metadata DB, login, form")
+    g.add_argument("--list", action="store_true", help="list conversations with their Drive IDs")
+    g.add_argument("--show", metavar="NAME", help="settings and the last chunks of one conversation")
+    g.add_argument("--set", metavar="NAME", help="change model / thinking / tools / system instruction")
+    g.add_argument("--clone", metavar="NAME",
+                   help="copy a conversation (needs --as NAME). No model call.")
+    g.add_argument("--new", action="store_true",
+                   help="let AI Studio create a new conversation file (--text names it)")
+    g.add_argument("--send", metavar="NAME", help="queue a prompt (does not press Run)")
+    g.add_argument("--run", metavar="NAME", help="press Run and read the answer back")
+    g.add_argument("--peek", metavar="NAME",
+                   help="open a conversation and report what the browser sees. "
+                        "Never presses Run: no model call, no allowance spent.")
+    g.add_argument("--login", action="store_true", help="open a plain window to sign in")
+    g.add_argument("--borrow-login", action="store_true",
+                   help="copy a being's own Memorhiza browser profile (same Windows user only)")
+    g.add_argument("--reset-profile", action="store_true", help="delete the profile (= sign out)")
+
+    ap.add_argument("--drive", help="Drive folder (default: found automatically; "
+                                    "else $AISTUDIO_DRIVE_DIR)")
+    ap.add_argument("--as", dest="as_name", metavar="NAME",
+                    help="the name the --clone copy should take")
+    ap.add_argument("--text", help="prompt text, for --send / --run")
+    ap.add_argument("--attach", action="append", metavar="PATH", default=[],
+                    help="attach a file (repeatable). Identical bytes already in "
+                         "the folder are re-used instead of uploading a copy.")
+    ap.add_argument("--text-file", help="read the prompt from a file")
+    ap.add_argument("--file", help="--run: replace the WHOLE conversation with this "
+                                   "JSON (what Memorhiza's chat route passes)")
+    ap.add_argument("--out", help="--run: write the result as JSON here "
+                                  "(ok / error / fresh chunks), for a non-human caller")
+    ap.add_argument("--model", help="e.g. gemini-4-argon  (NOT gemini-4-carbon: needs Ultra or an API key)")
+    ap.add_argument("--thinking", choices=sorted(THINKING), help="thinking level")
+    ap.add_argument("--max-tokens", type=int, help="maxOutputTokens")
+    ap.add_argument("--tools", help="comma list of: code,search,url  (empty string = all off)")
+    ap.add_argument("--system", help="system instruction text")
+    ap.add_argument("--system-file", help="read the system instruction from a file")
+    ap.add_argument("--tail", type=int, default=8, help="how many chunks --show prints")
+    ap.add_argument("--timeout", type=int, default=300, help="seconds to wait for the answer")
+    ap.add_argument("--load-wait", type=int, default=45,
+                    help="seconds to wait for the prompt box (AI Studio is a slow SPA)")
+    ap.add_argument("--click-run", action="store_true",
+                    help="click the Run button instead of pressing Ctrl+Enter")
+    ap.add_argument("--sync-wait", type=int, default=180,
+                    help="ceiling on waiting for Drive to push the edit. Not a "
+                         "sleep any more: wait_for_upload returns the moment the "
+                         "ledger reports the uploaded size (8.2s for 736 KB here, "
+                         "measured 2026-12-04), so a big ceiling costs nothing "
+                         "and saves a second full page render.")
+    ap.add_argument("--box-wait", type=int, default=180,
+                    help="seconds to keep reloading until the browser shows the "
+                         "queued prompt. A fresh Drive mount can take minutes to "
+                         "push a file the cloud already accepted (measured "
+                         "パイロット家 2026-12-04), and --sync-wait only answers "
+                         "'N seconds passed'. Costs nothing: Run is not pressed "
+                         "until the page proves it has the right version.")
+    ap.add_argument("--settle", type=int, default=6, help="seconds the file must stay unchanged")
+    ap.add_argument("--headless", action="store_true",
+                    help="no visible window. ⚠ RUN DOES NOT WORK HEADLESS — measured "
+                         "2026-12-03: the file loads, [login] reports the right "
+                         "account, 'No API key selected' is there, Ctrl+Enter is "
+                         "accepted, and the model chunk comes back EMPTY with "
+                         "errorMessage 'Permission denied. Check your account "
+                         "permissions and project settings.' Three runs, two "
+                         "models, two conversations — all four of those green "
+                         "checks answered a different question than 'may this "
+                         "window Run'. The same file ran first try with a window.")
+    ap.add_argument("--billing", action="store_true", help="--check also opens the billing page")
+    ap.add_argument("--no-ids", action="store_true", help="--list skips the metadata DB")
+    ap.add_argument("--being", help="--borrow-login: whose profile")
+    ap.add_argument("--state-dir", help="where the profile, venv and id caches live "
+                                        "(default: $AISTUDIO_STATE_DIR, else next to this file)")
+    ap.add_argument("--borrow-from", help="--borrow-login: an explicit profile folder")
+    ap.add_argument("--force", action="store_true", help="proceed past a refusal")
+    args = ap.parse_args()
+
+    if args.ready:
+        return cmd_ready(args)
+    if args.ensure:
+        return cmd_ensure(args)
+    if args.login:
+        return cmd_login(args)
+    if args.borrow_login:
+        return cmd_borrow_login(args)
+    if args.reset_profile:
+        return cmd_reset_profile(args)
+    if args.check:
+        return cmd_check(args)
+    if args.list:
+        return cmd_list(args)
+    if args.show:
+        return cmd_show(args)
+    if args.set:
+        return cmd_set(args)
+    if args.clone:
+        return cmd_clone(args)
+    if args.new:
+        return cmd_new(args)
+    if args.send:
+        return cmd_send(args)
+    if args.run:
+        return cmd_run(args)
+    if args.peek:
+        return cmd_peek(args)
+
+
+def _out_path_from_argv():
+    """--out, read straight off argv so a failure BEFORE parsing still reports."""
+    for i, a in enumerate(sys.argv):
+        if a == "--out" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if a.startswith("--out="):
+            return a.split("=", 1)[1]
+    return None
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except SystemExit as e:
+        # Every refusal in this tool is a SystemExit with a message. A caller
+        # reading only --out would otherwise find no file at all and could not
+        # tell "refused" from "crashed before starting".
+        code = e.code
+        if isinstance(code, str):
+            dest = _out_path_from_argv()
+            if dest:
+                try:
+                    with open(dest, "w", encoding="utf-8") as fh:
+                        json.dump({"ok": False, "error": code}, fh, ensure_ascii=False)
+                except Exception:
+                    pass
+            print(code)
+            sys.exit(1)
+        raise

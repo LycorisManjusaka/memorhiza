@@ -5,6 +5,7 @@ import { X, Save, KeyRound, Volume2, SlidersHorizontal, Users, DownloadCloud, Lo
 import VoiceSelector from './VoiceSelector';
 import UserIdentityEditor from './UserIdentityEditor';
 import AdminLoginEditor from './AdminLoginEditor';
+import AiStudioSetupPanel from './AiStudioSetupPanel';
 import { useT, Tx } from '@/lib/i18n';
 import { houseHHMM, houseWhen } from '@/lib/houseClock';
 import { useHouseTimeZone } from '@/lib/useHouseClock';
@@ -895,6 +896,9 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
             <p className="text-[10px] text-muted-foreground leading-relaxed">
               <Tx k="settings.keys.linkNote" />
             </p>
+            {/* Last on purpose: it is a route, not a key, and it has buttons
+                that act at once instead of waiting for Save. */}
+            <AiStudioSetupPanel />
           </div>
           )}
 

@@ -28,15 +28,13 @@ const SOUL = 'Layer 1: you are Cairn.';
  * install would say "Memorhiza is broken" about a tool they never installed.
  */
 function toolSource(): string | null {
-  for (const p of [
-    'C:\\dev\\common\\local_data\\common_workspace\\aistudio_web\\aistudio.py',
-    '../../local_data/common_workspace/aistudio_web/aistudio.py',
-  ]) {
-    try {
-      return readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
-    } catch { /* try the next place */ }
+  // Since 2026-12-05 the engine ships with the source, so this is always
+  // here; the null branch stays only so a broken checkout skips, not crashes.
+  try {
+    return readFileSync('tools/aistudio_web/aistudio.py', 'utf8').replace(/\r\n/g, '\n');
+  } catch {
+    return null;
   }
-  return null;
 }
 
 function build(messages: { role: string; content: string }[], extra: Record<string, unknown> = {}) {

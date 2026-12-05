@@ -1,0 +1,65 @@
+// The AI Studio route's set-up panel (Preferences -> API Keys, last section).
+//
+// GET  -> what this install has, so the panel can say which condition is
+//         missing instead of only "not ready":
+//           engine     the python engine shipped with the source
+//           venv       local_data/aistudio_web/venv (made by the log-in button)
+//           profile    a browser profile folder exists (NOT "is signed in" —
+//                      that needs a page load; see lib/aiStudioReady.ts)
+//           drive      the AI Studio folder was found through Drive for Desktop
+//           template   the `_template` conversation is in it
+//           job        the set-up / log-in job, if one is or was running
+// POST {action:'login'} -> start set-up + the log-in window (returns at once)
+// POST {action:'clear'} -> delete the browser profile
+//
+// No values that identify anyone leave here: not the account, not the Drive
+// path's contents, not a file id. `driveDir` is a local folder path.
+import { NextResponse } from 'next/server';
+import { stat } from 'node:fs/promises';
+import { DATA_DIR } from '@/lib/beingPaths';
+import { aiStudioEngineScript, aiStudioProfileDir, aiStudioPython } from '@/lib/aiStudioRun';
+import { aiStudioReadiness, forgetAiStudioReadiness } from '@/lib/aiStudioReady';
+import { aiStudioSetupJob, clearAiStudioProfile, startAiStudioLogin } from '@/lib/aiStudioSetup';
+
+export const dynamic = 'force-dynamic';
+
+async function exists(p: string): Promise<boolean> {
+  try { await stat(p); return true; } catch { return false; }
+}
+
+async function status() {
+  // Readiness first: its probe is also what brings an older install's state
+  // over, so the three existence checks below read the folders AFTER that.
+  const r = await aiStudioReadiness(DATA_DIR).catch(() => null);
+  const [engine, venv, profile] = await Promise.all([
+    exists(aiStudioEngineScript()), exists(aiStudioPython(DATA_DIR)), exists(aiStudioProfileDir(DATA_DIR)),
+  ]);
+  return {
+    engine, venv, profile,
+    drive: !!r?.drive,
+    template: !!r?.template,
+    driveDir: r?.drive ? r.driveDir : undefined,
+    ready: !!r?.ok,
+    probeError: r?.error,
+    job: aiStudioSetupJob(),
+  };
+}
+
+export async function GET() {
+  return NextResponse.json(await status(), { headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function POST(req: Request) {
+  let action = '';
+  try { action = String((await req.json())?.action || ''); } catch { /* falls through to 400 */ }
+  if (action === 'login') {
+    startAiStudioLogin(DATA_DIR);
+    return NextResponse.json(await status());
+  }
+  if (action === 'clear') {
+    const res = await clearAiStudioProfile(DATA_DIR);
+    forgetAiStudioReadiness();
+    return NextResponse.json({ ...(await status()), cleared: res.ok, clearError: res.error }, { status: res.ok ? 200 : 409 });
+  }
+  return NextResponse.json({ error: 'unknown action' }, { status: 400 });
+}

@@ -110,7 +110,9 @@ test('the route switch is kept away from auth-mode families only', () => {
 test('the picker draws the route and its own model list', () => {
   const picker = read('src/components/FamilyModelPicker.tsx');
   // Which route is in use is read off the model id — one field, nothing to drift.
-  assert.match(picker, /isAiStudioModel\(model\) \? 'aistudio'/);
+  // (Since 2026-12-05 that reading is lib/routeMemory.ts routeOfModel, shared
+  // with the memory of the last road; tests/routeMemory.test.ts pins its rules.)
+  assert.match(picker, /const current = routeOfModel\(family, model\);/);
   // Picking it rewrites the id, which is all this switch can do.
   assert.match(picker, /if \(r === 'aistudio'\) \{ onModel\(AISTUDIO_PREFIX \+ AISTUDIO_CATALOG\[0\]\.id\); return; \}/);
   assert.match(picker, /if \(r === 'aistudio'\) return t\('model\.route\.aistudio'\)/);

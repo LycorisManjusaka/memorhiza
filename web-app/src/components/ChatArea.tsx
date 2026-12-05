@@ -9,7 +9,8 @@ import EditableCombo from './EditableCombo';
 import ModelPriceSelect from './ModelPriceSelect';
 import FamilyModelPicker, { RetiredOption } from './FamilyModelPicker';
 import SenseModelPicker from './SenseModelPicker';
-import { visibleFamilies, NO_AISTUDIO_ROUTES } from '@/lib/providerAccess';
+import { visibleFamilies, NO_AISTUDIO_ROUTES, availableRoutes, familyOffersRouteSwitch } from '@/lib/providerAccess';
+import { readRouteMemory, recallFamilyModel, recordModelChoice, routeOfModel } from '@/lib/routeMemory';
 import { useKeyPresence } from '@/lib/useKeyPresence';
 import { tagPriceOptions, priceTiers, fmtPeakHours, fmtThreshold } from '@/lib/modelPriceLabel';
 import { motion } from 'framer-motion';
@@ -354,13 +355,13 @@ function buildAllModelsFill(localModels: string[], localError: string | null): s
   out += `# opencode/gemini-4-argon is Go. A being may be given either or both.\n`;
   out += openCodeGoHandoffRows().join('\n') + '\n';
   // Third road into Gemini: no key, no wire of ours — a Drive file and a
-  // browser click. Needs setup (common_workspace/aistudio_web) and a
-  // conversation named after the being, so it is offered here as a row to copy
-  // and NOT in the Model tab's picker (see aiStudioHandoffRows).
+  // browser click. Set up from Preferences -> API Keys (its last section);
+  // the Model tab's picker offers it once that is done, and these rows are the
+  // same seats in the form change_model's allow-list takes.
   out += `\n# ── Google AI Studio (free while no API key is selected) ───────────\n`;
-  out += `# Undocumented: needs common_workspace/aistudio_web set up, a signed-in\n`;
-  out += `# browser, and a Drive conversation named exactly like the being's\n`;
-  out += `# folder. NO tool calls on this route (no Read/Write/Bash/letters);\n`;
+  out += `# Needs the set-up in Preferences -> API Keys -> Google AI Studio (a\n`;
+  out += `# signed-in browser, and Google Drive for desktop on the same account).\n`;
+  out += `# NO tool calls on this route (no Read/Write/Bash/letters);\n`;
   out += `# Python and Google Search do run, and [->Name] / [->wakeup] still work.\n`;
   out += aiStudioHandoffRows().join('\n') + '\n';
   out += `\n# ── Local (LM Studio) — currently loaded models ────────────────────\n`;
@@ -437,12 +438,17 @@ function modelOnFamilySwitch(
   newAiName: string,
   remembered: Record<string, string> | undefined,
   installed?: string[],
+  /** Last model a person picked for this family on this browser, already
+   *  checked by the caller (lib/routeMemory.ts). Used only when this
+   *  conversation has no memory of its own for the family. */
+  lastPickedHere?: string | null,
 ): string {
   const want = String(remembered?.[newAiName] || '').trim();
   if (newAiName === 'Local') {
     return want && Array.isArray(installed) && installed.includes(want) ? want : '';
   }
   if (want && modelBelongsToFamily(want, newAiName)) return want;
+  if (lastPickedHere && modelBelongsToFamily(lastPickedHere, newAiName)) return lastPickedHere;
   return defaultModelForFamily(newAiName);
 }
 
@@ -9432,7 +9438,17 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                             }
                           }).catch(() => {});
                         } else {
-                          setSpecificModel(modelOnFamilySwitch(newAiName, familyModels));
+                          // No memory in this conversation for the family ->
+                          // the last model (and road) a person picked for it on
+                          // this browser, if that road is still reachable here.
+                          // A road whose key or set-up has gone must not be
+                          // landed on: the route switch would show it as the
+                          // current road with nothing behind it.
+                          const reachable = availableRoutes(newAiName, keyPresence);
+                          const lastPicked = recallFamilyModel(readRouteMemory(), newAiName, (m) => (
+                            !familyOffersRouteSwitch(newAiName) || reachable.includes(routeOfModel(newAiName, m))
+                          ));
+                          setSpecificModel(modelOnFamilySwitch(newAiName, familyModels, undefined, lastPicked));
                         }
                       }
                     }}
@@ -9447,7 +9463,12 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                 <FamilyModelPicker
                   family={localAiName}
                   model={specificModel}
-                  onModel={setSpecificModel}
+                  onModel={(m: string) => {
+                    setSpecificModel(m);
+                    // A pick made by a person, here in the Model tab: the one
+                    // kind of change that becomes "the last choice".
+                    recordModelChoice(localAiName, m);
+                  }}
                   authMode={claudeAuthMode}
                   onAuthMode={setClaudeAuthMode}
                   localModels={localModels}
