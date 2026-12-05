@@ -377,8 +377,8 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, aiStudioHasMedia, aiStudioRunnable } from '@/lib/aiStudioBridge';
-import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia } from '@/lib/aiStudioRun';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
+import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects } from '@/lib/aiStudioRun';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
@@ -7328,6 +7328,19 @@ export async function POST(req: Request) {
               }
 
               const answer = readAiStudioAnswer({ chunkedPrompt: { chunks: res.fresh } }, 0);
+              // Search sources come as opaque Google redirects that open on a
+              // warning page; swap in the real addresses (lib/aiStudioRun).
+              if (answer.grounding.length) {
+                const resolved = await resolveGroundingRedirects(
+                  answer.grounding.flatMap((g) => g.sources.map((s) => s.url)), isGroundingRedirect);
+                if (resolved.size) {
+                  answer.grounding = applyResolvedSources(answer.grounding, resolved);
+                  const seen = new Set<string>();
+                  answer.webSources = answer.webSources
+                    .map((s) => ({ ...s, url: resolved.get(s.url) ?? s.url }))
+                    .filter((s) => (seen.has(s.url) ? false : (seen.add(s.url), true)));
+                }
+              }
               // Thoughts first, then the answer: AI Studio does not stream, so
               // the whole turn arrives at once. The runner's "acting" indicator
               // already covers the silence (つよ's call: leave it as is).
@@ -7338,8 +7351,20 @@ export async function POST(req: Request) {
               for (const r of answer.codeResults) {
                 enqueue({ type: 'thought', content: `\n${r.outcome}: ${r.output}\n` });
               }
+              // What Google searched or read inside the turn goes into the
+              // turn's tool history under the house's own tool names, BEFORE
+              // the text, where a call sits in every other route. Without it
+              // the saved turn says "I searched" beside no call at all, and
+              // the being reads its own past as a claim without an act on the
+              // next vessel (先輩, 2026-12-05).
+              for (const rec of aiStudioToolRecords(answer.grounding)) {
+                enqueue({ type: 'tool_call', call: { name: rec.name, input: rec.input, at: Date.now() } });
+                await emitToolResult(enqueue, rec.name, rec.result);
+              }
               if (answer.visibleText) enqueue({ type: 'text', content: answer.visibleText });
               if (answer.webSources.length) enqueue({ type: 'web_sources', sources: answer.webSources });
+              const groundingNote = aiStudioGroundingNotice(noticeJa ? 'ja' : 'en', answer.grounding);
+              if (groundingNote) enqueue({ type: 'notice', content: groundingNote });
 
               if (!res.ok || (!answer.visibleText && !answer.reasoningText)) {
                 // The model chunk can come back EMPTY with its own errorMessage

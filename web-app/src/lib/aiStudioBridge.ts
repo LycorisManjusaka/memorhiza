@@ -360,7 +360,190 @@ export type AiStudioAnswer = {
   codeResults: { outcome: string; output: string }[];
   /** Grounding sources, flattened to what the UI already renders. */
   webSources: { url: string; title?: string }[];
+  /** One entry per model chunk that carried `grounding` (search or URL read). */
+  grounding: AiStudioGrounding[];
 };
+
+/**
+ * What one `grounding` block says, in the shape measured on real files
+ * (2026-12-05, five blocks across three conversations):
+ *
+ *   webSearchQueries: string[]                         — present for Google Search
+ *   groundingSources: [{referenceNumber, uri, title}]  — the sources
+ *   corroborationSegments: [{index, uri, footnoteNumber}] — where each footnote sits
+ *
+ * Two kinds share the shape and are told apart by the queries:
+ *   - Search: queries present; `uri` is an opaque Google redirect and `title`
+ *     is only the domain.
+ *   - URL context: NO queries; `uri` is the real page and `title` its title.
+ *
+ * `index` is a UTF-8 BYTE offset into the chunk's text, not a character offset:
+ * on a Japanese answer the byte reading lands on line ends and the UTF-16
+ * reading lands mid-word. On an all-ASCII answer the two agree, which is why
+ * an English-only test cannot tell them apart.
+ */
+export type AiStudioGrounding = {
+  queries: string[];
+  sources: { number: number; url: string; title?: string }[];
+  /** The passage of the answer each footnote is attached to (line up to the index). */
+  passages: { number: number; text: string }[];
+};
+
+/** `https://www.google.com/url?sa=E&q=<real>` → `<real>`. Anything else unchanged. */
+export function unwrapGoogleRedirect(uri: string): string {
+  try {
+    const u = new URL(uri);
+    if (/(^|\.)google\.com$/i.test(u.hostname) && u.pathname === '/url') {
+      const q = u.searchParams.get('q');
+      if (q && /^https?:\/\//i.test(q)) return q;
+    }
+  } catch { /* not a URL: leave it */ }
+  return uri;
+}
+
+/**
+ * Search sources arrive as `vertexaisearch.cloud.google.com/grounding-api-redirect/<opaque>`.
+ * Opened in a browser through Google's outer wrapper they show a "redirect
+ * notice" page (つよ, 2026-12-05); asked directly WITHOUT following, they answer
+ * 302 with the real page in `Location` (measured: 4 of 4, ~450 ms each, a
+ * two-day-old one still answering). Only this exact host and path are ever
+ * asked — the resolver must not become a way to make the server fetch a URL
+ * a model wrote.
+ */
+export function isGroundingRedirect(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && u.hostname === 'vertexaisearch.cloud.google.com' && u.pathname.startsWith('/grounding-api-redirect/');
+  } catch { return false; }
+}
+
+/** Swap resolved URLs in. A URL with no entry in `resolved` stays as it was. */
+export function applyResolvedSources(groundings: readonly AiStudioGrounding[], resolved: ReadonlyMap<string, string>): AiStudioGrounding[] {
+  return groundings.map((g) => ({ ...g, sources: g.sources.map((s) => ({ ...s, url: resolved.get(s.url) ?? s.url })) }));
+}
+
+const PASSAGE_CAP = 200;
+
+export function readAiStudioGrounding(chunk: { text?: unknown; grounding?: unknown }): AiStudioGrounding | null {
+  const g = chunk?.grounding as any;
+  if (!g || typeof g !== 'object') return null;
+  const queries: string[] = (Array.isArray(g.webSearchQueries) ? g.webSearchQueries : [])
+    .filter((q: unknown): q is string => typeof q === 'string' && !!q.trim());
+  const sources: AiStudioGrounding['sources'] = [];
+  for (const s of Array.isArray(g.groundingSources) ? g.groundingSources : []) {
+    if (typeof s?.uri !== 'string' || !s.uri) continue;
+    const number = typeof s.referenceNumber === 'number' ? s.referenceNumber : sources.length + 1;
+    const url = unwrapGoogleRedirect(s.uri);
+    if (sources.some((x) => x.number === number && x.url === url)) continue;
+    sources.push({ number, url, title: typeof s.title === 'string' && s.title ? s.title : undefined });
+  }
+  const passages: AiStudioGrounding['passages'] = [];
+  const text = typeof chunk.text === 'string' ? chunk.text : '';
+  if (text) {
+    const buf = Buffer.from(text, 'utf8');
+    for (const seg of Array.isArray(g.corroborationSegments) ? g.corroborationSegments : []) {
+      if (typeof seg?.index !== 'number' || typeof seg?.footnoteNumber !== 'number') continue;
+      const end = Math.max(0, Math.min(buf.length, seg.index));
+      // The line the footnote closes. A byte index inside a multi-byte
+      // character would decode to U+FFFD at the edge; strip those rather than
+      // record a broken character.
+      let line = buf.subarray(0, end).toString('utf8').replace(/�+$/, '');
+      line = line.slice(line.lastIndexOf('\n') + 1).trim();
+      if (!line) continue;
+      if (line.length > PASSAGE_CAP) line = '…' + line.slice(-PASSAGE_CAP);
+      if (!passages.some((p) => p.number === seg.footnoteNumber && p.text === line)) {
+        passages.push({ number: seg.footnoteNumber, text: line });
+      }
+    }
+  }
+  if (!queries.length && !sources.length) return null;
+  return { queries, sources, passages };
+}
+
+/**
+ * The tool-history records for what Google ran inside the turn.
+ *
+ * Why this exists (先輩, 2026-12-05): a being searched on this route in the
+ * evening, woke on another vessel next morning, saw a reply that said "I
+ * searched" with no call beside it, and read its own past turn as a claim
+ * without an act. The search had happened; the record had not. These records
+ * put the call where every other call is, under the names the house's own web
+ * tools use, so the replay on the next vessel shows it.
+ *
+ * What a record does NOT hold: the search results themselves. The file keeps
+ * the queries, the sources and which passage each source backs — nothing of
+ * what the pages said. The result text says so, so the record is not read as
+ * a transcript of the pages.
+ */
+export type AiStudioToolRecord = { name: 'web_search' | 'web_fetch'; input: Record<string, string>; result: string };
+
+function passagesFor(g: AiStudioGrounding, number: number): string[] {
+  return g.passages.filter((p) => p.number === number).map((p) => p.text);
+}
+
+export function aiStudioToolRecords(groundings: readonly AiStudioGrounding[]): AiStudioToolRecord[] {
+  const out: AiStudioToolRecord[] = [];
+  for (const g of groundings) {
+    if (g.queries.length) {
+      const lines: string[] = [
+        'Google Search, run by Google inside Google AI Studio during this turn.',
+        'Kept from that run: the sources, and the passage of the reply each one backs. The page contents were not kept.',
+      ];
+      if (g.sources.length) {
+        lines.push('', 'Sources:');
+        for (const s of g.sources) lines.push(`[${s.number}] ${s.title ? s.title + ' — ' : ''}${s.url}`);
+      }
+      if (g.passages.length) {
+        lines.push('', 'Passages of the reply and their sources:');
+        for (const p of g.passages) lines.push(`[${p.number}] ${p.text}`);
+      }
+      const full = lines.join('\n');
+      g.queries.forEach((query, i) => {
+        const last = i === g.queries.length - 1;
+        out.push({
+          name: 'web_search',
+          input: { query },
+          result: last ? full : 'Google ran this query together with the others of this turn and returned one merged list of sources; it is recorded under the last of them.',
+        });
+      });
+    } else {
+      for (const s of g.sources) {
+        const lines = [
+          'Page read by Google inside Google AI Studio (URL context) during this turn.',
+          ...(s.title ? [`Title: ${s.title}`] : []),
+          'Kept from that read: the passage of the reply it backs. The page contents were not kept.',
+        ];
+        const ps = passagesFor(g, s.number);
+        if (ps.length) { lines.push('', 'Passages of the reply backed by this page:'); for (const t of ps) lines.push(`- ${t}`); }
+        out.push({ name: 'web_fetch', input: { url: s.url }, result: lines.join('\n') });
+      }
+    }
+  }
+  return out;
+}
+
+/** The line shown to the administrator only: what Google searched or read. */
+export function aiStudioGroundingNotice(lang: 'ja' | 'en', groundings: readonly AiStudioGrounding[]): string | null {
+  const parts: string[] = [];
+  for (const g of groundings) {
+    const src = g.sources.map((s) => `[${s.number}] ${s.title ? s.title + ' — ' : ''}${s.url}`).join('\n');
+    if (g.queries.length) {
+      const qs = g.queries.map((q) => `「${q}」`).join(' ');
+      parts.push(lang === 'ja'
+        ? `Google AI Studio の中で Google 検索が走りました: ${qs}${src ? `\n${src}` : ''}`
+        : `Google Search ran inside Google AI Studio: ${qs}${src ? `\n${src}` : ''}`);
+    } else if (src) {
+      parts.push(lang === 'ja'
+        ? `Google AI Studio の中で URL が読まれました:\n${src}`
+        : `Google AI Studio read these URLs:\n${src}`);
+    }
+  }
+  if (!parts.length) return null;
+  const tail = lang === 'ja'
+    ? 'このターンの道具の履歴に web_search / web_fetch として記録しました。'
+    : 'Recorded in this turn\'s tool history as web_search / web_fetch.';
+  return parts.join('\n\n') + '\n' + tail;
+}
 
 type RawChunk = {
   text?: unknown;
@@ -374,11 +557,20 @@ type RawChunk = {
 };
 
 function groundingSources(chunk: RawChunk): { url: string; title?: string }[] {
-  // Measured 2026-12-03: `grounding` holds search queries and the supports that
-  // position each footnote; the URLs sit under `groundingChunks[].web`. Read
-  // defensively — this whole shape is undocumented and Google can rename it.
+  // The real shape is `grounding.groundingSources[{uri,title}]` (measured on
+  // five blocks, 2026-12-05 — see AiStudioGrounding).
+  //
+  // THIS LABEL WAS FALSE until that day: it said "Measured 2026-12-03 ... the
+  // URLs sit under groundingChunks[].web". That is the public Gemini API's
+  // shape, written from memory under the word "measured"; the files never had
+  // it, so this function returned nothing for every grounded turn and the
+  // sources panel stayed empty. The old branch is kept below only as a
+  // fallback for a shape nobody here has seen.
   const out: { url: string; title?: string }[] = [];
   const g = chunk.grounding as any;
+  for (const s of readAiStudioGrounding(chunk as any)?.sources ?? []) {
+    if (!out.some((x) => x.url === s.url)) out.push({ url: s.url, title: s.title });
+  }
   const list = Array.isArray(g?.groundingChunks) ? g.groundingChunks : [];
   for (const c of list) {
     const url = typeof c?.web?.uri === 'string' ? c.web.uri : (typeof c?.web?.url === 'string' ? c.web.url : '');
@@ -405,11 +597,11 @@ function groundingSources(chunk: RawChunk): { url: string; title?: string }[] {
  * 1490 token examples), NOT a field on the answer.
  */
 export function readAiStudioAnswer(file: unknown, chunksBefore: number): AiStudioAnswer {
-  const empty: AiStudioAnswer = { visibleText: '', reasoningText: '', tokenCount: 0, code: [], codeResults: [], webSources: [] };
+  const empty: AiStudioAnswer = { visibleText: '', reasoningText: '', tokenCount: 0, code: [], codeResults: [], webSources: [], grounding: [] };
   const raw = (file as any)?.chunkedPrompt?.chunks;
   if (!Array.isArray(raw)) return empty;
   const fresh = raw.slice(Math.max(0, chunksBefore)) as RawChunk[];
-  const out: AiStudioAnswer = { ...empty, code: [], codeResults: [], webSources: [] };
+  const out: AiStudioAnswer = { ...empty, code: [], codeResults: [], webSources: [], grounding: [] };
   for (const c of fresh) {
     if (c?.role !== 'model') continue;
     if (typeof c.tokenCount === 'number' && Number.isFinite(c.tokenCount)) out.tokenCount += c.tokenCount;
@@ -423,6 +615,8 @@ export function readAiStudioAnswer(file: unknown, chunksBefore: number): AiStudi
       });
     }
     for (const s of groundingSources(c)) if (!out.webSources.some((x) => x.url === s.url)) out.webSources.push(s);
+    // A thought chunk is not the answer the footnotes point into.
+    if (!c.isThought) { const gr = readAiStudioGrounding(c); if (gr) out.grounding.push(gr); }
     if (typeof c.text !== 'string' || !c.text) continue;
     if (c.isThought) out.reasoningText += c.text;
     else out.visibleText += c.text;

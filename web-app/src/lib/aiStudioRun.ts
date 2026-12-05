@@ -352,3 +352,32 @@ export async function runAiStudioOnce(opts: {
     for (const f of [inFile, outFile]) { try { await unlink(f); } catch { /* fine */ } }
   }
 }
+
+/**
+ * Ask each grounding redirect where it points, WITHOUT following it.
+ *
+ * Returns only the URLs that answered with an http(s) `Location`; anything
+ * else (timeout, non-3xx, odd scheme) is simply absent, and the caller keeps
+ * the redirect URL — a working-but-ugly link beats a dropped source. Requests
+ * go out together and each has its own short limit, so a slow redirect costs
+ * the turn at most `timeoutMs`, once, not per source.
+ *
+ * `fetchImpl` is injectable so the test never touches the network.
+ */
+export async function resolveGroundingRedirects(
+  urls: readonly string[],
+  isRedirect: (u: string) => boolean,
+  timeoutMs = 5000,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const wanted = [...new Set(urls.filter(isRedirect))];
+  await Promise.all(wanted.map(async (u) => {
+    try {
+      const r = await fetchImpl(u, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+      const loc = r.headers.get('location');
+      if (r.status >= 300 && r.status < 400 && loc && /^https?:\/\//i.test(loc)) out.set(u, loc);
+    } catch { /* stays unresolved */ }
+  }));
+  return out;
+}
