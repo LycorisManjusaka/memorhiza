@@ -467,7 +467,8 @@ export default function FamilyModelPicker({
           onChange={(e) => onModel(e.target.value)} keep={ks}
           className="w-full px-3 py-2 bg-background border border-border rounded-lg text-sm appearance-none cursor-pointer hover:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
         >
-          <option value="MiniMax-M3.1-Flash">MiniMax M3.1 Flash (newest — multimodal, 1M context)</option>
+          <option value="MiniMax-M4">MiniMax M4 (flagship — images, 1M context, thinking always on)</option>
+          <option value="MiniMax-M3.1-Flash">MiniMax M3.1 Flash (multimodal, 1M context)</option>
           <option value="MiniMax-M3">MiniMax M3 (flagship — multimodal, 1M context, agentic coding)</option>
           <option value="MiniMax-M2.7">MiniMax M2.7 (coding + reasoning, 200K context)</option>
         </ModelPriceSelect>

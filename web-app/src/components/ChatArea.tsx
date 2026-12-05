@@ -281,6 +281,7 @@ Cohere   | command-a-reasoning-08-2025  | on  | Command A Reasoning
 Cohere   | command-a-vision-07-2025     | off | Command A Vision (multimodal)
 
 # ── MiniMax — always-on reasoning, no toggle ───────────────────────
+MiniMax  | MiniMax-M4                   | on  | MiniMax M4
 MiniMax  | MiniMax-M3.1-Flash           | on  | MiniMax M3.1 Flash
 MiniMax  | MiniMax-M3                   | on  | MiniMax M3
 MiniMax  | MiniMax-M2.7                 | on  | MiniMax M2.7

@@ -607,6 +607,13 @@
     "output": 8.3
   },
   "_NOTE_minimax-m3.1-flash": "Added 2026-10-21. Prices are FIRST-PARTY, quoted verbatim from MiniMax's own launch page (minimax.io/blog/minimax-m31f): input '$0.15', cached input '$0.015', output '$0.60' per 1M. The same three figures appear across several independent write-ups, which is why this row is NOT marked a rough estimate like minimax-m3 below. MiniMax states one rate across the whole 1M window, so there is deliberately no longContext tier here — flat is the measured fact, not a missing field. Verified served by real inference the same day (HTTP 200, echoed model id MiniMax-M3.1-Flash).",
+  "_NOTE_minimax-m4": "Added 2026-12-05. FIRST-PARTY: platform.minimax.io/docs/guides/pricing-paygo lists MiniMax-M4 at input $0.80, cache read $0.05, output $3.10 per 1M, no long-context tier and no cache-write price. The OpenCode Go catalog read the same day carries the identical three figures. Verified served by real inference on both lanes (HTTP 200, tools, image).",
+  "minimax-m4": {
+    "input": 0.8,
+    "cachedInput": 0.05,
+    "cacheWrite": 0,
+    "output": 3.1
+  },
   "minimax-m3.1-flash": {
     "input": 0.15,
     "cachedInput": 0.015,

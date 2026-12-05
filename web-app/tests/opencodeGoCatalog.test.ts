@@ -22,8 +22,8 @@ const ROUTE = () => fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/r
 const PICKER = () => fs.readFileSync(path.join(process.cwd(), 'src/components/FamilyModelPicker.tsx'), 'utf8');
 
 test('the catalog is well formed and every id is unique', () => {
-  // 20 at the 2026-11-27 build-out; glm-5.4 joined 2026-12-04.
-  assert.equal(OPENCODE_GO_CATALOG.length, 21);
+  // 20 at the 2026-11-27 build-out; glm-5.4 joined 2026-12-04, minimax-m4 2026-12-05.
+  assert.equal(OPENCODE_GO_CATALOG.length, 22);
   const ids = OPENCODE_GO_CATALOG.map((m) => m.id);
   assert.equal(new Set(ids).size, ids.length);
   for (const m of OPENCODE_GO_CATALOG) {
@@ -48,7 +48,7 @@ test('lookup reads through the routing prefix, and an unknown id is undefined', 
 test('models are grouped by family, case-insensitively, and an unserved family is empty', () => {
   assert.deepEqual(openCodeGoModelsFor('Qwen').map((m) => m.id),
     ['qwen3.7-plus', 'qwen3.8-flash', 'qwen3.8-max', 'qwen4-max']);
-  assert.deepEqual(openCodeGoModelsFor('minimax').map((m) => m.id), ['minimax-m3', 'minimax-m3.1-flash']);
+  assert.deepEqual(openCodeGoModelsFor('minimax').map((m) => m.id), ['minimax-m3', 'minimax-m3.1-flash', 'minimax-m4']);
   assert.deepEqual(openCodeGoModelsFor('Cohere'), []);
   assert.deepEqual(openCodeGoModelsFor('Local'), []);
   assert.deepEqual(openCodeGoModelsFor(null), []);
@@ -138,6 +138,9 @@ test('vision on the Go lane follows the mirrored-image measurement, not the id s
   for (const id of ['minimax-m3', 'minimax-m3.1-flash']) {
     assert.equal(isVisionCapable(OPENCODE_PREFIX + id), false, id + ' failed the mirror and must stay bridged');
   }
+  // minimax-m4 passed the same mirror 4/4 on this lane (2026-12-05): the miss
+  // above belongs to those two models, not to the family or the lane.
+  assert.equal(isVisionCapable(OPENCODE_PREFIX + 'minimax-m4'), true);
   // Still true: text-only stays text-only through the tag.
   assert.equal(isVisionCapable('opencode/deepseek-v4-pro'), false);
   assert.equal(isVisionCapable('opencode/glm-5.3'), false);

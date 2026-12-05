@@ -198,6 +198,11 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   'MiniMax-M3.1-Flash',
   'MiniMax-M3',
   'MiniMax-M2.7',
+  // M4 measured 2026-12-05 on api.minimax.io/v1/chat/completions with the
+  // half-green mirror pair (which half is green, and its mirror): 4/4. NOT in
+  // VIDEO_CAPABLE_MODELS: no video part has been sent to it, and the OpenCode
+  // catalog lists only image/* for it (M3's entry lists four video types).
+  'MiniMax-M4',
 
   // ── OpenAI (ChatGPT / GPT-5 family) ──────────────────────────────────────────
   // GPT-5 models accept image input via the chat-completions API. Audio/video
@@ -290,6 +295,10 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   // this route, not of the model, and one run each is thin. Default-deny sends
   // their images through the eyes bridge, which works; do not add them here
   // without a measurement that passes the mirror.
+  //
+  // `minimax-m4` DID pass it on this lane (2026-12-05, probe_m4_mirror: 4/4,
+  // LEFT/RIGHT/LEFT/RIGHT), so the miss above is per model, not per family.
+  'minimax-m4',
 ]);
 
 /**

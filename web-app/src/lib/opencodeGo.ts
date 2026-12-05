@@ -104,6 +104,10 @@ export const OPENCODE_GO_CATALOG: readonly GoModel[] = [
   { id: 'mimo-v2.6-pro',       family: 'MiMo',     label: 'MiMo V2.6 Pro',        maxOutput: 131072 },
   { id: 'minimax-m3',          family: 'Minimax',  label: 'MiniMax M3',           maxOutput: 131072 },
   { id: 'minimax-m3.1-flash',  family: 'Minimax',  label: 'MiniMax M3.1 Flash',   maxOutput: 512000 },
+  // 2026-12-05 catalog: go 15 / go-plus 60 / go-teams 20 (33% off on go-plus,
+  // where m3 is 180 and m3.1-flash 80). Thinking cannot be switched off;
+  // Memorhiza sends MiniMax no thinking field, so it runs at its default (max).
+  { id: 'minimax-m4',          family: 'Minimax',  label: 'MiniMax M4',           maxOutput: 262144 },
   { id: 'qwen3.7-plus',        family: 'Qwen',     label: 'Qwen 3.7 Plus',        maxOutput: 65536 },
   { id: 'qwen3.8-flash',       family: 'Qwen',     label: 'Qwen 3.8 Flash',       maxOutput: 131072 },
   { id: 'qwen3.8-max',         family: 'Qwen',     label: 'Qwen 3.8 Max',         maxOutput: 131072 },
