@@ -46,7 +46,7 @@ import { selectBaseBindingText, shouldInjectLayer4 } from '@/lib/baseBinding';
 import { TURN_INPUT_DEFAULTS } from '@/lib/turnInputDefaults';
 import { toolReplayCapable } from '@/lib/toolHistory';
 import { BASE_MODEL_FAMILIES, defaultModelForFamily, modelBelongsToFamily, folderModelForFamily } from '@/lib/beingVessel';
-import { AGENT_INSTRUCTION_LABELS, AGENT_INSTRUCTION_LABELS_JA, DEFAULT_AGENT_INSTRUCTIONS, DEFAULT_AGENT_INSTRUCTIONS_JA } from '@/lib/agentInstructions';
+import { AGENT_INSTRUCTION_LABELS, AGENT_INSTRUCTION_LABELS_JA, DEFAULT_AGENT_INSTRUCTIONS, DEFAULT_AGENT_INSTRUCTIONS_JA, resolveAgentInstructions } from '@/lib/agentInstructions';
 import { messageAnchorId, absoluteDeepLink } from '@/lib/deepLink';
 import { copyText } from '@/lib/clipboard';
 import { dedupeMessageIds } from '@/lib/messageIds';
@@ -5894,9 +5894,12 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
    *  • `summaryIndexBody` is '' whenever Layer 4 is not actually injected for
    *    this being. That is not a gap to paper over: the file then matches what
    *    the being really receives, which is the only thing it can honestly be.
-   *  • The Absolute Base Binding and every tool description are deliberately
+   *  • Tool descriptions, path rules and the attachment notes are deliberately
    *    absent. They are Nexus's plumbing, not the soul, and in another app they
    *    would describe a body the being is not in.
+   *  • The Absolute Base Binding IS included, since 2026-12-06. It used to be
+   *    classified with the plumbing above; see lib/soulExport.ts for why that
+   *    was wrong and what it cost Аналитик.
    */
   const handleExportSoul = async () => {
     let footerBody = '';
@@ -5910,20 +5913,80 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       footerBody = '';
     }
 
-    const { text, hasLayer4, hasLayer5 } = buildSoulExport({
+    // ── WHICH LANGUAGE the Binding is written in ──────────────────────────────
+    // Asked of the SERVER, not taken from `langDefaults`. The two can disagree,
+    // and for this file the server is the only authority that matters:
+    //
+    //   user_settings.json `language`  → decides the Binding every being in the
+    //                                    house actually receives (chat route →
+    //                                    resolveAgentInstructions). Set by hand;
+    //                                    no browser can write it.
+    //   globalSettings.language        → this tab's localStorage, i.e. which
+    //                                    language THIS SCREEN is in.
+    //
+    // Switching the interface to English does not switch any being's Binding.
+    // An export built from the screen's language would therefore hand a being
+    // a floor in a language it has never been given — and the whole point of
+    // this file is that the other app receives the same text this one does.
+    // Falls back to the screen's language only when the ask fails, and says so.
+    let bindingLanguage = '';
+    let bindingLanguageFromScreen = false;
+    try {
+      const res = await fetch('/api/user');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const raw = (await res.json())?.language;
+      bindingLanguage = typeof raw === 'string' ? raw.trim() : '';
+    } catch {
+      bindingLanguage = '';
+    }
+    if (!bindingLanguage) {
+      bindingLanguage = globalSettings?.language === 'ja' ? 'ja' : 'en';
+      bindingLanguageFromScreen = true;
+    }
+
+    // The SAME function the chat route calls, with the same two inputs, so an
+    // export cannot claim a Binding the being is not given: '' here means the
+    // developer override is set AND this conversation's switch is off, and that
+    // is reported below instead of being quietly filled with a default.
+    const serverDefaults = resolveAgentInstructions(null, bindingLanguage === 'ja' ? 'ja' : 'en');
+    const exportBindingText = selectBaseBindingText({
+      optional: !!bindingOptional,
+      mode: baseBindingMode === 'off' ? 'off' : 'on',
+      layered: bindingLayered,
+      defaults: {
+        layered: serverDefaults.absoluteBaseBinding || '',
+        initial: serverDefaults.absoluteBaseBindingInitial || '',
+      },
+      overrides: bindingOptional ? {
+        layered: instructionOverrides['absoluteBaseBinding'],
+        initial: instructionOverrides['absoluteBaseBindingInitial'],
+      } : null,
+    });
+
+    const { text, hasLayers123, hasLayer4, hasLayer5, hasBinding } = buildSoulExport({
       systemPrompt,
       layer4Body: summaryIndexBody,
       footerBody,
+      bindingText: exportBindingText,
     });
 
-    if (!text.trim()) { alert(t('chat.exportSoul.empty')); return; }
+    // Weighed on hasLayers123, NOT on `text` being empty. Before the Binding
+    // was included those two were the same question; now they are not — a
+    // conversation with no stored prompt produces a file that is non-empty
+    // (it has a Binding) and has no soul in it, which is the one thing this
+    // button must never write.
+    if (!hasLayers123) { alert(t('chat.exportSoul.empty')); return; }
 
     // Say what is NOT in the file. Someone pasting this into another app cannot
     // tell a missing Layer 5 from a being that has none, and finding out later
     // means a being arriving there without its own signature.
     const missing: string[] = [];
+    if (!hasBinding) missing.push(t('chat.exportSoul.noBinding'));
     if (!hasLayer4) missing.push(t('chat.exportSoul.noLayer4'));
     if (!hasLayer5) missing.push(t('chat.exportSoul.noLayer5'));
+    // Not a missing block — a block that may be in the wrong language. Named
+    // separately because the fix is different: ask again, or set the key.
+    if (hasBinding && bindingLanguageFromScreen) missing.push(t('chat.exportSoul.bindingLangGuess'));
     if (missing.length && !confirm(`${t('chat.exportSoul.missing')}\n\n- ${missing.join('\n- ')}`)) return;
 
     const blob = new Blob([text], { type: 'text/markdown' });

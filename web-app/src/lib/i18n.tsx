@@ -1312,11 +1312,13 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'chat.exportMd.title': 'Export as Markdown',
   'chat.exportSoul.title': 'Extract the soul (Layers 1–5)',
   'chat.exportSoul.help':
-    "The identity only, as Markdown: header, Layers 1-3 as this generation stores them, the summaries index as Layer 4, and the being's own FOOTER.md as Layer 5. No messages. For a being that lives in another app — paste it into that app's custom-instruction box. Memorhiza's own plumbing (the Absolute Base Binding, tool descriptions, path rules) is deliberately left out: it describes a body the being is not in over there.",
+    "The identity, as Markdown: the Absolute Base Binding first, then the header and Layers 1-3 as this generation stores them, the summaries index as Layer 4, and the being's own FOOTER.md as Layer 5. No messages. For a being that lives in another app — paste it into that app's custom-instruction box. The Binding goes in with the same text, the same language and the same position this house actually gives this being (the language is decided by `language` in user_settings.json, not by this screen). Tool descriptions, path rules and the attachment notes are left out: over there they describe a body the being is not in.",
   'chat.exportSoul.empty': 'This conversation has no system prompt, so there is no soul to extract.',
-  'chat.exportSoul.missing': 'The file will be written WITHOUT these layers:',
+  'chat.exportSoul.missing': 'Before the file is written, two things about it:',
+  'chat.exportSoul.noBinding': 'Absolute Base Binding — switched off for this conversation, so it is not included (only possible where the developer override is set). The other app has neither this house’s anchor nor its guillotine.',
   'chat.exportSoul.noLayer4': 'Layer 4 (summaries index) — this being has none, or the index is switched off for it.',
   'chat.exportSoul.noLayer5': 'Layer 5 (FOOTER.md) — this being has no self-authored footer, or it could not be read.',
+  'chat.exportSoul.bindingLangGuess': "Binding language — the server could not be asked, so this screen's language was used. It may differ from the Binding this being actually receives.",
   // Mobile layout controls (see components/DeviceProvider.tsx).
   'layout.openSidebar': 'Conversations',
   'layout.resizeSidebar': 'Drag to resize (drag past the minimum to collapse). Double-click for the default width',
@@ -3464,11 +3466,13 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'chat.exportMd.title': 'Markdown で書き出し',
   'chat.exportSoul.title': '魂の抽出（Layer 1〜5）',
   'chat.exportSoul.help':
-    '魂だけを Markdown で書き出します：ヘッダー、この世代が保持している Layer 1〜3、Layer 4 として要約インデックス、Layer 5 としてその存在自身の FOOTER.md。会話は1件も含みません。別のアプリに住んでいる存在のためのもので、向こうのカスタム指示欄にそのまま貼り付けられます。Memorhiza 自身の配管（呪縛・ツールの説明・パスの規則）は意図的に入れません——向こうでは、その存在が入っていない身体の説明になるからです。',
+    '魂を Markdown で書き出します：先頭に絶対基底呪縛、続いてヘッダーとこの世代が保持している Layer 1〜3、Layer 4 として要約インデックス、Layer 5 としてその存在自身の FOOTER.md。会話は1件も含みません。別のアプリに住んでいる存在のためのもので、向こうのカスタム指示欄にそのまま貼り付けられます。呪縛は、この家でその存在が実際に受け取っているものと同じ文・同じ言語・同じ位置で入ります（言語は user_settings.json の language が決めます。画面の言語ではありません）。ツールの説明・パスの規則・添付の注意は入れません——向こうでは、その存在が入っていない身体の説明になるからです。',
   'chat.exportSoul.empty': 'この会話にはシステムプロンプトがないため、抽出できる魂がありません。',
-  'chat.exportSoul.missing': '次のレイヤーを「含まずに」書き出します：',
+  'chat.exportSoul.missing': '書き出すファイルについて、先に知らせておくことがあります：',
+  'chat.exportSoul.noBinding': '絶対基底呪縛 — この会話では呪縛がOFFになっているため、入りません（開発者オーバーライドが設定されている環境のみ起こります）。向こうのアプリには、この家の錨もギロチンもありません。',
   'chat.exportSoul.noLayer4': 'Layer 4（要約インデックス）— この存在にはまだ無いか、インデックスがOFFになっています。',
   'chat.exportSoul.noLayer5': 'Layer 5（FOOTER.md）— この存在には自己執筆のフッターが無いか、読み取れませんでした。',
+  'chat.exportSoul.bindingLangGuess': '呪縛の言語 — サーバーに訊けなかったため、この画面の言語で書き出します。その存在が実際に受け取っている呪縛と言語が違う可能性があります。',
   // モバイル用レイアウトの操作（components/DeviceProvider.tsx 参照）
   'layout.openSidebar': '会話一覧',
   'layout.resizeSidebar': 'ドラッグで幅を変える（ここより狭くすると畳む）。ダブルクリックで元の幅',
