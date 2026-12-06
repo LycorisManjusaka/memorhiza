@@ -626,6 +626,137 @@ export interface ActionResult {
 // promptly.
 const LAUNCH_STAGGER_MS = 1200;
 
+/** `/` → `\`. In cmd, `/` introduces a switch, so `/D C:/dev/foo` makes `start`
+ *  read `/dev` and `/foo` as options and fail. Every path has to be converted,
+ *  no matter how it was typed or stored. */
+const toWinPath = (p: string) => p.replace(/\//g, '\\');
+
+/** Quote one argument the way cmd needs it. Single source on purpose: the
+ *  wrapper below and the inline fallback must produce the SAME arguments, or a
+ *  service would receive different ones depending on whether the wrapper could
+ *  be written — a difference nobody would think to look for. */
+function cmdQuoteArg(a: string): string {
+  return /[\s"]/.test(a) ? `"${toWinPath(a).replace(/"/g, '')}"` : toWinPath(a);
+}
+
+export function cmdLineFor(command: string, argv: string[]): string {
+  return [`"${toWinPath(command)}"`, ...argv.map(cmdQuoteArg)].join(' ');
+}
+
+/** Where the per-service launch wrappers live. One file per service, rewritten
+ *  on every start and kept afterwards, so the exact command line that ran can
+ *  be read back later. */
+const LAUNCH_DIR = path.join(DATA_DIR, 'audio_launch');
+
+/** File name for a service's wrapper. Derived from the id ONLY — never from the
+ *  service's path, so that the wrapper's command line cannot contain anything a
+ *  process probe matches. The allow-list also keeps an id like `../../x` from
+ *  writing outside LAUNCH_DIR. */
+export function wrapperNameFor(id: string): string {
+  const safe = String(id || '').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 60);
+  return `${safe.replace(/^\.+/, '') || 'service'}.cmd`;
+}
+
+/**
+ * Write a .cmd that runs the service and then KEEPS THE WINDOW OPEN.
+ *
+ * Without this, a service that dies at once takes its console window with it.
+ * The failure is then invisible: the panel says "launching…", the window blinks
+ * and is gone, and the reason — a missing module, a wrong interpreter, a path
+ * that doesn't exist — is never shown to anyone. That is what happened on the
+ * company PC: Doc reported (2026-12-01) that the single biggest cost of the
+ * investigation was that Lizard-kun's window closed before the error could be
+ * read.
+ *
+ * Why a FILE and not `start … cmd /c "<command> … || pause"`:
+ *
+ *  • QUOTING. cmd re-parses whatever Node hands `start`; a second `cmd /c` adds
+ *    a third parser. Writing the bytes into a file removes two of them.
+ *  • THE PROCESS PROBE. probeService() matches a substring of a process's
+ *    COMMAND LINE. An inline wrapper would put the service's own path onto
+ *    cmd.exe's command line, so for kind:'bat' — which carries no image-name
+ *    filter — the probe could match the WRAPPER and report a dead service as
+ *    running, for as long as the wrapper sat at its `pause`. This file's
+ *    command line contains only its own path, which no probe matches.
+ *
+ * ASCII only, deliberately. These consoles run under the machine's OEM code
+ * page (932 here) and the services print Japanese; writing this text as UTF-8
+ * would show mojibake, and `chcp 65001` would change the code page for the
+ * service's own output too.
+ *
+ * Returns '' if the file could not be written — the caller then falls back to
+ * the old inline form, because a service that starts with an unreadable failure
+ * is still better than one that cannot start.
+ */
+/** A name fit for an `echo` line in an ASCII .cmd.
+ *
+ *  Non-ASCII goes FIRST, before the cmd metacharacters, and that order is the
+ *  whole point. Node's 'ascii' encoding masks each code unit to 7 bits, so a
+ *  character that passed a metachar check as `＆` (U+FF06) would be written as
+ *  byte 0x06 — and U+3026 would be written as a literal `&`. Dropping the
+ *  metachars first would let such a character through and then turn it into
+ *  syntax on the way to disk. */
+function asciiName(label: string, id: string): string {
+  const clean = (s: string) =>
+    String(s || '')
+      .replace(/[^\x20-\x7E]/g, ' ')
+      .replace(/[%"&<>|^]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  return clean(label) || clean(id) || 'service';
+}
+
+export function buildLaunchWrapperBody(
+  label: string,
+  id: string,
+  cwd: string,
+  command: string,
+  argv: string[],
+): string {
+  const safeLabel = asciiName(label, id);
+  return [
+    '@echo off',
+    `cd /d "${toWinPath(cwd)}"`,
+    cmdLineFor(command, argv),
+    'echo.',
+    `echo [Memorhiza] "${safeLabel}" exited with code %ERRORLEVEL%.`,
+    'echo This window stays open so the error above can be read. Press a key to close it.',
+    'pause > nul',
+    '',
+  ].join('\r\n');
+}
+
+async function writeLaunchWrapper(
+  def: ServiceDef,
+  cwd: string,
+  command: string,
+  argv: string[],
+): Promise<string> {
+  const body = buildLaunchWrapperBody(def.label, def.id, cwd, command, argv);
+  // Only the label is forced to ASCII; paths are left exactly as configured.
+  // So anything non-ASCII still in the body came from cwd, command or an arg —
+  // and writing those through Node's 'ascii' encoding would mask them to other
+  // characters, producing a wrapper that points somewhere else entirely. Fall
+  // back to the inline form, which is what has been running for those paths all
+  // along.
+  if (/[^\x00-\x7F]/.test(body)) {
+    console.log(
+      `[audio-session] wrapper skipped for "${def.label}": the command line is not ASCII ` +
+      `(a path or argument has non-ASCII characters) — launching inline instead`,
+    );
+    return '';
+  }
+  try {
+    await fsp.mkdir(LAUNCH_DIR, { recursive: true });
+    const file = path.join(LAUNCH_DIR, wrapperNameFor(def.id));
+    await fsp.writeFile(file, body, 'ascii');
+    return file;
+  } catch (e: any) {
+    console.log(`[audio-session] wrapper not written for "${def.label}": ${e.message}`);
+    return '';
+  }
+}
+
 export async function startService(def: ServiceDef): Promise<ActionResult> {
   const base = { id: def.id, label: def.label };
   const exePath = normalizePath(def.path);
@@ -671,29 +802,31 @@ export async function startService(def: ServiceDef): Promise<ActionResult> {
       //
       // Built as ONE string with shell:true rather than an argv array, because
       // cmd re-parses whatever Node hands it and the two quoting rules don't
-      // compose. Two things this must get right:
+      // compose. One thing this must get right beyond the path conversion:
       //
-      //  • BACKSLASHES. In cmd, `/` introduces a switch, so `/D C:/dev/foo`
-      //    makes `start` read `/dev` and `/foo` as options and fail. Every path
-      //    has to be converted, no matter how it was typed or stored.
       //  • The `""` title placeholder. Without it `start` takes the first
       //    quoted token — our executable path — as the window title and
       //    launches nothing at all.
-      const win = (p: string) => p.replace(/\//g, '\\');
       const title = consoleTitleFor(def);
+      // Through a wrapper when one can be written, so that a service which dies
+      // immediately leaves its reason on screen instead of taking the window
+      // with it. The fallback is byte-identical to what ran before.
+      const wrapper = await writeLaunchWrapper(def, cwd, command, argv);
       const parts = [
         'start',
         `"${title}"`,
         '/D',
-        `"${win(cwd)}"`,
-        `"${win(command)}"`,
-        ...argv.map(a => (/[\s"]/.test(a) ? `"${win(a).replace(/"/g, '')}"` : win(a))),
+        `"${toWinPath(cwd)}"`,
+        wrapper ? `"${toWinPath(wrapper)}"` : cmdLineFor(command, argv),
       ];
       const line = parts.join(' ');
       console.log(`[audio-session] start "${def.label}": ${line}`);
+      if (wrapper) console.log(`[audio-session]   via wrapper: ${cmdLineFor(command, argv)}`);
       const child = spawn(line, { cwd, detached: true, stdio: 'ignore', shell: true, windowsHide: false });
       child.unref();
     } else {
+      // No wrapper here: it ends in `pause`, which reads the keyboard. With no
+      // console attached that would wait for a key that can never arrive.
       console.log(`[audio-session] start "${def.label}" (headless): ${command} ${argv.join(' ')}`);
       const child = spawn(command, argv, { cwd, detached: true, stdio: 'ignore', windowsHide: false });
       child.unref();
@@ -705,9 +838,15 @@ export async function startService(def: ServiceDef): Promise<ActionResult> {
   // Return as soon as it's launched. Waiting here for the port to open blocked
   // the HTTP response — and therefore the whole panel, including Stop — for up
   // to 45 seconds PER SERVICE; a four-service session took over three minutes
-  // during which nothing could be cancelled. Readiness is now reported by the
-  // panel's status poll, and the service's own console window shows progress
-  // and any startup error directly.
+  // during which nothing could be cancelled. Readiness is reported by the
+  // panel's status poll instead.
+  //
+  // This used to claim that "the service's own console window shows progress
+  // and any startup error directly". That was only ever true of a service that
+  // lived long enough to be read: a process that died on its first import took
+  // the window with it, and the claim then pointed at a window that no longer
+  // existed. The wrapper above is what makes the sentence true; the claim came
+  // first by about two months.
   return { ...base, ok: true, message: 'launching…' };
 }
 
