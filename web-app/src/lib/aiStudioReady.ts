@@ -26,7 +26,7 @@
 
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
-import { aiStudioEngineDir, aiStudioEngineScript, aiStudioPython, aiStudioSpawnEnv, aiStudioBrowserHolder, adoptLegacyAiStudioState } from './aiStudioRun';
+import { aiStudioEngineDir, aiStudioEngineScript, aiStudioPython, aiStudioSpawnEnv, aiStudioBrowserHolder, adoptLegacyAiStudioState, ensureAiStudioLauncherBats } from './aiStudioRun';
 
 export type AiStudioReadiness = {
   /** Every condition this check can see is met. */
@@ -72,6 +72,11 @@ async function probe(dataDir: string): Promise<AiStudioReadiness> {
   // missing exe reports through an 'error' event whose text is an ENOENT path,
   // which reads like a crash rather than like "press the log-in button".
   try { await stat(aiStudioPython(dataDir)); } catch { return { ok: false, notSetUp: true }; }
+  // Set up = the two hand-run .bat files belong next to the profile, and they
+  // carry this install's absolute paths, so they are refreshed here rather than
+  // written once: the engine folder moved on 2026-12-05 and a one-shot copy
+  // would now point at where it used to be. Writes only when the bytes differ.
+  await ensureAiStudioLauncherBats(dataDir);
   return new Promise<AiStudioReadiness>((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {

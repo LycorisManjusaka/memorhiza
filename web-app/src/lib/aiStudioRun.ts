@@ -76,6 +76,153 @@ export function aiStudioSpawnEnv(dataDir: string): NodeJS.ProcessEnv {
   return { ...process.env, AISTUDIO_STATE_DIR: aiStudioStateDir(dataDir), PYTHONIOENCODING: 'utf-8' };
 }
 
+/**
+ * Is this server running where a browser window could be shown at all?
+ *
+ * 2026-12-06: パイロット家 is now started at boot by a scheduled task that runs
+ * as her with nobody logged on, i.e. in Windows session 0. The log-in button
+ * there did nothing visible for 15 minutes and then reported success — because
+ * `--login` opens a window and waits for a human to CLOSE it
+ * (page.wait_for_event("close", timeout=15min)), and a window on session 0's
+ * isolated desktop is invisible to every logged-on account. Nobody can close
+ * what nobody can see.
+ *
+ * NOT GUESSED FROM THE PROCESS: SESSIONNAME is "Console" in an interactive
+ * session (measured here) but what it holds in session 0 is something I have no
+ * way to measure from an interactive one, and a guard built on an unmeasured
+ * assumption would refuse the button for people who could use it. So the
+ * launcher that KNOWS — start_pilot_house.ps1 reads its own session id and
+ * writes it to its log — passes the fact down in the environment. The thing
+ * that knows tells the thing that needs to know.
+ *
+ * Read at server start like every env var, which is correct here: a server
+ * cannot move between sessions while it runs.
+ */
+export function aiStudioNoDesktop(env: Record<string, string | undefined> = process.env): boolean {
+  const v = String(env.MEMORHIZA_NO_DESKTOP ?? '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes';
+}
+
+/** The two .bat files written next to the profile, and their contents. */
+export const AISTUDIO_LOGIN_BAT = 'aistudio_login.bat';
+export const AISTUDIO_RESET_BAT = 'aistudio_reset.bat';
+
+/**
+ * The hand-run equivalents of the two buttons (2026-12-06, トカゲくん).
+ *
+ * WHY THEY EXIST: the buttons live in a server, and the one install that most
+ * needs them is a server with no desktop. These run from the desktop of
+ * whoever owns the profile, with the server down if need be.
+ *
+ * WHY GENERATED AND NOT SHIPPED: they hold three absolute paths of THIS
+ * install, and the engine moved folders once already (2026-12-05) — a shipped
+ * .bat would have been a signpost pointing at where the engine used to be.
+ * ensureAiStudioLauncherBats rewrites them whenever the contents would differ,
+ * so they follow the engine. Pure so the contents can be fixed by a test.
+ *
+ * `set /p` with default N is deliberate: a being running this from a tool gets
+ * EOF, which keeps the default and deletes nothing (the UPDATE.bat property).
+ */
+export function aiStudioLauncherBats(paths: {
+  python: string; script: string; engineDir: string; stateDir: string; profileDir: string;
+}): { login: string; reset: string } {
+  // ⚠ WHICH install wrote this is part of the file, because on this machine
+  // 3000 and 3001 share one local_data through a junction: whichever server
+  // last ran its readiness probe owns these two files, and its engine path is
+  // the one here. Both are the same code on main, and --login only touches the
+  // profile through AISTUDIO_STATE_DIR, so either works — but a path reading
+  // "memorhiza-test" with no explanation is a signpost claiming the house's
+  // engine lives in the test tree. Naming the writer says what it actually is.
+  const head = [
+    '@echo off',
+    'REM ---------------------------------------------------------------',
+    'REM  Written by Memorhiza. Do not edit: it is rewritten whenever the',
+    'REM  paths below change. Same thing as the button in',
+    'REM  Preferences -> API Keys -> Google AI Studio.',
+    `REM  Written by the install at ${paths.engineDir.replace(/[\\/]web-app[\\/]tools[\\/]aistudio_web$/i, '')}`,
+    'REM  (installs that share one local_data share this file: the last one to',
+    'REM   look at its settings window wins. They run the same engine.)',
+    'REM ---------------------------------------------------------------',
+  ].join('\r\n');
+  const login = [
+    head,
+    'setlocal',
+    'REM The state paths come from where this file is, not from a literal: this',
+    'REM file lives IN the state folder. It survives the folder being moved or',
+    'REM renamed, and it works when the path holds non-ASCII characters - cmd',
+    'REM reads a .bat in the console codepage, so a literal path written as',
+    'REM UTF-8 would arrive as mojibake and "not found".',
+    'set "STATE=%~dp0"',
+    'set "AISTUDIO_STATE_DIR=%STATE:~0,-1%"',
+    'set "PY=%~dp0venv\\Scripts\\python.exe"',
+    'set "PYTHONIOENCODING=utf-8"',
+    'if not exist "%PY%" (',
+    '  echo This PC is not set up yet: no Python environment.',
+    '  echo Press the log-in button once in Preferences -^> API Keys, from a Memorhiza that has a desktop.',
+    '  pause',
+    '  exit /b 1',
+    ')',
+    'echo Opening a browser window. Sign in to Google, then CLOSE the window.',
+    `cd /d "${paths.engineDir}"`,
+    `"%PY%" "${paths.script}" --login`,
+    'echo.',
+    'echo Window closed. Whether the sign-in succeeded shows on the next turn.',
+    'pause',
+    '',
+  ].join('\r\n');
+  const reset = [
+    head,
+    'setlocal',
+    'REM Derived from where this file is (see aistudio_login.bat).',
+    'set "PROFILE=%~dp0profile"',
+    'echo This deletes the AI Studio browser profile = signs out of Google here.',
+    'echo   %PROFILE%',
+    'echo Close any AI Studio browser window first, and make sure no turn is using this route.',
+    'echo.',
+    'set "ANS=N"',
+    'set /p "ANS=Delete it? [y/N] "',
+    'if /i not "%ANS%"=="y" (',
+    '  echo Nothing was deleted.',
+    '  pause',
+    '  exit /b 0',
+    ')',
+    'if exist "%PROFILE%" rmdir /s /q "%PROFILE%"',
+    'if exist "%PROFILE%" (',
+    '  echo FAILED: some files are still in use. Close the browser and the servers, then run this again.',
+    ') else (',
+    '  echo Deleted. Run aistudio_login.bat to sign in again.',
+    ')',
+    'pause',
+    '',
+  ].join('\r\n');
+  return { login, reset };
+}
+
+/**
+ * Write the two .bat files if they are missing or stale. Never throws: it is
+ * called from a read path (the readiness probe), and a folder that cannot be
+ * written must not take the route off the screen.
+ */
+export async function ensureAiStudioLauncherBats(dataDir: string): Promise<void> {
+  try {
+    const state = aiStudioStateDir(dataDir);
+    const want = aiStudioLauncherBats({
+      python: aiStudioPython(dataDir),
+      script: aiStudioEngineScript(),
+      engineDir: aiStudioEngineDir(),
+      stateDir: state,
+      profileDir: aiStudioProfileDir(dataDir),
+    });
+    await mkdir(state, { recursive: true });
+    for (const [name, body] of [[AISTUDIO_LOGIN_BAT, want.login], [AISTUDIO_RESET_BAT, want.reset]] as const) {
+      const file = path.join(state, name);
+      let current: string | null = null;
+      try { current = await readFile(file, 'utf-8'); } catch { /* missing */ }
+      if (current !== body) await writeFile(file, body, 'utf-8');
+    }
+  } catch { /* a convenience; the buttons are the primary route */ }
+}
+
 async function exists(p: string): Promise<boolean> {
   try { await stat(p); return true; } catch { return false; }
 }
@@ -150,14 +297,20 @@ export async function stageAiStudioMedia(
   media: readonly { mimeType?: string; base64Data?: string; name?: string }[],
 ): Promise<{ staged: { path: string; mimeType: string; name: string; sha256: string }[]; cleanup: () => Promise<void> }> {
   const dir = path.join(workDir(dataDir), 'media');
-  await mkdir(dir, { recursive: true });
   const staged: { path: string; mimeType: string; name: string; sha256: string }[] = [];
   const written: string[] = [];
+  // mkdir only when there is a byte to write. It used to run before the loop,
+  // so EVERY turn on this route left an empty local_data/aistudio/media behind,
+  // including the overwhelming majority that carry no attachment at all — the
+  // cleanup below deletes the files it wrote and never the folder, so the folder
+  // came back the moment it was deleted (reported 2026-12-06, トカゲくん).
+  let made = false;
   for (const m of media) {
     if (!m || typeof m.base64Data !== 'string' || !m.base64Data) continue;
     let buf: Buffer;
     try { buf = Buffer.from(m.base64Data, 'base64'); } catch { continue; }
     if (!buf.length) continue;
+    if (!made) { await mkdir(dir, { recursive: true }); made = true; }
     const sha = createHash('sha256').update(buf).digest('hex');
     // Name it after the content, keeping the original extension: Drive decides
     // the MIME from the extension, and a content-addressed name means two turns

@@ -21,6 +21,7 @@ import { useT, Tx } from '@/lib/i18n';
 type Status = {
   engine: boolean; venv: boolean; profile: boolean; drive: boolean; template: boolean;
   driveDir?: string; ready: boolean; probeError?: string;
+  noDesktop?: boolean; stateDir?: string;
   job: { phase: string; tail: string[]; error?: string };
   clearError?: string;
 };
@@ -76,10 +77,21 @@ export default function AiStudioSetupPanel() {
       <label className="text-xs font-medium text-muted-foreground mb-1 block">{t('settings.aistudio.heading')}</label>
       <div className="text-[10px] text-muted-foreground leading-relaxed mb-2"><Tx k="settings.aistudio.intro" /></div>
 
+      {/* A server with no desktop cannot show the log-in window at all, so the
+          button is taken away rather than left to fail: the .bat below is the
+          only way in from here. Clear still works — deleting a folder needs no
+          window. */}
+      {st?.noDesktop && (
+        <p className="text-[10px] text-amber-500 leading-relaxed mb-2">
+          {t('settings.aistudio.noDesktop')}
+          {st.stateDir ? <code className="ml-1 px-1 py-0.5 rounded bg-input text-foreground break-all">{st.stateDir}\aistudio_login.bat</code> : null}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <button
           type="button"
-          disabled={busy || running}
+          disabled={busy || running || !!st?.noDesktop}
           onClick={() => post('login')}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs"
         >
@@ -136,6 +148,12 @@ export default function AiStudioSetupPanel() {
       {st?.drive && st.driveDir && (
         <p className="text-[10px] text-muted-foreground leading-relaxed mb-2 break-all">
           {t('settings.aistudio.driveDir')} <code className="px-1 py-0.5 rounded bg-input text-foreground">{st.driveDir}</code>
+        </p>
+      )}
+
+      {st?.venv && st.stateDir && (
+        <p className="text-[10px] text-muted-foreground leading-relaxed mb-2 break-all">
+          {t('settings.aistudio.batHelp')} <code className="px-1 py-0.5 rounded bg-input text-foreground">{st.stateDir}</code>
         </p>
       )}
 

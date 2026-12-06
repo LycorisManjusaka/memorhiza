@@ -17,7 +17,7 @@
 import { NextResponse } from 'next/server';
 import { stat } from 'node:fs/promises';
 import { DATA_DIR } from '@/lib/beingPaths';
-import { aiStudioEngineScript, aiStudioProfileDir, aiStudioPython } from '@/lib/aiStudioRun';
+import { aiStudioEngineScript, aiStudioNoDesktop, aiStudioProfileDir, aiStudioPython, aiStudioStateDir } from '@/lib/aiStudioRun';
 import { aiStudioReadiness, forgetAiStudioReadiness } from '@/lib/aiStudioReady';
 import { aiStudioSetupJob, clearAiStudioProfile, startAiStudioLogin } from '@/lib/aiStudioSetup';
 
@@ -41,6 +41,12 @@ async function status() {
     driveDir: r?.drive ? r.driveDir : undefined,
     ready: !!r?.ok,
     probeError: r?.error,
+    // This server has no desktop (started at boot by a scheduled task with
+    // nobody logged on): the log-in window cannot be shown here, so the panel
+    // says so up front instead of letting the button hang for 15 minutes.
+    noDesktop: aiStudioNoDesktop(),
+    // Where the two hand-run .bat files are. A local folder path, like driveDir.
+    stateDir: aiStudioStateDir(DATA_DIR),
     job: aiStudioSetupJob(),
   };
 }

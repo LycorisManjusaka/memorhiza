@@ -24,8 +24,8 @@ import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   acquireAiStudioBrowser, adoptLegacyAiStudioState, aiStudioBrowserHolder,
-  aiStudioEngineDir, aiStudioEngineScript, aiStudioProfileDir, aiStudioPython,
-  aiStudioSpawnEnv, aiStudioStateDir,
+  aiStudioEngineDir, aiStudioEngineScript, aiStudioNoDesktop, aiStudioProfileDir,
+  aiStudioPython, aiStudioSpawnEnv, aiStudioStateDir, ensureAiStudioLauncherBats,
 } from './aiStudioRun';
 import { forgetAiStudioReadiness } from './aiStudioReady';
 
@@ -93,6 +93,23 @@ async function systemPython(): Promise<string[] | null> {
 export function startAiStudioLogin(dataDir: string): AiStudioSetupJob {
   const cur = aiStudioSetupJob();
   if (aiStudioSetupRunning(cur.phase)) return cur;
+  // No desktop = the log-in window cannot be shown OR closed, and `--login`
+  // waits 15 minutes for a close event before exiting 0 — so pressing the
+  // button there used to mean a quarter of an hour of "setting up" followed by
+  // a report of success that had seen nothing (パイロット家, 2026-12-06). Refuse
+  // in one step instead, and name the file that does work from a desktop.
+  if (aiStudioNoDesktop()) {
+    // Make sure the file this refusal names actually exists. The readiness
+    // probe writes it too, but this is the moment someone needs it, and a
+    // message pointing at a file that is not there is the worst of both.
+    void ensureAiStudioLauncherBats(dataDir);
+    const job: AiStudioSetupJob = {
+      phase: 'error', tail: [], startedAt: Date.now(),
+      error: `this Memorhiza is running in a session with no desktop, so the log-in window cannot be opened here. Log in from the desktop of the Windows account that owns the profile, by running ${path.join(aiStudioStateDir(dataDir), 'aistudio_login.bat')}`,
+    };
+    G.__aiStudioSetupJob = job;
+    return job;
+  }
   const job: AiStudioSetupJob = { phase: 'venv', tail: [], startedAt: Date.now() };
   G.__aiStudioSetupJob = job;
   const say = (l: string) => { job.tail.push(l); if (job.tail.length > 12) job.tail.splice(0, job.tail.length - 12); };
