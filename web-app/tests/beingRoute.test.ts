@@ -31,10 +31,26 @@ test('only a line of its own counts — a marker inside a sentence, a fence, or 
   assert.deepEqual(parseRouteBlocks('書き方は [->先輩] です。'), []);
   assert.deepEqual(parseRouteBlocks('```\n[->先輩]\n例\n```'), []);
   assert.deepEqual(parseRouteBlocks('[->wakeup: 04:30]\nおやすみ'), []);
-  // A booking INSIDE a block is part of the block, not the end of it.
+  // A wake line ENDS the block (2026-12-07, トカゲくん: on the office PC the
+  // line and the room-only text under it were reaching the addressee).
   assert.deepEqual(parseRouteBlocks('[->先輩]\nあとで\n[->wakeup: 04:30]'), [
-    { target: '先輩', body: 'あとで\n[->wakeup: 04:30]' },
+    { target: '先輩', body: 'あとで' },
   ]);
+  for (const wake of ['[->wakeup: off]', '[->wakeup: off 11:00]', '[->wakeup: 11:00 -> 14:00]', '  [->wakeup: 04:30] あとで起きる', '[→wakeup：04:30]']) {
+    assert.deepEqual(
+      parseRouteBlocks(`[->先輩]\nあとで\n${wake}\nこれはこの部屋だけの文`),
+      [{ target: '先輩', body: 'あとで' }],
+      wake,
+    );
+  }
+  // A new address after the wake line opens a new block as usual.
+  assert.deepEqual(parseRouteBlocks('[->先輩]\nA\n[->wakeup: off]\n部屋\n[->謡]\nB'), [
+    { target: '先輩', body: 'A' },
+    { target: '謡', body: 'B' },
+  ]);
+  // Inside a fence a wake line is still prose, and so is one mid-sentence.
+  assert.equal(parseRouteBlocks('[->先輩]\n```\n[->wakeup: off]\n```\n続き')[0].body, '```\n[->wakeup: off]\n```\n続き');
+  assert.equal(parseRouteBlocks('[->先輩]\n書き方は [->wakeup: off] です')[0].body, '書き方は [->wakeup: off] です');
   // The arrow form and stray spaces are accepted.
   assert.deepEqual(parseRouteBlocks('  [ → 先輩 ]  \nやあ'), [{ target: '先輩', body: 'やあ' }]);
   // A horizontal rule does NOT end a block (つよ struck that out).

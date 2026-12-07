@@ -15,6 +15,8 @@
 //   · The block ends at the next `[->…]` line. A marker naming something that
 //     is not a being with a room here ends the block and sends nothing —
 //     `[->here]` / `[->ここ]` are the spelled-out form of that (つよ).
+//   · A wake line (`[->wakeup: …]`) ends the block too and sends nothing
+//     (2026-12-07; it used to be carried inside the block).
 //   · NOT `---`: beings use horizontal rules as ordinary prose.
 //   · An ability, not a behaviour (つよ): always available while its checkbox
 //     is on, in every kind of turn.
@@ -29,8 +31,24 @@ import { isLocalFileRef, mediaKindOf, decodeMarkdownPath, baseNameOf, type Media
 /** A line that is nothing but `[->target]`. `→` is accepted for `->`. */
 const MARKER_RE = /^[ \t]*\[[ \t]*(?:->|→)[ \t]*([^\]\r\n]+?)[ \t]*\][ \t]*$/;
 const FENCE_RE = /^[ \t]*(```|~~~)/;
-/** `[->wakeup: HH:MM]` is the wake booking (lib/wakeSchedule.ts), not an address. */
-const WAKEUP_RE = /^wakeup[ \t]*[:：]/i;
+/**
+ * A wake line (`[->wakeup: HH:MM]`, `[->wakeup: off]`, `[->wakeup: A -> B]` —
+ * lib/wakeSelfOps.ts) is not an address, and it ENDS the block above it.
+ *
+ * Until 2026-12-07 it was kept as part of the block ("a booking inside a block
+ * is part of the block"). Reported by トカゲくん from the office PC: beings
+ * close a reply with their wake line, so the line — and everything they wrote
+ * under it for their own room — travelled to whoever the last `[->name]` was.
+ * A wake line is addressed to Memorhiza; nothing under it belongs to the being
+ * above it.
+ *
+ * Deliberately the same shape as wakeSelfOps' LINE (start of line, text may
+ * follow the bracket): whatever the wake reader acts on must end the block,
+ * or the two readers disagree about one line. The `→` / full-width-colon
+ * spellings are not bookings, but they are plainly meant as one, so they end
+ * the block too.
+ */
+const WAKE_LINE_RE = /^[ \t]*\[[ \t]*(?:->|→)\s*wakeup\s*[:：][^\]\r\n]*\]/i;
 
 /** The spelled-out "back to this room". つよ's two words; anything unroutable also ends a block. */
 const HERE_WORDS = new Set(['here', 'ここ']);
@@ -67,8 +85,14 @@ export function parseRouteBlocks(text: string): RouteBlock[] {
       continue;
     }
     if (!fence) {
+      if (WAKE_LINE_RE.test(line)) {
+        // Ends the block and addresses nobody: what follows stays in this room.
+        close();
+        cur = null;
+        continue;
+      }
       const m = MARKER_RE.exec(line);
-      if (m && !WAKEUP_RE.test(m[1])) {
+      if (m) {
         close();
         cur = { target: m[1].trim(), lines: [] };
         continue;
