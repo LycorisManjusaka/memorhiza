@@ -10,6 +10,7 @@ import remarkBreaks from 'remark-breaks';
 import { remarkNoIndentedCode } from '@/lib/remarkNoIndentedCode';
 import { stripLeadingTimestamps, stripAllTimestamps, isOnlyTimestamps } from '@/lib/timestampStrip';
 import { messageCost, resolvePrice } from '@/lib/modelPricing';
+import { costGlyph } from '@/lib/costGlyph';
 import { applyOutputFilter } from '@/lib/outputFilter';
 import { useServerSpeechKey, serverSpeechMode, serverSpeechAction } from '@/lib/serverSpeechClient';
 import { attachmentSrc } from '@/lib/attachmentUrl';
@@ -1658,7 +1659,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
             <ClickTip
               className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-mono cursor-pointer"
               text={cost.breakdown}
-            >$</ClickTip>
+            >{costGlyph(msg.cacheUsage)}</ClickTip>
           );
         })()}
         {/* Copy a link straight to this message: /c/<folder>/<convoId>/m/<id>.
