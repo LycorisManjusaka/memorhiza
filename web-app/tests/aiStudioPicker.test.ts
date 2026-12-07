@@ -161,7 +161,9 @@ test('an envelope matches by exact name, never by prefix', () => {
 
 test('the turn creates the being\'s conversation file and says so', () => {
   const route = read('src/app/api/chat/route.ts');
-  const branch = route.slice(route.indexOf('if (useAiStudio) {'), route.indexOf('if (useAiStudio) {') + 9000);
+  // The window grew on 2026-12-08: the live-session plan now sits between the
+  // lock and the envelope. The order asserted below is unchanged.
+  const branch = route.slice(route.indexOf('if (useAiStudio) {'), route.indexOf('if (useAiStudio) {') + 18000);
   // Inside the lock (it drives the same one browser) and before the Run.
   // Matched WITH the awaited call shape, not on the bare name: a break-check
   // that replaced the call with `ensureAiStudioEnvelopeX(...)` behind a stub

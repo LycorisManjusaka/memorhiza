@@ -378,7 +378,8 @@ import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
-import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects } from '@/lib/aiStudioRun';
+import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
+import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
@@ -7244,6 +7245,81 @@ export async function POST(req: Request) {
               // upstream by attachmentVisibility, so anything that went to the
               // eyes/ears bridge is a description in `content` by now and is
               // not here to send twice.
+              const being = String(folderName || '');
+              // ── live session (lib/aiStudioLive.ts) ─────────────────────────
+              // Audio session ON: the tab stays open after the turn and the
+              // next message is typed into it instead of rebuilding the whole
+              // conversation. The plan only reads ids and roles; a wrong guess
+              // costs nothing, because the engine refuses an append it cannot
+              // vouch for (needRebuild) before anything is sent.
+              const liveWanted = audioSession === true && !!convoId && !!being;
+              const rawMsgs: any[] = Array.isArray(messages) ? messages : [];
+              // processedMessages is index-aligned with `messages` unless a
+              // continuation / hand-off note was pushed onto it; those turns
+              // rebuild.
+              const aligned = (processedMessages as any[]).length === rawMsgs.length;
+              const settingsKey = aiStudioSettingsKey({
+                model: specificModel,
+                thinkingLevel: modelParams.thinkingLevel,
+                temperature: modelParams.temperature,
+                topP: modelParams.topP,
+                topK: modelParams.topK,
+                search: !!modelParams.enableWebSearch,
+                codeExecution: !!toolUseEnabled,
+                hasMedia: (processedMessages as any[]).some((m) => Array.isArray(m?.mediaFiles) && m.mediaFiles.length > 0),
+              });
+
+              release = await acquireAiStudioBrowser(MEMORHIZA_DATA_DIR, String(folderName || '?'), {
+                signal: turnAbort.signal,
+                onWait: (heldBy, seconds) => {
+                  try {
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `Google AI Studio のブラウザを ${heldBy} が使っています（${seconds}秒待機中）。窓もページも1つしか無いので、順番に走ります。`
+                      : `${heldBy} is using the Google AI Studio browser (waiting ${seconds}s). There is one window and one page, so turns take it in order.` });
+                  } catch { /* client gone */ }
+                },
+              });
+
+              let plan: AiStudioLivePlan = { mode: 'rebuild', reason: 'not-live' };
+              if (liveWanted && aligned) {
+                plan = planAiStudioLiveTurn(await readAiStudioLiveSession(MEMORHIZA_DATA_DIR, being), {
+                  convoId: String(convoId), settingsKey, messages: rawMsgs,
+                });
+              } else if (!liveWanted) {
+                // The check came off (or this is not an audio session): close
+                // whatever tab is still being held for this being.
+                await endAiStudioLive(MEMORHIZA_DATA_DIR, being);
+              }
+
+              let res: (AiStudioRunOutcome & { kept?: boolean; needRebuild?: boolean }) | null = null;
+              let appended = false;
+              if (plan.mode === 'append') {
+                const fresh = (processedMessages as any[]).slice(plan.from);
+                const paths: string[] = [];
+                for (const m of fresh) {
+                  const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || []);
+                  if (staged.length) mediaCleanups.push(cleanup);
+                  for (const st of staged) paths.push(st.path);
+                }
+                const r = await appendAiStudioLive({
+                  dataDir: MEMORHIZA_DATA_DIR,
+                  conversationName: being,
+                  text: aiStudioAppendText(fresh.map((m) => m.content)),
+                  attach: paths,
+                  signal: turnAbort.signal,
+                });
+                for (const l of r.log) console.log(`[aistudio] ${l}`);
+                if (r.needRebuild) {
+                  console.log(`[aistudio] live append refused (${r.error || '?'}) — rebuilding`);
+                } else {
+                  res = r;
+                  appended = true;
+                }
+              } else if (liveWanted) {
+                console.log(`[aistudio] live session: rebuilding (${plan.reason})`);
+              }
+
+              if (!res) {
               const aiStudioMessages: any[] = [];
               for (const m of processedMessages as any[]) {
                 const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || []);
@@ -7295,18 +7371,6 @@ export async function POST(req: Request) {
                 controller.close();
                 return;
               }
-              const chunksBefore = (file.chunkedPrompt.chunks as unknown[]).length;
-
-              release = await acquireAiStudioBrowser(MEMORHIZA_DATA_DIR, String(folderName || '?'), {
-                signal: turnAbort.signal,
-                onWait: (heldBy, seconds) => {
-                  try {
-                    enqueue({ type: 'notice', content: noticeJa
-                      ? `Google AI Studio のブラウザを ${heldBy} が使っています（${seconds}秒待機中）。窓もページも1つしか無いので、順番に走ります。`
-                      : `${heldBy} is using the Google AI Studio browser (waiting ${seconds}s). There is one window and one page, so turns take it in order.` });
-                  } catch { /* client gone */ }
-                },
-              });
 
               // The being's conversation file, cloned from `_template` the
               // first time. Inside the lock because it drives the same one
@@ -7332,7 +7396,17 @@ export async function POST(req: Request) {
                   : `Created a Google AI Studio conversation file for ${folderName} (a copy of the _template).` });
               }
 
-              const res = await runAiStudioOnce({
+              // A live session needs a browser that outlives this turn, so the
+              // long-lived engine is started first. If it will not start the
+              // turn still runs the old way; only the speed-up is lost.
+              let keep = false;
+              if (liveWanted) {
+                const up = await startAiStudioServer(MEMORHIZA_DATA_DIR);
+                keep = up.ok;
+                if (!up.ok) console.warn(`[aistudio] live session unavailable: ${up.error}`);
+              }
+
+              res = await runAiStudioOnce({
                 dataDir: MEMORHIZA_DATA_DIR,
                 conversationName: String(folderName || ''),
                 file,
@@ -7342,9 +7416,31 @@ export async function POST(req: Request) {
                 // 2026-12-04). Waiting is free — Run is not pressed until the
                 // page shows the prompt — so the first turn gets more room.
                 boxWaitSec: env.created ? 420 : undefined,
+                keep,
                 signal: turnAbort.signal,
               });
               for (const l of res.log) console.log(`[aistudio] ${l}`);
+              if (res.ok && res.kept) {
+                enqueue({ type: 'notice', content: noticeJa
+                  ? 'オーディオセッション中なので、Google AI Studio のブラウザを開いたままにしています。次のメッセージからは、会話を作り直さずに、開いているページへ足します（オーディオセッションを切るか、次の会話へ移ると閉じます）。そのあいだ、会話ログの編集・削除・添付の表示切り替えは、開いているページには反映されません。'
+                  : 'Audio session is on, so the Google AI Studio browser is being kept open. From the next message on, the conversation is not rebuilt: the message is added to the open page (it closes when the audio session is turned off or the conversation moves on). Until then, edits, deletions and attachment visibility changes in the conversation log do not reach the open page.' });
+              }
+              }
+
+              // Remember (or forget) the open tab. Only a turn that provably
+              // left a good tab behind is recorded; anything else closes it,
+              // so the next turn rebuilds instead of appending to the unknown.
+              if (liveWanted) {
+                const lastId = rawMsgs.length ? rawMsgs[rawMsgs.length - 1]?.id : undefined;
+                if (res.ok && (appended || res.kept) && aligned && typeof lastId === 'string' && lastId) {
+                  await writeAiStudioLiveSession(MEMORHIZA_DATA_DIR, being, {
+                    convoId: String(convoId), settingsKey, lastSentId: lastId, at: Date.now(),
+                  });
+                } else {
+                  await endAiStudioLive(MEMORHIZA_DATA_DIR, being);
+                }
+              }
+
               if (res.attachFailed.length) {
                 // The turn ran; these files did not reach it. Said out loud
                 // because a silently missing attachment reads, from inside the

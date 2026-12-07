@@ -26,6 +26,7 @@ import {
   acquireAiStudioBrowser, adoptLegacyAiStudioState, aiStudioBrowserHolder,
   aiStudioEngineDir, aiStudioEngineScript, aiStudioNoDesktop, aiStudioProfileDir,
   aiStudioPython, aiStudioSpawnEnv, aiStudioStateDir, ensureAiStudioLauncherBats,
+  stopAiStudioServer,
 } from './aiStudioRun';
 import { forgetAiStudioReadiness } from './aiStudioReady';
 
@@ -133,6 +134,10 @@ export function startAiStudioLogin(dataDir: string): AiStudioSetupJob {
         return;
       }
 
+      // A live audio session holds the profile; the log-in window cannot
+      // open on it. Asking for the window is asking for the browser, so the
+      // sessions end here (their next turn rebuilds).
+      await stopAiStudioServer(dataDir);
       await adoptLegacyAiStudioState(dataDir);
       await mkdir(state, { recursive: true });
 
@@ -197,6 +202,7 @@ export async function clearAiStudioProfile(dataDir: string): Promise<{ ok: boole
     // An older install may still have its profile in the old folder; bring it
     // over first so that "clear" clears the one that would otherwise be adopted
     // right back on the next turn.
+    await stopAiStudioServer(dataDir);   // it holds the profile's files open
     await adoptLegacyAiStudioState(dataDir);
     const profile = aiStudioProfileDir(dataDir);
     const existed = await exists(profile);

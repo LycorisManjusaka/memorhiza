@@ -83,7 +83,15 @@ for _s in (sys.stdout, sys.stderr):
 
 
 def out(*a):
-    print(*a, flush=True)
+    # Inside --serve the caller is another process reading a result file, so
+    # the lines go there as well as to the server's own log.
+    sv = globals().get("_SERVE")
+    if sv is not None and sv.get("log") is not None:
+        sv["log"].append(" ".join(str(x) for x in a))
+    try:
+        print(*a, flush=True)
+    except Exception:
+        pass
 
 
 # ── Drive: files on disk, and their cloud IDs ────────────────────────────────
@@ -737,7 +745,64 @@ def resolve_placeholders(args, obj, wait=90):
 
 # ── browser ─────────────────────────────────────────────────────────────────
 
-def browser(headless=False):
+# ── the long-lived mode (--serve) ────────────────────────────────────────────
+#
+# Set only inside `--serve`. While it is set, browser() hands out TABS of the
+# one context the server already holds instead of launching Chromium — a second
+# launch on the same profile fails, which is the whole reason every command has
+# to go through the server while it is alive.
+#
+#   pages: envelope name -> the tab kept open for it (a "live session")
+#   stop : callable, True once the caller asked this request to stop
+_SERVE = None
+
+
+class _TabCtx:
+    """Stands in for the browser context inside --serve: closing it closes the
+    one tab this command used (or nothing, for a tab that is being kept)."""
+
+    def __init__(self, real, page, keep):
+        self._real, self._page, self._keep = real, page, keep
+
+    def __getattr__(self, k):
+        return getattr(self._real, k)
+
+    def close(self):
+        if self._keep:
+            return
+        try:
+            self._page.close()
+        except Exception:
+            pass
+
+
+class _NoStop:
+    def stop(self):
+        pass
+
+
+def _stop_asked():
+    try:
+        return bool(_SERVE and _SERVE["stop"]())
+    except Exception:
+        return False
+
+
+def browser(headless=False, keep_for=None):
+    """(pw, ctx, page). `keep_for` names the envelope whose tab should survive
+    this command; it only means something inside --serve."""
+    if _SERVE is not None:
+        ctx = _SERVE["ctx"]
+        page = None
+        if keep_for:
+            old = _SERVE["pages"].get(keep_for)
+            if old is not None and not old["page"].is_closed():
+                page = old["page"]          # same tab, about to be re-navigated
+        if page is None:
+            page = ctx.new_page()
+        if keep_for:
+            _SERVE["pages"][keep_for] = {"page": page}
+        return _NoStop(), _TabCtx(ctx, page, bool(keep_for)), page
     from playwright.sync_api import sync_playwright
     pw = sync_playwright().start()
     os.makedirs(PROFILE, exist_ok=True)
@@ -1714,7 +1779,12 @@ def cmd_run(args):
     # full render of the whole conversation. See wait_for_upload.
     wait_for_upload(p, fid, args)
 
-    pw, ctx, page = browser(headless=args.headless)
+    # --keep: leave this tab open afterwards so the next message can be typed
+    # into it (--append) instead of rebuilding the whole conversation. Only
+    # --serve can keep anything; a one-shot process dies with its browser.
+    keep = name if (getattr(args, "keep", False) and _SERVE is not None) else None
+    pw, ctx, page = browser(headless=args.headless, keep_for=keep)
+    kept_ok = False
     try:
         open_conversation(page, fid, args)
 
@@ -1775,6 +1845,11 @@ def cmd_run(args):
         n_now = n_before
         while time.time() < deadline:
             time.sleep(2)
+            if _stop_asked():
+                _press_stop(page)
+                _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
+                                     "fresh": [], "attachFailed": att_failed})
+                return
             try:
                 size = os.path.getsize(p)
             except OSError:
@@ -1816,11 +1891,15 @@ def cmd_run(args):
 
         o2 = load(p)
         cs = chunks_of(o2)
+        kept_ok = bool(keep)
+        if keep:
+            _SERVE["pages"][keep].update({"fid": fid, "path": p})
         _result_write(args, {"ok": True, "sizeBefore": size_before,
                              "sizeAfter": os.path.getsize(p),
                              "chunksBefore": n_before, "chunksAfter": len(cs),
                              "fresh": cs[n_before:],
-                             "attachFailed": att_failed})
+                             "attachFailed": att_failed,
+                             "kept": bool(keep)})
         out(f"[ok] file {size_before} -> {os.path.getsize(p)} bytes, chunks {n_before} -> {len(cs)}")
         out("")
         for c in cs[n_before:]:
@@ -1832,11 +1911,349 @@ def cmd_run(args):
                 out(c["text"])
                 out("─" * 69)
     finally:
+        if keep and not kept_ok:
+            # A tab whose turn did not complete holds a state nobody verified;
+            # the next --append must not build on it.
+            _drop_kept(keep)
         ctx.close()
         pw.stop()
 
 
+# ── live sessions: one tab kept open, messages typed into it ─────────────────
+
+def _press_stop(page):
+    """Click Stop if a generation is running. Best effort."""
+    try:
+        rb = run_button(page)
+        if rb is not None and "Stop" in (rb.inner_text(timeout=3000) or ""):
+            rb.click(timeout=5000)
+            out("[stop] pressed Stop in the page")
+    except Exception as e:
+        out(f"[stop] could not press Stop ({type(e).__name__})")
+
+
+def _drop_kept(name):
+    ent = (_SERVE or {}).get("pages", {}).pop(name, None)
+    if ent is not None:
+        try:
+            ent["page"].close()
+        except Exception:
+            pass
+
+
+def _page_running(page):
+    try:
+        rb = run_button(page)
+        return rb is not None and "Stop" in (rb.inner_text(timeout=3000) or "")
+    except Exception:
+        return False
+
+
+def _dismiss_upload_dialog(page):
+    """The first upload on a profile shows a copyright acknowledgement
+    (seen 2026-12-08: ふわふわ pressed OK by hand and both queued images then
+    landed). Its button text was never read, so this tries the likely ones and
+    otherwise reports the dialog's own words."""
+    try:
+        dlg = page.locator("mat-dialog-container, [role=dialog]").first
+        if not dlg.count():
+            return None
+        for pat in ("Acknowledge", "Agree", "I agree", "OK", "Got it", "同意", "了解"):
+            b = dlg.get_by_role("button", name=pat, exact=False).first
+            if b.count():
+                b.click(timeout=5000)
+                out(f"[attach] a dialog was answered with {pat!r}")
+                return None
+        return (dlg.inner_text(timeout=3000) or "")[:300]
+    except Exception:
+        return None
+
+
+def cmd_append(args):
+    """Type one more message into the tab --run --keep left open.
+
+    MEASURED 2026-12-08 on a small conversation, this machine: answer visible
+    in the page ~4 s after Ctrl+Enter, in the Drive file on disk 13-17 s after.
+    The file stays the contract (exact markdown, thoughts, grounding); the
+    page is only asked "are you still generating".
+
+    Anything that makes the kept tab untrustworthy answers needRebuild, and the
+    caller rebuilds the whole conversation instead — never a guess.
+    """
+    name_in = args.append
+    p = convo_path(args, name_in)
+    name = os.path.basename(p)
+    ent = (_SERVE or {}).get("pages", {}).get(name)
+    def rebuild(why):
+        out(f"[append] cannot append: {why}")
+        _result_write(args, {"ok": False, "needRebuild": True, "error": why,
+                             "fresh": [], "attachFailed": []})
+    if ent is None or "fid" not in ent:
+        return rebuild("no live tab for this conversation")
+    page = ent["page"]
+    try:
+        if page.is_closed() or ent["fid"] not in (page.url or ""):
+            _drop_kept(name)
+            return rebuild("the tab was closed or moved to another page")
+        box = page.locator('[aria-label="Enter a prompt"]').first
+        if not box.count():
+            _drop_kept(name)
+            return rebuild("the prompt box is gone")
+        if _page_running(page):
+            _drop_kept(name)
+            return rebuild("the page is still generating something")
+        if not no_api_key(page) and not args.force:
+            _drop_kept(name)
+            return rebuild("an API key appears to be selected (that would bill)")
+    except Exception as e:
+        _drop_kept(name)
+        return rebuild(f"the tab does not answer ({type(e).__name__})")
+
+    text = (open(args.text_file, "r", encoding="utf-8").read().rstrip()
+            if args.text_file else (args.text or ""))
+    files = [f for f in (args.attach or []) if f]
+    att_failed = []
+    ok = False
+    try:
+        o = load(p)
+        n_before = len(chunks_of(o))
+        size_before = os.path.getsize(p)
+
+        total_mb = 0.0
+        if files:
+            good = []
+            for f in files:
+                if os.path.isfile(f):
+                    good.append(f)
+                    total_mb += os.path.getsize(f) / 1048576.0
+                else:
+                    att_failed.append({"name": os.path.basename(f), "error": "file not found"})
+            if good:
+                chips0 = page.locator("ms-prompt-box ms-prompt-media").count()
+                page.locator('input[type=file]').first.set_input_files(good, timeout=30000)
+                t0 = time.time()
+                limit = 30 + total_mb * 3
+                said = None
+                while page.locator("ms-prompt-box ms-prompt-media").count() < chips0 + len(good):
+                    if time.time() - t0 > limit:
+                        raise RuntimeError(
+                            f"the attachments did not appear in the prompt box after "
+                            f"{int(limit)}s" + (f" — a dialog is open: {said}" if said else ""))
+                    said = _dismiss_upload_dialog(page) or said
+                    time.sleep(0.4)
+                out(f"[attach] {len(good)} file(s) in the prompt box after {time.time() - t0:.1f}s")
+
+        if not text.strip() and not files:
+            raise RuntimeError("nothing to send")
+        if text:
+            box.fill(text, timeout=act_limit(args))
+
+        # Press until the page PROVES the turn started. An upload still in
+        # flight swallows Ctrl+Enter without a word (measured: the box kept its
+        # text, Run stayed enabled, nothing was sent).
+        t0 = time.time()
+        start_limit = 45 + total_mb * 3
+        started = False
+        presses = 0
+        while not started and time.time() - t0 < start_limit:
+            box.focus(timeout=act_limit(args))
+            page.keyboard.press("Control+Enter")
+            presses += 1
+            t1 = time.time()
+            while time.time() - t1 < 3:
+                time.sleep(0.2)
+                if _page_running(page) or not (box.input_value(timeout=5000) or "").strip() \
+                        and page.locator("ms-prompt-box ms-prompt-media").count() == 0:
+                    started = True
+                    break
+        if not started:
+            raise RuntimeError(f"the page did not start the turn after {presses} presses "
+                               f"in {int(start_limit)}s")
+        out(f"[run] started after {time.time() - t0:.1f}s ({presses} press(es))")
+
+        deadline = time.time() + args.timeout
+        fresh = None
+        idle_since = None
+        while time.time() < deadline:
+            time.sleep(0.5)
+            if _stop_asked():
+                _press_stop(page)
+                _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
+                                     "fresh": [], "attachFailed": att_failed})
+                return
+            running = _page_running(page)
+            try:
+                o2 = load(p)
+            except Exception:
+                continue
+            cs = chunks_of(o2)
+            tail = cs[-1] if cs else {}
+            if (not running and len(cs) > n_before and tail.get("role") == "model"
+                    and not tail.get("isThought")
+                    and (tail.get("finishReason") or tail.get("errorMessage"))):
+                fresh = cs[n_before:]
+                break
+            # The page finished but the file never moved: Drive is not syncing,
+            # or the turn failed in a way that writes nothing.
+            if running:
+                idle_since = None
+            elif idle_since is None:
+                idle_since = time.time()
+            elif time.time() - idle_since > 120:
+                raise RuntimeError("the page stopped generating 120s ago and the Drive "
+                                   "file still has no answer")
+        if fresh is None:
+            raise RuntimeError(f"timeout after {args.timeout}s")
+        ok = True
+        _result_write(args, {"ok": True, "sizeBefore": size_before,
+                             "sizeAfter": os.path.getsize(p),
+                             "chunksBefore": n_before, "chunksAfter": n_before + len(fresh),
+                             "fresh": fresh, "attachFailed": att_failed, "kept": True})
+        out(f"[ok] appended; chunks {n_before} -> {n_before + len(fresh)}")
+    except Exception as e:
+        out(f"[x] append failed: {e}")
+        _result_write(args, {"ok": False, "error": str(e), "fresh": [],
+                             "attachFailed": att_failed})
+    finally:
+        if not ok:
+            # What the tab holds is now unknown (half-typed, half-sent, stopped).
+            _drop_kept(name)
+
+
+def cmd_end(args):
+    """Close the tab kept for one conversation. Never an error."""
+    p = convo_path(args, args.end)
+    name = os.path.basename(p)
+    had = name in (_SERVE or {}).get("pages", {})
+    _drop_kept(name)
+    out(f"[end] {name}: {'closed' if had else 'no live tab'}")
+    _result_write(args, {"ok": True, "closed": had})
+
+
+SERVE_IDLE_SEC = 3 * 60 * 60
+
+
+def cmd_serve(args):
+    """Hold ONE browser and run commands handed over as files.
+
+      <dir>/server.json      {pid, startedAt}            written once, removed on exit
+      <dir>/req_<id>.json    {"argv": [...]}             one command, same argv as the CLI
+      <dir>/res_<id>.json    {"exit": n, "log": [...]}   written when it finished
+      <dir>/stop_<id>        (empty)                     ask the running command to stop
+      <dir>/quit             (empty)                     close everything and exit
+
+    Files, not a pipe, because two installs share one profile here (3000 and
+    3001 on one local_data) and either may be the one that started this.
+    The result of a command is still its own --out file; res_ only says the
+    command is over.
+
+    It exits when: `quit` appears; the last kept tab is gone AND nothing ran
+    for 60 s; or nothing at all was asked for SERVE_IDLE_SEC.
+    """
+    global _SERVE
+    d = os.path.abspath(args.serve)
+    os.makedirs(d, exist_ok=True)
+    for f in os.listdir(d):
+        if f.startswith(("req_", "res_", "stop_")) or f == "quit":
+            try:
+                os.remove(os.path.join(d, f))
+            except OSError:
+                pass
+    pw, ctx, first = browser(headless=False)
+    current = {"id": None}
+    _SERVE = {"ctx": ctx, "pages": {}, "log": None,
+              "stop": lambda: bool(current["id"]) and os.path.exists(os.path.join(d, "stop_" + current["id"]))}
+    info = os.path.join(d, "server.json")
+    with open(info + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump({"pid": os.getpid(), "startedAt": int(time.time() * 1000)}, fh)
+    os.replace(info + ".tmp", info)
+    out(f"[serve] pid {os.getpid()} holding the browser; commands in {d}")
+    last = time.time()
+    try:
+        while True:
+            time.sleep(0.2)
+            if os.path.exists(os.path.join(d, "quit")):
+                out("[serve] quit requested")
+                break
+            reqs = sorted(f for f in os.listdir(d) if f.startswith("req_") and f.endswith(".json"))
+            if not reqs:
+                # tabs a person closed by hand
+                for n, ent in list(_SERVE["pages"].items()):
+                    if ent["page"].is_closed():
+                        _SERVE["pages"].pop(n, None)
+                idle = time.time() - last
+                if (not _SERVE["pages"] and idle > 60) or idle > SERVE_IDLE_SEC:
+                    out(f"[serve] nothing to hold (idle {int(idle)}s) — exiting")
+                    break
+                continue
+            rid = reqs[0][4:-5]
+            rp = os.path.join(d, reqs[0])
+            try:
+                argv = json.load(open(rp, "r", encoding="utf-8")).get("argv") or []
+            except Exception:
+                time.sleep(0.2)      # still being written
+                continue
+            try:
+                os.remove(rp)
+            except OSError:
+                pass
+            current["id"] = rid
+            _SERVE["log"] = []
+            code = 0
+            try:
+                a = build_parser().parse_args([str(x) for x in argv])
+                if a.serve or a.login or a.borrow_login or a.reset_profile:
+                    raise SystemExit("[x] this command cannot run inside --serve.")
+                dispatch(a)
+            except SystemExit as e:
+                if isinstance(e.code, str):
+                    out(e.code)
+                    dest = None
+                    for i, x in enumerate(argv):
+                        if x == "--out" and i + 1 < len(argv):
+                            dest = argv[i + 1]
+                    if dest:
+                        try:
+                            with open(dest, "w", encoding="utf-8") as fh:
+                                json.dump({"ok": False, "error": e.code}, fh, ensure_ascii=False)
+                        except Exception:
+                            pass
+                    code = 1
+                else:
+                    code = e.code or 0
+            except Exception as e:
+                import traceback
+                out("[x] " + traceback.format_exc()[-1500:])
+                code = 1
+            log, _SERVE["log"] = _SERVE["log"], None
+            current["id"] = None
+            res = os.path.join(d, f"res_{rid}.json")
+            with open(res + ".tmp", "w", encoding="utf-8") as fh:
+                json.dump({"exit": code, "log": log}, fh, ensure_ascii=False)
+            os.replace(res + ".tmp", res)
+            try:
+                os.remove(os.path.join(d, "stop_" + rid))
+            except OSError:
+                pass
+            last = time.time()
+    finally:
+        _SERVE = None
+        try:
+            os.remove(info)
+        except OSError:
+            pass
+        try:
+            ctx.close()
+        except Exception:
+            pass
+        pw.stop()
+
+
 def main():
+    return dispatch(build_parser().parse_args())
+
+
+def build_parser():
     ap = argparse.ArgumentParser(
         description="Drive a Google AI Studio conversation from its Drive JSON file.")
     g = ap.add_mutually_exclusive_group(required=True)
@@ -1857,6 +2274,11 @@ def main():
     g.add_argument("--peek", metavar="NAME",
                    help="open a conversation and report what the browser sees. "
                         "Never presses Run: no model call, no allowance spent.")
+    g.add_argument("--serve", metavar="DIR",
+                   help="hold the browser open and run commands dropped into DIR (see cmd_serve)")
+    g.add_argument("--append", metavar="NAME",
+                   help="--serve only: type one more message into the tab --run --keep left open")
+    g.add_argument("--end", metavar="NAME", help="--serve only: close the kept tab")
     g.add_argument("--login", action="store_true", help="open a plain window to sign in")
     g.add_argument("--borrow-login", action="store_true",
                    help="copy a being's own Memorhiza browser profile (same Windows user only)")
@@ -1918,8 +2340,18 @@ def main():
                                         "(default: $AISTUDIO_STATE_DIR, else next to this file)")
     ap.add_argument("--borrow-from", help="--borrow-login: an explicit profile folder")
     ap.add_argument("--force", action="store_true", help="proceed past a refusal")
-    args = ap.parse_args()
+    ap.add_argument("--keep", action="store_true",
+                    help="--run inside --serve: keep the tab open for --append")
+    return ap
 
+
+def dispatch(args):
+    if args.serve:
+        return cmd_serve(args)
+    if args.append:
+        return cmd_append(args)
+    if args.end:
+        return cmd_end(args)
     if args.ready:
         return cmd_ready(args)
     if args.ensure:

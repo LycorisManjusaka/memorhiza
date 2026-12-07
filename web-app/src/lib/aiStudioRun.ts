@@ -21,8 +21,9 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile, unlink, stat, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, unlink, stat, rename, readdir, open as fsOpen } from 'node:fs/promises';
 import path from 'node:path';
+import { aiStudioLiveFileName, parseAiStudioLiveSession, type AiStudioLiveSession } from './aiStudioLive';
 
 // ENGINE and STATE are two folders (2026-12-05, 津代).
 //
@@ -426,17 +427,17 @@ export async function acquireAiStudioBrowser(
 }
 
 /**
- * Run the tool once and collect its lines. One place for the Windows detail:
- * handing `signal` to spawn lets node kill the parent while the browser it
- * started lives on as an orphan (there are no process groups — lib/shellTool.ts
- * carries the same note), so the tree is killed explicitly instead.
+ * Run the tool once, in its own process, and collect its lines. One place for
+ * the Windows detail: handing `signal` to spawn lets node kill the parent while
+ * the browser it started lives on as an orphan (there are no process groups —
+ * lib/shellTool.ts carries the same note), so the tree is killed explicitly.
  */
 function spawnTool(
   dataDir: string, argv: string[], signal?: AbortSignal,
 ): Promise<{ code: number | null; log: string[] }> {
   const log: string[] = [];
   return new Promise((resolve, reject) => {
-    const child = spawn(aiStudioPython(dataDir), argv, { cwd: aiStudioEngineDir(), env: aiStudioSpawnEnv(dataDir), windowsHide: true });
+    const child = spawn(aiStudioPython(dataDir), [aiStudioEngineScript(), ...argv], { cwd: aiStudioEngineDir(), env: aiStudioSpawnEnv(dataDir), windowsHide: true });
     let settled = false;
     const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
     const onAbort = () => {
@@ -451,6 +452,210 @@ function spawnTool(
       finish(() => resolve({ code, log }));
     });
   });
+}
+
+// ── the long-lived engine (`aistudio.py --serve`) ───────────────────────────
+//
+// A live session (lib/aiStudioLive.ts) needs the browser to outlive the turn,
+// so one engine process holds it and takes commands as files. While it is
+// alive NOTHING else may launch Chromium on the profile — a second launch on a
+// profile in use fails — so every engine command goes through runEngine(),
+// which hands it to the server when there is one and spawns otherwise.
+//
+// The browser LOCK is unchanged and still taken per turn: it now serialises
+// requests to the one server instead of launches of the one browser.
+
+function serveDir(dataDir: string): string {
+  return path.join(workDir(dataDir), 'serve');
+}
+
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; }
+}
+
+/** The running engine server, or null. A server.json whose pid is dead reads as none. */
+export async function aiStudioServer(dataDir: string): Promise<{ pid: number } | null> {
+  try {
+    const raw = JSON.parse(await readFile(path.join(serveDir(dataDir), 'server.json'), 'utf8'));
+    if (raw && typeof raw.pid === 'number' && pidAlive(raw.pid)) return { pid: raw.pid };
+  } catch { /* none */ }
+  return null;
+}
+
+/** Start the server if it is not running. The caller holds the browser lock. */
+export async function startAiStudioServer(dataDir: string): Promise<{ ok: boolean; error?: string }> {
+  if (await aiStudioServer(dataDir)) return { ok: true };
+  const dir = serveDir(dataDir);
+  await mkdir(dir, { recursive: true });
+  try { await unlink(path.join(dir, 'server.json')); } catch { /* fine */ }
+  try { await unlink(path.join(dir, 'quit')); } catch { /* fine */ }
+  let logFd: Awaited<ReturnType<typeof fsOpen>> | null = null;
+  try {
+    logFd = await fsOpen(path.join(dir, 'server.log'), 'w');
+    const child = spawn(aiStudioPython(dataDir), [aiStudioEngineScript(), '--serve', dir], {
+      cwd: aiStudioEngineDir(), env: aiStudioSpawnEnv(dataDir), windowsHide: true,
+      stdio: ['ignore', logFd.fd, logFd.fd],
+    });
+    child.on('error', () => { /* reported below as "did not come up" */ });
+    child.unref();
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  } finally {
+    try { await logFd?.close(); } catch { /* fine */ }
+  }
+  const t0 = Date.now();
+  while (Date.now() - t0 < 45_000) {
+    if (await aiStudioServer(dataDir)) return { ok: true };
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  let tail = '';
+  try { tail = (await readFile(path.join(dir, 'server.log'), 'utf8')).split('\n').filter(Boolean).slice(-3).join(' | '); } catch { /* none */ }
+  return { ok: false, error: `the AI Studio browser did not come up in 45s. ${tail}`.trim() };
+}
+
+/** Ask the server to close everything and exit; wait until it is gone. */
+export async function stopAiStudioServer(dataDir: string): Promise<void> {
+  const srv = await aiStudioServer(dataDir);
+  const dir = serveDir(dataDir);
+  // Every session record goes with it: a record that outlives its tab would
+  // only cost one refused append, but there is no reason to leave it.
+  const live = path.join(workDir(dataDir), 'live');
+  try { for (const f of await readdir(live)) { try { await unlink(path.join(live, f)); } catch { /* fine */ } } } catch { /* no sessions */ }
+  if (!srv) return;
+  try { await writeFile(path.join(dir, 'quit'), '', 'utf8'); } catch { /* fine */ }
+  const t0 = Date.now();
+  while (Date.now() - t0 < 20_000 && pidAlive(srv.pid)) await new Promise((r) => setTimeout(r, 300));
+  if (pidAlive(srv.pid)) {
+    try { spawn('taskkill', ['/PID', String(srv.pid), '/T', '/F'], { windowsHide: true }); } catch { /* best effort */ }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+let reqCounter = 0;
+
+/**
+ * Run one engine command: through the server when one is alive, in its own
+ * process otherwise. Same result either way — the command's own --out file is
+ * the contract; this only says "it is over" and returns the printed lines.
+ *
+ * A server that dies while it holds the request REJECTS. It is not retried in
+ * a fresh process: the message may already have been sent, and sending it
+ * twice is worse than saying so.
+ */
+export async function runEngine(
+  dataDir: string, argv: string[], signal?: AbortSignal,
+): Promise<{ code: number | null; log: string[] }> {
+  const srv = await aiStudioServer(dataDir);
+  if (!srv) return spawnTool(dataDir, argv, signal);
+  const dir = serveDir(dataDir);
+  const rid = `${Date.now()}_${process.pid}_${++reqCounter}`;
+  const reqFile = path.join(dir, `req_${rid}.json`);
+  const resFile = path.join(dir, `res_${rid}.json`);
+  await writeFile(`${reqFile}.tmp`, JSON.stringify({ argv }), 'utf8');
+  await rename(`${reqFile}.tmp`, reqFile);
+  let stopSent = false;
+  for (;;) {
+    try {
+      const res = JSON.parse(await readFile(resFile, 'utf8'));
+      try { await unlink(resFile); } catch { /* fine */ }
+      return { code: typeof res?.exit === 'number' ? res.exit : 1, log: Array.isArray(res?.log) ? res.log.map(String) : [] };
+    } catch { /* not there yet */ }
+    if (signal?.aborted && !stopSent) {
+      stopSent = true;
+      try { await writeFile(path.join(dir, `stop_${rid}`), '', 'utf8'); } catch { /* fine */ }
+    }
+    if (!pidAlive(srv.pid)) {
+      // Gone. If it never picked the request up, nothing was sent and a fresh
+      // process is safe; if it did, it is not.
+      if (await exists(reqFile)) {
+        try { await unlink(reqFile); } catch { /* fine */ }
+        return spawnTool(dataDir, argv, signal);
+      }
+      throw new Error('the AI Studio browser process ended in the middle of this turn');
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+// ── live-session records (lib/aiStudioLive.ts decides, this stores) ─────────
+
+function liveFile(dataDir: string, being: string): string {
+  return path.join(workDir(dataDir), 'live', aiStudioLiveFileName(being));
+}
+
+export async function readAiStudioLiveSession(dataDir: string, being: string): Promise<AiStudioLiveSession | null> {
+  try { return parseAiStudioLiveSession(JSON.parse(await readFile(liveFile(dataDir, being), 'utf8'))); } catch { return null; }
+}
+
+export async function writeAiStudioLiveSession(dataDir: string, being: string, s: AiStudioLiveSession): Promise<void> {
+  const f = liveFile(dataDir, being);
+  await mkdir(path.dirname(f), { recursive: true });
+  await writeFile(f, JSON.stringify(s), 'utf8');
+}
+
+export async function dropAiStudioLiveSession(dataDir: string, being: string): Promise<void> {
+  try { await unlink(liveFile(dataDir, being)); } catch { /* none */ }
+}
+
+/**
+ * Close the tab kept for one being and forget the session. Safe to call when
+ * there is none. The caller holds the browser lock.
+ */
+export async function endAiStudioLive(dataDir: string, being: string): Promise<void> {
+  await dropAiStudioLiveSession(dataDir, being);
+  if (!(await aiStudioServer(dataDir))) return;
+  try { await runEngine(dataDir, ['--end', being]); } catch { /* the server is gone: same result */ }
+}
+
+/**
+ * Type new partner messages into the tab that is already open.
+ *
+ * `needRebuild` means the engine could not vouch for the tab (closed, moved,
+ * still generating, no server) and NOTHING was sent: the caller rebuilds.
+ * Any other failure means the state of the tab is unknown; the engine has
+ * already closed it, and the caller must not resend on its own.
+ */
+export async function appendAiStudioLive(opts: {
+  dataDir: string;
+  conversationName: string;
+  text: string;
+  attach: readonly string[];
+  timeoutSec?: number;
+  signal?: AbortSignal;
+}): Promise<AiStudioRunOutcome & { needRebuild?: boolean }> {
+  if (!(await aiStudioServer(opts.dataDir))) {
+    return { ok: false, needRebuild: true, fresh: [], attachFailed: [], log: [], error: 'no AI Studio browser is being held' };
+  }
+  const dir = workDir(opts.dataDir);
+  await mkdir(dir, { recursive: true });
+  const stamp = `${Date.now()}_${process.pid}`;
+  const textFile = path.join(dir, `append_${stamp}.txt`);
+  const outFile = path.join(dir, `out_${stamp}.json`);
+  let log: string[] = [];
+  try {
+    await writeFile(textFile, opts.text, 'utf8');
+    const argv = ['--append', opts.conversationName, '--text-file', textFile, '--out', outFile,
+      '--timeout', String(Math.max(60, opts.timeoutSec ?? 600))];
+    for (const a of opts.attach) argv.push('--attach', a);
+    const r = await runEngine(opts.dataDir, argv, opts.signal);
+    log = r.log;
+    let parsed: any = null;
+    try { parsed = JSON.parse(await readFile(outFile, 'utf8')); } catch { /* fall through */ }
+    if (!parsed) return { ok: false, fresh: [], attachFailed: [], log, error: `the AI Studio tool wrote no result (exit ${r.code}). Last lines: ${log.slice(-3).join(' | ') || '(none)'}` };
+    return {
+      ok: !!parsed.ok,
+      needRebuild: parsed.needRebuild === true,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+      fresh: Array.isArray(parsed.fresh) ? parsed.fresh : [],
+      attachFailed: (Array.isArray(parsed.attachFailed) ? parsed.attachFailed : [])
+        .map((a: any) => ({ name: String(a?.name ?? '?'), error: String(a?.error ?? '') })),
+      log,
+    };
+  } catch (e: any) {
+    return { ok: false, fresh: [], attachFailed: [], log, error: String(e?.message || e) };
+  } finally {
+    for (const f of [textFile, outFile]) { try { await unlink(f); } catch { /* fine */ } }
+  }
 }
 
 /**
@@ -475,8 +680,7 @@ export async function ensureAiStudioEnvelope(opts: {
   await mkdir(dir, { recursive: true });
   const outFile = path.join(dir, `ensure_${Date.now()}_${process.pid}.json`);
   try {
-    const { code, log } = await spawnTool(opts.dataDir, [
-      aiStudioEngineScript(),
+    const { code, log } = await runEngine(opts.dataDir, [
       '--ensure', opts.name,
       '--out', outFile,
     ], opts.signal);
@@ -515,8 +719,14 @@ export async function runAiStudioOnce(opts: {
   timeoutSec?: number;
   /** Seconds to keep reloading until the browser shows the written prompt. */
   boxWaitSec?: number;
+  /**
+   * Leave the tab open afterwards for appendAiStudioLive. Only means something
+   * when the engine server is running (startAiStudioServer); a one-shot
+   * process cannot keep a tab, and reports `kept: false`.
+   */
+  keep?: boolean;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome> {
+}): Promise<AiStudioRunOutcome & { kept?: boolean }> {
   const dir = workDir(opts.dataDir);
   await mkdir(dir, { recursive: true });
 
@@ -548,35 +758,16 @@ export async function runAiStudioOnce(opts: {
   const boxWaitSec = Math.max(30, opts.boxWaitSec ?? 180);
 
   try {
-    const code = await new Promise<number | null>((resolve, reject) => {
-      const child = spawn(aiStudioPython(opts.dataDir), [
-        aiStudioEngineScript(),
-        '--run', opts.conversationName,
-        '--file', inFile,
-        '--out', outFile,
-        '--timeout', String(timeoutSec),
-        '--box-wait', String(boxWaitSec),
-      ], { cwd: aiStudioEngineDir(), env: aiStudioSpawnEnv(opts.dataDir), windowsHide: true });
-
-      let settled = false;
-      const finish = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
-
-      const onAbort = () => {
-        // Windows has no process groups, and handing `signal` to the spawn lets
-        // node kill the parent while the browser it started lives on as an
-        // orphan (lib/shellTool.ts carries the same note). Kill the tree.
-        try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }); } catch { /* best effort */ }
-      };
-      opts.signal?.addEventListener('abort', onAbort, { once: true });
-
-      child.stdout?.on('data', (b) => { for (const l of String(b).split('\n')) if (l.trim()) log.push(l.trimEnd()); });
-      child.stderr?.on('data', (b) => { for (const l of String(b).split('\n')) if (l.trim()) log.push(l.trimEnd()); });
-      child.on('error', (e) => finish(() => reject(e)));
-      child.on('close', (c) => {
-        opts.signal?.removeEventListener('abort', onAbort);
-        finish(() => resolve(c));
-      });
-    });
+    const ran = await runEngine(opts.dataDir, [
+      '--run', opts.conversationName,
+      '--file', inFile,
+      '--out', outFile,
+      '--timeout', String(timeoutSec),
+      '--box-wait', String(boxWaitSec),
+      ...(opts.keep ? ['--keep'] : []),
+    ], opts.signal);
+    const code = ran.code;
+    log.push(...ran.log);
 
     // The result file is the contract, not the exit code or the printed lines:
     // a log line whose wording changes would become a silent failure.
@@ -592,6 +783,7 @@ export async function runAiStudioOnce(opts: {
       attachFailed: (Array.isArray(parsed.attachFailed) ? parsed.attachFailed : [])
         .map((a: any) => ({ name: String(a?.name ?? '?'), error: String(a?.error ?? '') })),
       log,
+      kept: parsed.kept === true,
     };
   } finally {
     for (const f of [inFile, outFile]) { try { await unlink(f); } catch { /* fine */ } }

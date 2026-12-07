@@ -76,3 +76,33 @@ set AISTUDIO_STATE_DIR=<local_data>\aistudio_web
 
 `--peek NAME` does every check `--run` does and stops before pressing Run: no
 model call. It is the first thing to try when a turn fails.
+
+## Live sessions (`--serve`, `--run --keep`, `--append`, `--end`) — 2026-12-08
+
+While an audio session is on, Memorhiza keeps the AI Studio tab open and types
+the next message into it instead of rebuilding the conversation.
+
+    aistudio.py --serve <dir>                 hold ONE browser; run commands dropped into <dir>
+    ... --run NAME --file F --keep            (inside --serve) build the conversation, leave the tab open
+    ... --append NAME --text-file F [--attach P ...]   type one more message into that tab
+    ... --end NAME                            close the tab
+
+Commands reach the server as `<dir>/req_<id>.json` = `{"argv": [...]}` (the same
+argv as the CLI) and finish with `<dir>/res_<id>.json`; the command's own
+`--out` file is still the result. `stop_<id>` asks the running command to stop
+(it presses Stop in the page), `quit` closes everything. While the server is
+alive nothing else can launch the profile, so every command goes through it.
+It exits by itself 60 s after its last kept tab is gone, or after 3 h with no
+request at all.
+
+Measured here, small conversation: rebuild 36-41 s, append 11-13 s (the page
+shows the answer after ~4 s; the Drive file, which is what gets read, lands
+later), append with one image 18 s. Not measured: a large conversation.
+
+`--append` answers `needRebuild` (and sends nothing) when it cannot vouch for
+the tab. After ANY failed or stopped turn the tab is closed, so the next turn
+rebuilds. Attachments go through the page's own file input; a press of
+Ctrl+Enter while an upload is still in flight is silently ignored, so it
+presses until the page shows the turn started. The first upload on a profile
+shows a copyright dialog — the code tries to answer it, but that branch has
+never run (the dialog was answered by hand on the only profile it appeared on).
