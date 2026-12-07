@@ -2046,13 +2046,23 @@ def cmd_append(args):
         if not text.strip() and not files:
             raise RuntimeError("nothing to send")
         if text:
+            tf = time.time()
             box.fill(text, timeout=act_limit(args))
+            out(f"[fill] {len(text)} chars in {time.time() - tf:.1f}s")
 
         # Press until the page PROVES the turn started. An upload still in
         # flight swallows Ctrl+Enter without a word (measured: the box kept its
         # text, Run stayed enabled, nothing was sent).
+        #
+        # MEASURED 2026-12-08, ふわふわ's session on a 0.74 MB conversation: after
+        # Ctrl+Enter the page does not answer ANY query for 36-49 s. Seven turns
+        # got through that by luck; the eighth died on a flat 5 s read of the box
+        # ("Locator.input_value: Timeout 5000ms exceeded") and the turn was lost.
+        # A page that does not answer is "unknown", not "not started": keep
+        # polling, and never press again until the page itself says the box
+        # still holds the text (a second Ctrl+Enter on a running page is Stop).
         t0 = time.time()
-        start_limit = 45 + total_mb * 3
+        start_limit = max(45 + total_mb * 3, act_limit(args) / 1000.0)
         started = False
         presses = 0
         while not started and time.time() - t0 < start_limit:
@@ -2060,12 +2070,21 @@ def cmd_append(args):
             page.keyboard.press("Control+Enter")
             presses += 1
             t1 = time.time()
-            while time.time() - t1 < 3:
+            refused = False
+            while not started and not refused and time.time() - t0 < start_limit:
                 time.sleep(0.2)
-                if _page_running(page) or not (box.input_value(timeout=5000) or "").strip() \
-                        and page.locator("ms-prompt-box ms-prompt-media").count() == 0:
+                if _page_running(page):
                     started = True
                     break
+                try:
+                    held = (box.input_value(timeout=5000) or "").strip()
+                    chips = page.locator("ms-prompt-box ms-prompt-media").count()
+                except Exception:
+                    continue          # the page is busy: unknown, ask again
+                if not held and chips == 0:
+                    started = True
+                elif time.time() - t1 >= 3:
+                    refused = True    # the page answered: the press was swallowed
         if not started:
             raise RuntimeError(f"the page did not start the turn after {presses} presses "
                                f"in {int(start_limit)}s")
