@@ -353,7 +353,8 @@ export const DEFAULT_AGENT_INSTRUCTIONS: Record<string, string> = {
     'not the text. Use read_letter with an id to open one. ' +
     'You do not need this to find out whether anything new has come: every unread letter is announced at ' +
     'the start of every turn by a note from Memorhiza that lists it (normally headed [LETTERS WAITING]). If there is no such note, there is no ' +
-    'unread letter waiting (apart from any you archived yourself). Call this when you want to look back ' +
+    'unread letter waiting (apart from any you archived yourself). A letter that arrives while a turn is ' +
+    'running is told to you in that same turn, after your next tool call. Call this when you want to look back ' +
     'over letters already read or sent, not to check for new mail.',
 
   toolListRecipientsDesc:

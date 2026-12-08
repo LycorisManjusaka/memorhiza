@@ -1489,6 +1489,21 @@ export interface AnnounceOptions {
  * that diagnosed the missed letter this function was rewritten for. Calling this
  * twice in one turn therefore inflates a counter but changes no behaviour.
  */
+/**
+ * One notice line per letter. Single source for the start-of-turn notice and
+ * the mid-turn one (lib/midTurnLetters.ts), so a being's custom
+ * `letterNoticeLine` shapes both.
+ */
+export function letterNoticeLines(
+  letters: Pick<LetterMeta, 'id' | 'from' | 'title' | 'sent'>[],
+  template?: string,
+): string {
+  const lineTpl = template || '  • {id} — from {from}: "{title}" ({when})';
+  return letters
+    .map((l) => fillTokens(lineTpl, { id: l.id, from: l.from, title: l.title, when: fmtWhen(l.sent) }))
+    .join('\n');
+}
+
 export async function announceLetters(opts: AnnounceOptions): Promise<string | null> {
   const { me, convoId, historyLength } = opts;
   const I = opts.instructions || {};
@@ -1519,10 +1534,7 @@ export async function announceLetters(opts: AnnounceOptions): Promise<string | n
   }
   await saveAnnounceState(convoId, state);
 
-  const lineTpl = I.letterNoticeLine || '  • {id} — from {from}: "{title}" ({when})';
-  const lines = due
-    .map((l) => fillTokens(lineTpl, { id: l.id, from: l.from, title: l.title, when: fmtWhen(l.sent) }))
-    .join('\n');
+  const lines = letterNoticeLines(due, I.letterNoticeLine);
 
   const framing = I.letterNoticeFraming || '[LETTERS WAITING]\n{letters}';
   // If the entity's custom framing has no {letters} token, append rather than

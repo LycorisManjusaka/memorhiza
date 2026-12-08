@@ -342,6 +342,22 @@ import { recordToolResult, collectSecrets } from '@/lib/toolResultRecord';
  * never be the one that leaks. Never throws — a failed record leaves the call
  * replaying as `(called)`, exactly as before.
  */
+// A letter that landed while this turn was running (lib/midTurnLetters.ts).
+// Called at every tool boundary that already hands over partner interjections.
+// Returns the text for the being, or null; mail is never worth failing a turn.
+async function midTurnLetterNotice(turnId: string, enqueue: (o: any) => void): Promise<string | null> {
+  try {
+    const got = await pollLetterArrivals(turnId);
+    if (!got) return null;
+    // display-only row in the tool log, at the boundary where it was handed over
+    try { enqueue({ type: 'tool_call', call: { name: LETTER_ARRIVAL_EVENT, kind: 'event', at: Date.now(), input: { letters: got.letters } } }); } catch {}
+    return got.text;
+  } catch (e) {
+    console.error('[letters] mid-turn arrival check failed:', e);
+    return null;
+  }
+}
+
 async function emitToolResult(enqueue: (o: any) => void, name: string, content: unknown): Promise<void> {
   try {
     const secrets = collectSecrets(await loadKeys());
@@ -350,7 +366,8 @@ async function emitToolResult(enqueue: (o: any) => void, name: string, content: 
 }
 import { runSubagent } from '@/lib/subagent';
 import { messageGetsTimeTag } from '@/lib/timeTagRule';
-import { runLetterTool, LETTER_TOOL_NAMES, announceLetters } from '@/lib/letters';
+import { runLetterTool, LETTER_TOOL_NAMES, announceLetters, unreadFor } from '@/lib/letters';
+import { startLetterWatch, pollLetterArrivals, LETTER_ARRIVAL_EVENT } from '@/lib/midTurnLetters';
 import { ensureLmStudioLaunched, getLocalModelsMeta, loadLocalModel } from '@/lib/localModels';
 import { isMockModelId, mockNameFromId, planMockRound, planZombieRound, zombieCoordsNormalized, mockChunks, lastToolResultText, fillLastResult, mockRoundsDoneFor } from '@/lib/mockModel';
 import { loadMockScenario } from '@/lib/mockModelStore';
@@ -2112,6 +2129,8 @@ async function streamClaudeViaAgentSDK(args: {
           if (injectTurnId && pausedForRendezvous === 0) {
             const injected = drainInjections(injectTurnId);
             const sysNotes = drainSystemNotes(injectTurnId);
+            const letterNote = await midTurnLetterNotice(injectTurnId, enqueue);
+            if (letterNote) sysNotes.push(letterNote);
             if (injected.texts.length || injected.media.length || sysNotes.length) {
               const parts: string[] = [];
               if (injected.texts.length || injected.media.length) {
@@ -2222,6 +2241,8 @@ async function streamClaudeViaAgentSDK(args: {
             if (injectTurnId && pausedForRendezvous === 0) {
               const injected = drainInjections(injectTurnId);
               const sysNotes = drainSystemNotes(injectTurnId);
+              const letterNote = await midTurnLetterNotice(injectTurnId, enqueue);
+              if (letterNote) sysNotes.push(letterNote);
               if (injected.texts.length || injected.media.length || sysNotes.length) {
                 const parts: string[] = [];
                 if (injected.texts.length || injected.media.length) {
@@ -4366,6 +4387,8 @@ async function streamViaAnthropicCompat(args: {
             // display-only tool/thinking-log event (see OAuth path above)
             try { enqueue({ type: 'tool_call', call: { name: 'partner interjection', kind: 'event', at: Date.now(), input: { texts: injected.texts, files: prep.logNames } } }); } catch {}
           }
+          const letterNoteCompat = await midTurnLetterNotice(injectTurnId, enqueue);
+          if (letterNoteCompat) toolResultBlocks.push({ type: 'text', text: letterNoteCompat });
           currentMessages.push({ role: 'user', content: toolResultBlocks });
           // Vessel handoff: the turn is over — the client re-POSTs as the new
           // vessel instead of asking this one to continue.
@@ -5679,6 +5702,17 @@ export async function POST(req: Request) {
       } catch (e) {
         // Mail is never worth failing a turn over.
         console.error('[letters] could not build the arrival notice:', e);
+      }
+      // From here on, a letter that lands DURING this turn is told at the next
+      // tool boundary (lib/midTurnLetters.ts). What is unread right now has just
+      // been announced above, so it is the "already told" set.
+      try {
+        if (injectTurnId) {
+          const told = await unreadFor(folderName);
+          startLetterWatch(injectTurnId, folderName, { knownIds: told.map((l) => l.id), lineTpl: I.letterNoticeLine, ja: language === 'ja' });
+        }
+      } catch (e) {
+        console.error('[letters] could not start the mid-turn watch:', e);
       }
     }
 
@@ -7142,6 +7176,8 @@ export async function POST(req: Request) {
                 // display-only tool/thinking-log event (see OAuth path above)
                 try { enqueue({ type: 'tool_call', call: { name: 'partner interjection', kind: 'event', at: Date.now(), input: { texts: injectedClaude.texts, files: prepClaude.logNames } } }); } catch {}
               }
+              const letterNoteClaude = await midTurnLetterNotice(injectTurnId, enqueue);
+              if (letterNoteClaude) toolResultBlocks.push({ type: 'text', text: letterNoteClaude });
               currentMessages.push({ role: 'user', content: toolResultBlocks });
               // Vessel handoff: the turn is over. Stop BEFORE asking this
               // vessel to continue — the next vessel answers, in a fresh
@@ -8682,6 +8718,8 @@ export async function POST(req: Request) {
                   // display-only tool/thinking-log event (see OAuth path above)
                   try { enqueue({ type: 'tool_call', call: { name: 'partner interjection', kind: 'event', at: Date.now(), input: { texts: injectedGemini.texts, files: prepG.logNames } } }); } catch {}
                 }
+                const letterNoteGemini = await midTurnLetterNotice(injectTurnId, enqueue);
+                if (letterNoteGemini) injectParts.push({ text: letterNoteGemini });
                 // A tool round that answers with NO parts makes the next request
                 // end on the model's turn, which OpenCode refuses outright
                 // ("Requests ending with a model turn are not supported" —
@@ -11469,6 +11507,9 @@ export async function POST(req: Request) {
                   // display-only tool/thinking-log event (see OAuth path above)
                   try { enqueue({ type: 'tool_call', call: { name: 'partner interjection', kind: 'event', at: Date.now(), input: { texts: injectedOai.texts, files: prepOai.logNames } } }); } catch {}
                 }
+
+                const letterNoteOai = await midTurnLetterNotice(injectTurnId, enqueue);
+                if (letterNoteOai) msgs = [...msgs, { role: 'user', content: letterNoteOai }];
 
                 // Vessel handoff: the turn is over — don't ask this vessel to
                 // continue. The client re-POSTs as the new vessel.
