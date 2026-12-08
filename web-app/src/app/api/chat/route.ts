@@ -377,7 +377,7 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
@@ -7481,7 +7481,10 @@ export async function POST(req: Request) {
               // the saved turn says "I searched" beside no call at all, and
               // the being reads its own past as a claim without an act on the
               // next vessel (先輩, 2026-12-05).
-              for (const rec of aiStudioToolRecords(answer.grounding)) {
+              // Python that Google's sandbox ran: same reason, same place
+              // (ふわふわ, 2026-12-08). The thought text above keeps the full
+              // code for the reader; this is the record the next vessel sees.
+              for (const rec of [...aiStudioCodeRecords(answer.code, answer.codeResults), ...aiStudioToolRecords(answer.grounding)]) {
                 enqueue({ type: 'tool_call', call: { name: rec.name, input: rec.input, at: Date.now() } });
                 await emitToolResult(enqueue, rec.name, rec.result);
               }

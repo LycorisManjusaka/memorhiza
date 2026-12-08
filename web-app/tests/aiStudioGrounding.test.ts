@@ -9,6 +9,8 @@ import {
   readAiStudioAnswer,
   readAiStudioGrounding,
   aiStudioToolRecords,
+  aiStudioCodeRecords,
+  AISTUDIO_CODE_WHERE,
   aiStudioGroundingNotice,
   unwrapGoogleRedirect,
   isGroundingRedirect,
@@ -204,9 +206,59 @@ test('route.ts: the AI Studio branch records the calls before the text and resol
   const branch = src.slice(start, start + 4000);
   const iResolve = branch.indexOf('resolveGroundingRedirects(');
   const iCall = branch.indexOf('aiStudioToolRecords(answer.grounding)');
+  assert.ok(branch.includes('aiStudioCodeRecords(answer.code, answer.codeResults)'), 'the sandbox Python is recorded in the same loop');
   const iResult = branch.indexOf('await emitToolResult(enqueue, rec.name, rec.result)');
   const iText = branch.indexOf("enqueue({ type: 'text', content: answer.visibleText })");
   assert.ok(iResolve > 0 && iCall > iResolve, 'addresses are resolved before they are recorded');
   assert.ok(iResult > iCall && iText > iResult, 'call and result are announced before the text');
   assert.ok(branch.includes('aiStudioGroundingNotice('));
+});
+
+// ── Python in Google's sandbox (code execution) ────────────────────────────
+// Chunk shape measured on a real conversation file, 2026-12-08: two
+// executableCode chunks, each followed by its codeExecutionResult chunk.
+const codeChunks = [
+  { role: 'model', text: 'thinking', isThought: true },
+  { role: 'model', executableCode: { language: 'PYTHON', code: 'print(7*13*19)' } },
+  { role: 'model', codeExecutionResult: { outcome: 'OUTCOME_OK', output: '1729\n' } },
+  { role: 'model', executableCode: { language: 'PYTHON', code: 'print("second")' } },
+  { role: 'model', codeExecutionResult: { outcome: 'OUTCOME_OK', output: 'second\n' } },
+  { role: 'model', text: 'the answer is 1729' },
+];
+
+test('sandbox Python: one record per block, paired with its own result, and it says where it ran', () => {
+  const a = readAiStudioAnswer({ chunkedPrompt: { chunks: codeChunks } }, 0);
+  const recs = aiStudioCodeRecords(a.code, a.codeResults);
+  assert.equal(recs.length, 2);
+  assert.ok(recs[0].input.command.includes('print(7*13*19)'));
+  assert.ok(recs[0].result.includes('1729') && !recs[0].result.includes('second'));
+  assert.ok(recs[1].result.includes('second'));
+  for (const r of recs) {
+    assert.equal(r.name, 'Bash');
+    // The name alone would claim this machine's shell. Both halves correct it.
+    assert.ok(r.input.command.split('\n')[0].includes(AISTUDIO_CODE_WHERE));
+    assert.ok(r.result.split('\n')[0].includes(AISTUDIO_CODE_WHERE));
+    assert.doesNotMatch(r.result, /\b(do not|don't|must|should|never|please)\b/i);
+  }
+});
+
+test('sandbox Python: a block with no result says so and borrows nothing', () => {
+  const recs = aiStudioCodeRecords([{ language: 'PYTHON', code: 'a' }, { language: 'PYTHON', code: 'b' }], [{ outcome: 'OUTCOME_OK', output: 'only-one' }]);
+  assert.ok(recs[0].result.includes('only-one'));
+  assert.ok(recs[1].result.includes('holds no result'));
+  assert.equal(recs[1].result.includes('only-one'), false);
+});
+
+test('sandbox Python: saved with its result, replayed on a vessel that has Bash, dropped on one that does not', () => {
+  const a = readAiStudioAnswer({ chunkedPrompt: { chunks: codeChunks } }, 0);
+  const toolCalls: Array<Record<string, unknown>> = [];
+  for (const rec of aiStudioCodeRecords(a.code, a.codeResults)) {
+    toolCalls.push(normaliseToolCall({ type: 'tool_call', call: { name: rec.name, input: rec.input, at: 1 } } as any, 0)!);
+    assert.equal(attachToolResult(toolCalls, { type: 'tool_result', name: rec.name, result: recordToolResult(rec.result, []) } as any), true);
+  }
+  assert.ok(String(toolCalls[0].result).includes('1729'));
+  assert.ok(String(toolCalls[1].result).includes('second'), 'the second result landed on the second call');
+  const wire = JSON.stringify(buildOpenAiToolReplay({ id: 'm1', toolCalls }, 'the reply', new Set(['Bash'])));
+  assert.ok(wire.includes('1729') && wire.includes('print(7*13*19)'));
+  assert.equal(buildOpenAiToolReplay({ id: 'm1', toolCalls }, 'the reply', new Set(['Read'])), null);
 });

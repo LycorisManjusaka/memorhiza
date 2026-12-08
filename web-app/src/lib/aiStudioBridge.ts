@@ -522,6 +522,50 @@ export function aiStudioToolRecords(groundings: readonly AiStudioGrounding[]): A
   return out;
 }
 
+/**
+ * The tool-history records for the Python that Google's sandbox ran inside the
+ * turn (AI Studio "Code execution").
+ *
+ * Same reason as aiStudioToolRecords above (ふわふわ, 2026-12-08): the partner
+ * should be able to see that Python really ran, and the being, waking on a
+ * vessel with hands, should see a call with its result where it now sees only
+ * its own sentence "I computed this".
+ *
+ * WHY THE NAME IS `Bash`: the replay on the next vessel keeps only calls whose
+ * name that vessel's own tool list has (toolHistory.ts, `knownToolNames`). A
+ * faithful name such as `code_execution` would be stored and then dropped on
+ * every replay — recorded, and never seen. `Bash` is the house tool that runs
+ * code. The name alone would say "this machine's shell", which is false, so
+ * BOTH the command's first line and the result's first line say where it ran.
+ * Do not remove either line to save tokens: they are what keeps the name from
+ * being a false signpost.
+ *
+ * Code and results are paired by position: AI Studio writes one
+ * `executableCode` chunk followed by its `codeExecutionResult` chunk (measured
+ * on a real file, 2026-12-08: two pairs, in that order). A code block with no
+ * result at its position says so instead of borrowing a neighbour's.
+ */
+export const AISTUDIO_CODE_WHERE = 'Google\'s sandbox inside Google AI Studio (code execution), not this machine';
+
+export type AiStudioCodeRecord = { name: 'Bash'; input: { command: string }; result: string };
+
+export function aiStudioCodeRecords(
+  code: readonly { language: string; code: string }[],
+  results: readonly { outcome: string; output: string }[],
+): AiStudioCodeRecord[] {
+  return code.map((c, i) => {
+    const lang = (c.language || 'PYTHON').toLowerCase();
+    const r = results[i];
+    return {
+      name: 'Bash' as const,
+      input: { command: `# ${lang} — ran in ${AISTUDIO_CODE_WHERE}\n${c.code}` },
+      result: r
+        ? `Ran in ${AISTUDIO_CODE_WHERE}. Outcome: ${r.outcome || '(not stated)'}\n\n${r.output}`
+        : `Ran in ${AISTUDIO_CODE_WHERE}. The conversation file holds no result for this block.`,
+    };
+  });
+}
+
 /** The line shown to the administrator only: what Google searched or read. */
 export function aiStudioGroundingNotice(lang: 'ja' | 'en', groundings: readonly AiStudioGrounding[]): string | null {
   // SHORT ON PURPOSE (2026-12-05). The first version listed every source with
