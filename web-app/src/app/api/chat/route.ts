@@ -7508,13 +7508,16 @@ export async function POST(req: Request) {
               const groundingNote = aiStudioGroundingNotice(noticeJa ? 'ja' : 'en', answer.grounding);
               if (groundingNote) enqueue({ type: 'notice', content: groundingNote });
 
-              if (!res.ok || (!answer.visibleText && !answer.reasoningText)) {
-                // The model chunk can come back EMPTY with its own errorMessage
-                // (measured: a headless window answers "Permission denied").
-                // Report what the file said rather than a silent blank turn.
-                const said = (res.fresh as any[])
-                  .map((c) => (c && typeof c.errorMessage === 'string' ? c.errorMessage : ''))
-                  .filter(Boolean).join(' / ');
+              // The model chunk can come back EMPTY with its own errorMessage
+              // (measured: a headless window answers "Permission denied";
+              // 2026-12-08: "Model isn't available right now. Please wait a
+              // minute and try again."). Report what the file said rather
+              // than a silent blank turn — and also when thoughts arrived
+              // before the error, which used to pass as a turn that answered.
+              const said = (res.fresh as any[])
+                .map((c) => (c && typeof c.errorMessage === 'string' ? c.errorMessage : ''))
+                .filter(Boolean).join(' / ');
+              if (!res.ok || said || (!answer.visibleText && !answer.reasoningText)) {
                 const why = said || res.error || 'no answer and no error message';
                 console.warn(`[aistudio] empty turn — ${why}`);
                 enqueue({ type: 'notice', content: noticeJa

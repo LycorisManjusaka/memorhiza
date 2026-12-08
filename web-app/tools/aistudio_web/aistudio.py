@@ -1969,13 +1969,116 @@ def _dismiss_upload_dialog(page):
         return None
 
 
+WIRE_RPC = "MakerSuiteService/GenerateContent"
+
+
+def wire_answer(body):
+    """Read one finished answer off the page's own GenerateContent response.
+
+    MEASURED 2026-12-08 (two turns, Hydrogen, this machine; the bytes are in the
+    desk's aistudio_probe/live/wire): the response is complete 1.4-3.0 s after
+    Ctrl+Enter; the page calls UpdatePrompt ~3 s later; the Drive file on disk
+    has the answer 9 s after the response. Same text, same thoughts, same token
+    counts as the file's chunks.
+
+    The body is positional protobuf-JSON, not a documented format:
+      [[ chunk, chunk, ... ]]
+      chunk = [ [candidate], null, usage, ..., "<response id>" ]
+      candidate = [ [parts, "model"], finish? ]          finish 1 == STOP
+      part = [null, text, ..., (index 12) 1 if thought, ..., (index 14) signature]
+      usage[1] = answer tokens, usage[9] = thought tokens
+
+    So this recognises EXACTLY that and nothing else. Any field it has not seen
+    (grounding, code execution, another finish reason, a second candidate, a
+    thought after the answer began) returns None, and the caller waits for the
+    Drive file as before. None means "not recognised", never "empty answer".
+    Returns chunks shaped like the file's: [{thought}?, {answer}].
+    """
+    try:
+        if isinstance(body, (bytes, bytearray)):
+            body = body.decode("utf-8")
+        top = json.loads(body)
+    except Exception:
+        return None
+    if not (isinstance(top, list) and len(top) == 1 and isinstance(top[0], list) and top[0]):
+        return None
+    thought, answer = [], []
+    finish, usage = None, None
+    for ch in top[0]:
+        if not (isinstance(ch, list) and ch and isinstance(ch[0], list) and len(ch[0]) == 1):
+            return None
+        for i, v in enumerate(ch[1:], 1):
+            if v is None:
+                continue
+            if i == 2 and isinstance(v, list):
+                usage = v
+            elif isinstance(v, str):
+                pass                      # the response id
+            else:
+                return None
+        cand = ch[0][0]
+        if not (isinstance(cand, list) and cand and isinstance(cand[0], list)):
+            return None
+        for i, v in enumerate(cand[1:], 1):
+            if v is None:
+                continue
+            if i == 1 and isinstance(v, int) and not isinstance(v, bool):
+                finish = v
+            else:
+                return None               # grounding, citations, anything unseen
+        content = cand[0]
+        if not (len(content) == 2 and content[1] == "model" and isinstance(content[0], list)):
+            return None
+        for part in content[0]:
+            if not (isinstance(part, list) and len(part) >= 2 and part[0] is None
+                    and isinstance(part[1], str)):
+                return None
+            is_thought = False
+            for i, v in enumerate(part[2:], 2):
+                if v is None:
+                    continue
+                if i == 12 and v == 1:
+                    is_thought = True
+                elif i == 14 and isinstance(v, str):
+                    pass                  # thought signature
+                else:
+                    return None
+            if is_thought:
+                if answer and "".join(answer):
+                    return None           # interleaved: the file knows the order
+                thought.append(part[1])
+            else:
+                answer.append(part[1])
+    text = "".join(answer)
+    if finish != 1 or not text:
+        return None
+
+    def tok(i):
+        v = usage[i] if isinstance(usage, list) and len(usage) > i else None
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+    chunks = []
+    if "".join(thought):
+        chunks.append({"text": "".join(thought), "role": "model", "isThought": True,
+                       "tokenCount": tok(9)})
+    chunks.append({"text": text, "role": "model", "finishReason": "STOP",
+                   "tokenCount": tok(1)})
+    return chunks
+
+
 def cmd_append(args):
     """Type one more message into the tab --run --keep left open.
 
     MEASURED 2026-12-08 on a small conversation, this machine: answer visible
     in the page ~4 s after Ctrl+Enter, in the Drive file on disk 13-17 s after.
-    The file stays the contract (exact markdown, thoughts, grounding); the
-    page is only asked "are you still generating".
+
+    Where the answer is read (changed the same day, ふわふわ's request): a plain
+    text answer is taken from the page's own GenerateContent response the
+    moment the page stops (wire_answer), ~9 s before the file has it. The file
+    is still the contract for everything wire_answer does not recognise
+    (search, code execution, anything new) and for the next rebuild. Because
+    the next append counts the file's chunks, a turn read off the wire leaves
+    `await_n` on the tab and the next append first waits for the file to catch
+    up — normally zero wait, a person takes longer than Drive.
 
     Anything that makes the kept tab untrustworthy answers needRebuild, and the
     caller rebuilds the whole conversation instead — never a guess.
@@ -2014,10 +2117,45 @@ def cmd_append(args):
     files = [f for f in (args.attach or []) if f]
     att_failed = []
     ok = False
+    wire = {"n": 0, "body": None}
+
+    def on_finished(r):
+        # Counted even when the body cannot be read: two requests in one turn
+        # (or one unreadable) must end at the file, not at half an answer.
+        if WIRE_RPC not in (r.url or ""):
+            return
+        wire["n"] += 1
+        try:
+            resp = r.response()
+            wire["body"] = resp.body() if resp and resp.status == 200 else None
+        except Exception:
+            wire["body"] = None
     try:
+        # The previous turn was read off the wire: the file may still be behind.
+        await_n = ent.get("await_n")
+        if await_n is not None:
+            tw = time.time()
+            while True:
+                try:
+                    cs0 = chunks_of(load(p))
+                    t0c = cs0[-1] if cs0 else {}
+                    if (len(cs0) > await_n and t0c.get("role") == "model"
+                            and not t0c.get("isThought") and t0c.get("finishReason")):
+                        break
+                except Exception:
+                    pass
+                if time.time() - tw > 90:
+                    _drop_kept(name)
+                    return rebuild("the Drive file never received the previous answer")
+                time.sleep(0.3)
+            if time.time() - tw > 1:
+                out(f"[sync] waited {time.time() - tw:.1f}s for the previous answer to reach the file")
+            ent.pop("await_n", None)
         o = load(p)
         n_before = len(chunks_of(o))
         size_before = os.path.getsize(p)
+        if not getattr(args, "no_wire", False):
+            page.context.on("requestfinished", on_finished)
 
         total_mb = 0.0
         if files:
@@ -2092,15 +2230,25 @@ def cmd_append(args):
 
         deadline = time.time() + args.timeout
         fresh = None
+        via = "file"
         idle_since = None
         while time.time() < deadline:
-            time.sleep(0.5)
+            time.sleep(0.3)
             if _stop_asked():
                 _press_stop(page)
                 _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
                                      "fresh": [], "attachFailed": att_failed})
                 return
             running = _page_running(page)
+            if not running and wire["n"] == 1 and wire["body"] is not None:
+                got = wire_answer(wire["body"])
+                wire["body"] = None       # one reading; unrecognised stays unrecognised
+                if got:
+                    fresh, via = got, "wire"
+                    ent["await_n"] = n_before
+                    break
+                out("[wire] the response has a shape this tool does not read — "
+                    "waiting for the Drive file")
             try:
                 o2 = load(p)
             except Exception:
@@ -2127,8 +2275,14 @@ def cmd_append(args):
         _result_write(args, {"ok": True, "sizeBefore": size_before,
                              "sizeAfter": os.path.getsize(p),
                              "chunksBefore": n_before, "chunksAfter": n_before + len(fresh),
-                             "fresh": fresh, "attachFailed": att_failed, "kept": True})
-        out(f"[ok] appended; chunks {n_before} -> {n_before + len(fresh)}")
+                             "fresh": fresh, "attachFailed": att_failed, "kept": True,
+                             "via": via})
+        if via == "wire":
+            out(f"[ok] appended; answer read off the wire {time.time() - t0:.1f}s after "
+                f"Ctrl+Enter (the Drive file follows)")
+        else:
+            out(f"[ok] appended; chunks {n_before} -> {n_before + len(fresh)} "
+                f"(from the Drive file, {time.time() - t0:.1f}s after Ctrl+Enter)")
     except Exception as e:
         out(f"[x] append failed: {e}")
         _result_write(args, {"ok": False, "error": str(e), "fresh": [],
@@ -2137,6 +2291,11 @@ def cmd_append(args):
         if not ok:
             # What the tab holds is now unknown (half-typed, half-sent, stopped).
             _drop_kept(name)
+        # The listener never outlives the command (the context does).
+        try:
+            page.context.remove_listener("requestfinished", on_finished)
+        except Exception:
+            pass
 
 
 def cmd_end(args):
@@ -2312,6 +2471,9 @@ def build_parser():
                     help="attach a file (repeatable). Identical bytes already in "
                          "the folder are re-used instead of uploading a copy.")
     ap.add_argument("--text-file", help="read the prompt from a file")
+    ap.add_argument("--no-wire", action="store_true",
+                    help="--append: read the answer from the Drive file only (slower by the "
+                         "Drive sync), never from the page's own response")
     ap.add_argument("--file", help="--run: replace the WHOLE conversation with this "
                                    "JSON (what Memorhiza's chat route passes)")
     ap.add_argument("--out", help="--run: write the result as JSON here "

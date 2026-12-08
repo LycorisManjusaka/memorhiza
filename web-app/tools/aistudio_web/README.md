@@ -106,3 +106,22 @@ Ctrl+Enter while an upload is still in flight is silently ignored, so it
 presses until the page shows the turn started. The first upload on a profile
 shows a copyright dialog — the code tries to answer it, but that branch has
 never run (the dialog was answered by hand on the only profile it appeared on).
+
+## Live sessions: where the answer is read (2026-12-08)
+
+`--append` reads a plain text answer (with its thoughts) straight off the
+page's own `GenerateContent` response the moment the page stops, instead of
+waiting for Drive for Desktop to bring the saved conversation file down.
+Measured on a small conversation, one machine: 2-5 s per turn off the wire,
+11-12 s from the file.
+
+- The response is undocumented positional JSON. `wire_answer()` recognises
+  exactly the captured shape; anything else (search grounding, code execution,
+  another finish reason) logs `[wire] ... waiting for the Drive file` and takes
+  the old path. Result files carry `"via": "wire"` or `"file"`.
+- The file is still written by the page ~9 s later and is what a rebuild and
+  the next append's chunk count rely on. An append that follows a wire turn
+  first waits for the file to catch up (`[sync] waited ...`); a person usually
+  takes longer than Drive, so this is normally zero.
+- `--no-wire` forces the file path.
+- Not changed: `--run` (the rebuild) still reads the file.
