@@ -188,10 +188,10 @@ test('all five provider paths define the tools behind the capability flag', () =
 });
 
 test('all four hand-driven loops run the tools, with the turn\'s Stop signal', () => {
-  const runs = route.match(/await runInterjectionTool\([^\n]*signal: turnAbort\.signal \}\)/g) || [];
+  const runs = route.match(/await runInterjectionTool\([^\n]*signal: turnAbort\.signal, wake: wakeForInterjection \}\)/g) || [];
   assert.equal(runs.length, 4);
   // OAuth: the SDK drives the loop; the handler context carries the same signal.
-  assert.match(route, /const biCtx = \{ me: folderName, ja: language === 'ja', signal: turnAbort\.signal \};/);
+  assert.match(route, /const biCtx = \{ me: folderName, ja: language === 'ja', signal: turnAbort\.signal, wake: wakeForInterjection \};/);
 });
 
 test('the boundary hand-over is the one every path already calls', () => {

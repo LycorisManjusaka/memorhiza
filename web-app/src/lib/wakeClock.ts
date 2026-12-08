@@ -39,6 +39,7 @@ import { autoTurnsHeldForLog } from '@/lib/autoHold';
 import { autoSoulUpdateEnabled } from '@/lib/autoSoulUpdate';
 import { parseWakeupOp, applyWakeupOp, describeWakeResult } from './wakeSelfOps';
 import { autoGapStatusFor } from '@/lib/autoGap';
+import { autoTriggerEnabled } from '@/lib/autoTriggers';
 import {
   parseWakeSettings, dueAdminSlots, dueSelfSlots, pruneBookings, validateBooking, parseWakeupDirective,
   wakeShortText, buildCapabilityList, buildSelfWakeLine, describeRejection, fillWakeTemplate,
@@ -126,7 +127,7 @@ export interface WakeEvent {
   at: number;
   kind: 'fired' | 'booked' | 'rejected' | 'no-conversation' | 'no-letters' | 'context-full' | 'error' | 'admin-removed' | 'admin-moved' | 'self-cancelled' | 'self-moved';
   hhmm?: string;
-  source?: 'admin' | 'self' | 'mail' | 'manual';
+  source?: 'admin' | 'self' | 'mail' | 'manual' | 'interjection';
   convoId?: string;
   reason?: WakeRejectReason | string;
   detail?: string;
@@ -305,6 +306,7 @@ function capabilitiesFromLog(log: Record<string, unknown>) {
     subagentEnabled: b('subagentEnabled'),
     modelHandoffEnabled: b('modelHandoffEnabled'),
     beingRouteEnabled: b('beingRouteEnabled'),
+    beingInterjectEnabled: b('beingInterjectEnabled'),
   };
 }
 
@@ -313,7 +315,13 @@ function remainingToday(w: WakeSettings, bookings: SelfBooking[], now: number): 
   return Math.max(0, w.self.maxPerDay - bookings.filter(b => localDateKey(new Date(b.at)) === key).length);
 }
 
-async function fireSlot(being: string, w: WakeSettings, slot: DueSlot, selfId: string, lang: WakeLang, now: number): Promise<string | null> {
+/**
+ * `lead` (an interjection wake only): the sender's words, queued as an ordinary
+ * un-addressed message — the same item `[->name]` writes — immediately BEFORE
+ * the wake notice and only once every check below has passed, so a wake that
+ * is refused leaves nothing behind in the stock.
+ */
+async function fireSlot(being: string, w: WakeSettings, slot: DueSlot, selfId: string, lang: WakeLang, now: number, lead?: { from: string; text: string }): Promise<string | null> {
   return withLock(being, async () => {
     if (!(await claimSlot(being, slot.key))) return null;   // another process already fired it
     const s = await readWakeState(being);
@@ -354,6 +362,14 @@ async function fireSlot(being: string, w: WakeSettings, slot: DueSlot, selfId: s
       selfWake: buildSelfWakeLine(lang, w, remainingToday(w, s.bookings, now)),
       previous: s.rejection ? describeRejection(lang, s.rejection) : '',
     });
+    if (lead) {
+      await enqueue(being, convoId, {
+        kind: 'user_message',
+        from: lead.from,
+        payload: { text: `[${lead.from}]\n${lead.text}`, attachments: [] },
+        uiLang: lang,
+      });
+    }
     await enqueue(being, convoId, {
       kind: 'system',
       from: 'MEMORHIZA',
@@ -549,6 +565,59 @@ export async function wakeNow(being: string, now = Date.now()): Promise<WakeNowR
   const gap = await autoGapStatusFor(being, f.settings, now);
   if (here) void kick(being, convoId, false, true);
   return { ok: true, convoId, here, waitMs: gap.remainingMs, readyAt: gap.readyAt };
+}
+
+// ── Woken by another being's interjection (トカゲくん, 2026-12-08) ───────────
+//
+// send_interjection found no running turn for `being`. When the conversation
+// that would answer has the "another being's interjection" trigger on, this
+// queues the sender's words as an ordinary message plus the SAME wake item a
+// timed wake queues, and lets the same pass run it. So nothing here is a
+// second copy of a rule: the minimum interval, the hold at 100%, waiting while
+// the being is mid-turn, the administrator's note all apply.
+//
+// THE MINIMUM INTERVAL IS KEPT ON PURPOSE. Two beings who wake each other with
+// no brake are the 33-pairs-in-42-minutes chess of 11-28. Inside a running
+// turn the exchange is free; STARTING a turn is still an automatic turn. The
+// sender is told how long the wake is held, so a short wait is not spent on a
+// turn that cannot start in time.
+
+export type InterjectionWakeResult =
+  | { ok: true; convoId: string; /** >0 = held by the minimum interval */ waitMs: number; /** the woken conversation has the interjection tools */ canInterject: boolean }
+  | { ok: false; reason: 'blocked-here' | 'no-being' | 'no-conversation' | 'trigger-off' | 'context-full' | 'not-fired' };
+
+export async function wakeByInterjection(
+  being: string, from: string, text: string, waitSeconds = 0, now = Date.now(),
+): Promise<InterjectionWakeResult> {
+  if (beingIsBlockedHere(being)) return { ok: false, reason: 'blocked-here' };
+  const folders = await listFolders() as Array<{ name: string; settings?: Record<string, unknown> }>;
+  const f = folders.find(x => x.name === being);
+  if (!f) return { ok: false, reason: 'no-being' };
+  const target = await latestActiveConversation(being);
+  if (!target) return { ok: false, reason: 'no-conversation' };
+  const log = ((await loadLog(target)) || {}) as Record<string, unknown>;
+  if (!autoTriggerEnabled(log.autoTriggers, 'interjection')) return { ok: false, reason: 'trigger-off' };
+  const selfId = await installationId();
+  await runsClockOrClaims(selfId);
+  const clockHost = (await readClockHost())?.host || selfId;
+  const here = normaliseInstallPath(clockHost) === normaliseInstallPath(selfId);
+  const lang = wakeLangFromSettings(((await loadUserSettings()) || {}) as Record<string, unknown>);
+  const d = new Date(now);
+  const p = (n: number) => String(n).padStart(2, '0');
+  const hhmm = localHHMM(d);
+  const slot: DueSlot = {
+    key: `${localDateKey(d)}_${hhmm.replace(':', '')}_interjection_${now}`, at: now, source: 'interjection', hhmm, from,
+    ...(waitSeconds > 0 ? { waiting: { since: `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`, seconds: Math.round(waitSeconds) } } : {}),
+  };
+  const convoId = await fireSlot(being, parseWakeSettings(f.settings?.wake), slot, clockHost, lang, now, { from, text });
+  if (!convoId) {
+    const last = (await readWakeState(being)).history.slice(-1)[0];
+    const kind = last && last.at === now ? last.kind : '';
+    return { ok: false, reason: kind === 'no-conversation' ? 'no-conversation' : kind === 'context-full' ? 'context-full' : 'not-fired' };
+  }
+  const gap = await autoGapStatusFor(being, f.settings, now);
+  if (here) void kick(being, convoId, false, true);
+  return { ok: true, convoId, waitMs: gap.remainingMs, canInterject: log.beingInterjectEnabled === true };
 }
 
 type ClockGlobal = { __nexusWakeClock?: { timer: ReturnType<typeof setInterval>; startedAt: number } };

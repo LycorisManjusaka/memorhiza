@@ -49,13 +49,18 @@
  */
 
 /** Keys this build knows how to show and honour. */
-export type AutoTriggerKey = 'stock';
+export type AutoTriggerKey = 'stock' | 'interjection';
 
 /**
  * Display/iteration order for the panel. Adding a reason means adding it
  * here plus two i18n strings — no storage change.
+ *
+ * `interjection` (トカゲくん, 2026-12-08): another being's send_interjection
+ * may start a turn here when none is running. Read by lib/wakeClock
+ * (wakeByInterjection), which queues an ordinary wake — so the minimum
+ * interval and the hold at 100% apply to it like to any other wake.
  */
-export const AUTO_TRIGGER_KEYS: readonly AutoTriggerKey[] = ['stock'];
+export const AUTO_TRIGGER_KEYS: readonly AutoTriggerKey[] = ['stock', 'interjection'];
 
 /**
  * Stored form. Intentionally `Record<string, boolean>` and not

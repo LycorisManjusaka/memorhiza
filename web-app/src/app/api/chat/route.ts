@@ -382,6 +382,7 @@ import { messageGetsTimeTag } from '@/lib/timeTagRule';
 import { runLetterTool, LETTER_TOOL_NAMES, announceLetters, unreadFor } from '@/lib/letters';
 import { startLetterWatch, pollLetterArrivals, LETTER_ARRIVAL_EVENT } from '@/lib/midTurnLetters';
 import { INTERJECTION_TOOL_NAMES, BEING_INTERJECTION_EVENT, beginBeingTurn, boundaryInterjections, leftoverNote, runInterjectionTool, interjectionToolTexts, interjectionToolSchemas, interjectionToolsGemini } from '@/lib/beingInterjection';
+import { wakeForInterjection } from '@/lib/beingInterjectionWake';
 import { ensureLmStudioLaunched, getLocalModelsMeta, loadLocalModel } from '@/lib/localModels';
 import { isMockModelId, mockNameFromId, planMockRound, planZombieRound, zombieCoordsNormalized, mockChunks, lastToolResultText, fillLastResult, mockRoundsDoneFor } from '@/lib/mockModel';
 import { loadMockScenario } from '@/lib/mockModelStore';
@@ -1533,7 +1534,7 @@ async function streamClaudeViaAgentSDK(args: {
             // Interjections between beings whose turns run at the same time
             // (lib/beingInterjection.ts). One executor for every provider path.
             const bt = interjectionToolTexts(language === 'ja');
-            const biCtx = { me: folderName, ja: language === 'ja', signal: turnAbort.signal };
+            const biCtx = { me: folderName, ja: language === 'ja', signal: turnAbort.signal, wake: wakeForInterjection };
             nexusTools.push(
               sdk.tool(
                 'send_interjection',
@@ -4315,7 +4316,7 @@ async function streamViaAnthropicCompat(args: {
               } else if (tu.name === 'search_attachments') {
                 resultContent = await runSearchAttachments(folderName, String(tu.input?.query || '').trim(), !!tu.input?.regex, agentFullSystemAccess);
               } else if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(tu.name)) {
-                resultContent = await runInterjectionTool(tu.name, tu.input || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal });
+                resultContent = await runInterjectionTool(tu.name, tu.input || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal, wake: wakeForInterjection });
               } else if ((LETTER_TOOL_NAMES as readonly string[]).includes(tu.name)) {
                 resultContent = await runLetterTool(tu.name, tu.input || {}, { me: folderName, convoId, instructions: I, fullAccess: agentFullSystemAccess });
               } else if ((BROWSER_TOOL_NAMES as readonly string[]).includes(tu.name)) {
@@ -7096,7 +7097,7 @@ export async function POST(req: Request) {
                   } else if (tu.name === 'search_attachments') {
                     resultContent = await runSearchAttachments(folderName, String(tu.input?.query || '').trim(), !!tu.input?.regex, attachmentPathsVisible);
                   } else if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(tu.name)) {
-                    resultContent = await runInterjectionTool(tu.name, tu.input || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal });
+                    resultContent = await runInterjectionTool(tu.name, tu.input || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal, wake: wakeForInterjection });
                   } else if ((LETTER_TOOL_NAMES as readonly string[]).includes(tu.name)) {
                     // Mail between identities. `me` is folderName — the sender is
                     // never taken from the model's arguments.
@@ -8646,7 +8647,7 @@ export async function POST(req: Request) {
                     } else if (fc.name === 'search_attachments') {
                       result = { report: await runSearchAttachments(folderName, String(fc.args?.query || '').trim(), !!fc.args?.regex, attachmentPathsVisible) };
                     } else if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(fc.name)) {
-                      result = { report: await runInterjectionTool(fc.name, fc.args || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal }) };
+                      result = { report: await runInterjectionTool(fc.name, fc.args || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal, wake: wakeForInterjection }) };
                     } else if ((LETTER_TOOL_NAMES as readonly string[]).includes(fc.name)) {
                       // Mail between identities. `me` is folderName — the sender
                       // is never taken from the model's arguments.
@@ -11331,7 +11332,7 @@ export async function POST(req: Request) {
                     } else if (tc.name === 'search_attachments') {
                       resultText = await runSearchAttachments(folderName, String(parsed.query || '').trim(), !!parsed.regex, attachmentPathsVisible);
                     } else if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(tc.name)) {
-                      resultText = await runInterjectionTool(tc.name, parsed || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal });
+                      resultText = await runInterjectionTool(tc.name, parsed || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal, wake: wakeForInterjection });
                     } else if ((LETTER_TOOL_NAMES as readonly string[]).includes(tc.name)) {
                       // Mail between identities. `me` is folderName — the sender
                       // is never taken from the model's arguments.

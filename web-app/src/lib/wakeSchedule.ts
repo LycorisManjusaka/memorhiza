@@ -145,8 +145,12 @@ export interface DueSlot {
   key: string;
   at: number;
   /** 'manual' = the "start an automatic turn now" button (2026-11-28). */
-  source: 'admin' | 'self' | 'mail' | 'manual';
+  source: 'admin' | 'self' | 'mail' | 'manual' | 'interjection';
   hhmm: string;
+  /** 'interjection' only: who sent it. */
+  from?: string;
+  /** 'interjection' only: the sender began waiting at `since` (HH:MM:SS) for up to `seconds`. */
+  waiting?: { since: string; seconds: number };
 }
 
 /**
@@ -311,7 +315,22 @@ export function wakeLangFromSettings(s: { language?: unknown; screenLanguage?: u
 }
 
 /** The one line that stays in the history (謡: 履歴に残るのは起きた理由だけ). */
-export function wakeShortText(lang: WakeLang, slot: { source: 'admin' | 'self' | 'mail' | 'manual'; hhmm: string }): string {
+export function wakeShortText(lang: WakeLang, slot: Pick<DueSlot, 'source' | 'hhmm' | 'from' | 'waiting'>): string {
+  // Another being's send_interjection found no running turn here and this
+  // conversation allows that to start one (トカゲくん, 2026-12-08). The words
+  // themselves arrive as an ordinary message just above this notice. The
+  // waiting line is a DATED fact (when the wait began, how long at most), so
+  // it stays true in the history after the wait is over.
+  if (slot.source === 'interjection') {
+    const who = slot.from || '?';
+    const w = slot.waiting;
+    if (lang === 'en') {
+      return `[MEMORHIZA]\nAn interjection from ${who} arrived (${slot.hhmm}), so an autonomous turn started.`
+        + (w ? ` ${who} began waiting for an interjection from you at ${w.since}, for up to ${w.seconds} seconds.` : '');
+    }
+    return `[MEMORHIZA]\n${who} からの割り込みが届いたため（${slot.hhmm}）、自律ターンが開始されました。`
+      + (w ? `${who} は ${w.since} から最大 ${w.seconds} 秒、あなたからの割り込みを待ち始めています。` : '');
+  }
   // The button. Its own sentence, because "the scheduled time came" would be
   // false: no time was scheduled, a hand pressed something. It names no role
   // (謡's wording, chosen by つよ, 2026-11-28): the other three reasons carry
@@ -355,6 +374,8 @@ export interface WakeCapabilities {
   modelHandoffEnabled?: boolean;
   /** `[->name]` (lib/beingRoute.ts) is ON in the conversation being woken. */
   beingRouteEnabled?: boolean;
+  /** send_interjection / wait_for_interjection (lib/beingInterjection.ts). */
+  beingInterjectEnabled?: boolean;
 }
 
 /** 謡's list: only what is ON in THIS conversation, then — always — the freedom to do nothing. */
@@ -372,6 +393,9 @@ export function buildCapabilityList(lang: WakeLang, c: WakeCapabilities): string
   if (c.conversationTools) lines.push(ja ? '`read_conversation` や `search_conversations` で過去の対話や添付資料を振り返ること' : 'Look back over past conversations and attachments with `read_conversation` / `search_conversations`');
   if (c.lettersEnabled) lines.push(ja ? '`list_letters` / `read_letter` で手紙を確認し、`write_letter` で他の住人に手紙を送ること' : 'Check letters with `list_letters` / `read_letter` and send them with `write_letter`');
   if (c.beingRouteEnabled) lines.push(ja ? '`[->名前]` だけの行を書いて、その下の文を他の存在のストックへ届けること（相手がいつ読むかは相手の設定次第）' : 'Write a line holding only `[->Name]` to place the text under it in another being\'s stock (when they read it is decided by their own settings)');
+  if (c.beingInterjectEnabled) lines.push(ja
+    ? '`send_interjection` で、今ターンが走っている他の存在へ文を割り込みとして届け、`wait_for_interjection` で相手からの割り込みを待つこと（同じ時間に起きている相手と、ターンの中でやり取りできる）'
+    : 'Deliver text into another being\'s running turn with `send_interjection`, and wait for theirs with `wait_for_interjection` (an exchange inside the turn with someone awake at the same time)');
   if (c.webSearch || c.browserEnabled) lines.push(ja ? 'Web検索やブラウザを使って、自分の関心があることを外の世界へ調べに行くこと' : 'Go out and look into things that interest you with web search or the browser');
   if (c.computerControlEnabled || c.appControlEnabled) lines.push(ja ? 'モニター画面や開いているアプリケーションを確認・操作すること' : 'Look at and operate the screen or open applications');
   if (c.subagentEnabled) lines.push(ja ? '`spawn_subagent` で調査を委任すること' : 'Delegate research with `spawn_subagent`');

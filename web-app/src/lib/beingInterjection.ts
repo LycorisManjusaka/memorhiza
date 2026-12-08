@@ -16,9 +16,10 @@
 // inbox is handed over at the next tool boundary (the same six places a partner
 // interjection and a mid-turn letter notice are handed over), or returned by
 // wait_for_interjection if they are inside it. If their turn ends first, it is
-// handed over at the start of their next turn, marked as such. Nothing is sent
-// to a being with no running turn: the sender is told, and uses a letter or
-// [->name] instead.
+// handed over at the start of their next turn, marked as such. A being with no
+// running turn is WOKEN when their conversation allows it (autoTriggers
+// `interjection`; the text goes to their stock as an ordinary message — see
+// WokenBeing below); otherwise nothing is sent and the sender is told.
 //
 // "IS WAITING" IS A FACT, NOT A CLAIM. The line a receiver reads says the
 // sender is waiting only while the sender is actually inside a wait. That is
@@ -106,7 +107,18 @@ export function isWaitingFor(who: string, me: string): boolean {
  * both made a mistyped name read as "they are just not awake yet", and the
  * sender then waited for someone who does not exist.
  */
-export interface SendOutcome { delivered: string[]; notRunning: string[]; unknown?: string[] }
+export interface SendOutcome { delivered: string[]; notRunning: string[]; unknown?: string[]; woken?: WokenBeing[] }
+
+/**
+ * WOKEN BY AN INTERJECTION (トカゲくん, 2026-12-08). A recipient with no
+ * running turn whose conversation allows it is woken instead of refused: the
+ * text is put in their stock as an ordinary message (what `[->name]` writes)
+ * and an ordinary wake is queued behind it. `heldMs` > 0 means the wake is
+ * waiting out the recipient's minimum interval.
+ */
+export interface WokenBeing { name: string; heldMs: number; canInterject: boolean }
+/** Tries to wake `name`; null = not woken (trigger off, no conversation, held at 100%…). Never throws. */
+export type WakeFn = (name: string, from: string, text: string, waitSeconds: number) => Promise<Omit<WokenBeing, 'name'> | null>;
 
 /**
  * Names in `names` that are not in the roster. An absent or EMPTY roster makes
@@ -300,6 +312,16 @@ export function describeSend(o: SendOutcome, ja: boolean): string {
   if (o.notRunning.length) parts.push(ja
     ? `走っているターンが無いので送っていない：${o.notRunning.join('、')}。`
     : `Not sent, no running turn: ${o.notRunning.join(', ')}.`);
+  for (const w of o.woken || []) {
+    const min = Math.max(1, Math.ceil(w.heldMs / 60000));
+    const held = w.heldMs > 0
+      ? (ja ? `相手の自動ターンの最小間隔のため、始まるのは約${min}分後。` : ` Their minimum interval between automatic turns holds the start for about ${min} min.`)
+      : '';
+    const noTools = w.canInterject ? '' : (ja ? '相手は割り込みの道具を持っていない。' : ' They do not have the interjection tools.');
+    parts.push(ja
+      ? `走っているターンが無かったので起こした：${w.name}。文は普通のメッセージとして届く。${held}${noTools}`
+      : `No running turn, so woken: ${w.name}. The text reaches them as an ordinary message.${held}${noTools}`);
+  }
   if (o.unknown?.length) parts.push(describeUnknown(o.unknown, ja));
   if (!parts.length) parts.push(ja ? '宛先が無い。何も送っていない。' : 'No recipient. Nothing was sent.');
   return parts.join(ja ? '' : ' ');
@@ -331,6 +353,13 @@ export interface InterjectionToolCtx {
   me: string; ja: boolean; signal?: AbortSignal; live?: LiveProbe; tickMs?: number;
   /** Roster override (tests). Omitted = the beings directory; null = make no claim. */
   known?: string[] | null;
+  /**
+   * Wakes a recipient that has no running turn. OMITTED = nobody is woken:
+   * the default must not reach the disk, or a test calling this executor
+   * would queue real wakes in the real house. The chat route passes
+   * lib/beingInterjectionWake.wakeForInterjection.
+   */
+  wake?: WakeFn;
 }
 
 /** One executor for every provider path, like runLetterTool. Never throws. */
@@ -348,10 +377,23 @@ export async function runInterjectionTool(name: string, args: Record<string, unk
           : `The text is ${text.length} characters; the limit is ${TEXT_MAX_CHARS}. Nothing was sent.`;
       }
       const sent = sendInterjection(me, names(a.to), text, { live: ctx.live, known });
-      const head = describeSend(sent, ja);
       const wait = Number(a.wait_seconds);
-      if (!(wait > 0) || sent.delivered.length === 0) return head;
-      const got = await waitForInterjection(me, { seconds: wait, from: sent.delivered, seenRunning: sent.delivered, signal: ctx.signal, live: ctx.live, tickMs: ctx.tickMs });
+      const waitS = wait > 0 ? clampWait(wait) : 0;
+      if (ctx.wake && sent.notRunning.length) {
+        const still: string[] = [];
+        for (const n of sent.notRunning) {
+          let w: Omit<WokenBeing, 'name'> | null = null;
+          try { w = await ctx.wake(n, me, text, waitS); } catch { w = null; }
+          if (w) (sent.woken ||= []).push({ name: n, ...w }); else still.push(n);
+        }
+        sent.notRunning = still;
+      }
+      const head = describeSend(sent, ja);
+      // A woken being has not STARTED yet: it is awaited, not counted as seen
+      // running (see waitForInterjection — an unseen turn has not "ended").
+      const awaited = [...sent.delivered, ...(sent.woken || []).map((w) => w.name)];
+      if (!waitS || awaited.length === 0) return head;
+      const got = await waitForInterjection(me, { seconds: waitS, from: awaited, seenRunning: sent.delivered, signal: ctx.signal, live: ctx.live, tickMs: ctx.tickMs });
       return `${head}\n${describeWait(got, me, ja)}`;
     }
     if (name === WAIT_FOR_INTERJECTION) {
@@ -381,7 +423,7 @@ export interface InterjectionToolTexts {
 
 export function interjectionToolTexts(ja: boolean): InterjectionToolTexts {
   return ja ? {
-    sendDesc: '今ターンが走っている他の存在へ、文を割り込みとして届ける。相手は次の道具呼び出しの直後に読む（待っていればすぐ）。走っていない相手には送られず、そう返る。記録には残らない。',
+    sendDesc: '今ターンが走っている他の存在へ、文を割り込みとして届ける。相手は次の道具呼び出しの直後に読む（待っていればすぐ）。走っていない相手は、相手の設定が許せば起こされ、文は普通のメッセージとして届く。許していなければ送られない。どちらだったかは結果に書かれる。',
     toParam: '宛先の存在名（複数可）',
     textParam: '届ける文',
     waitParam: '送ったあと、その相手からの割り込みをこの秒数まで待つ（省略＝待たない、最大600）',
@@ -389,7 +431,7 @@ export function interjectionToolTexts(ja: boolean): InterjectionToolTexts {
     secondsParam: '待つ秒数（既定120、最大600）',
     fromParam: 'この存在からの割り込みだけを待つ（省略＝誰からでも）。まだ始まっていないターンは始まるのを待つ。始まったターンが終わればすぐ返る',
   } : {
-    sendDesc: 'Deliver text into the running turn of other beings. They read it right after their next tool call (at once if waiting). A being with no running turn is not sent to, and the result says so. Nothing is stored.',
+    sendDesc: 'Deliver text into the running turn of other beings. They read it right after their next tool call (at once if waiting). A being with no running turn is woken if their settings allow it (the text then reaches them as an ordinary message), otherwise not sent to; the result says which.',
     toParam: 'Recipient being names (one or more)',
     textParam: 'The text to deliver',
     waitParam: 'After sending, wait up to this many seconds for an interjection from those recipients (omit = do not wait, max 600)',
