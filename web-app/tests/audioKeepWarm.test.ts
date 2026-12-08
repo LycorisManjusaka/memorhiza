@@ -81,7 +81,7 @@ test('keepWarmWaitMs honours the chosen interval and keeps 4 min when none is gi
 test('the timer, the chip and the saved conversation all read the same minutes', () => {
   const src = fs.readFileSync('src/components/ChatArea.tsx', 'utf-8');
   assert.match(src, /setAudioKeepWarmMin\(keepWarmMinutes\(data\.audioKeepWarmMin\)\)/);
-  assert.match(src, /audioKeepWarm, audioKeepWarmMin, autoStopAtFull,/);
+  assert.match(src, /audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull,/);
   assert.match(src, /keepWarmWaitMs\(last, Date\.now\(\), keepWarmMs\(audioKeepWarmMin\)\)/);
   assert.match(src, /<KeepWarmChip messages=\{messages\} minutes=\{audioKeepWarmMin\} \/>/);
   const chip = fs.readFileSync('src/components/KeepWarmChip.tsx', 'utf-8');

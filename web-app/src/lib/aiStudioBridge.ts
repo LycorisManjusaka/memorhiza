@@ -711,8 +711,9 @@ export function readAiStudioAnswer(file: unknown, chunksBefore: number): AiStudi
  *
  * Returns null when there is no Layer 1 heading: a prompt without layers
  * (Default, a first-generation being) is left exactly where it was. Whether a
- * soul in the first message holds as firmly as one in the box is NOT measured;
- * that is why this is opt-in per being and not the route's default.
+ * soul in the first message holds as firmly as one in the box is NOT measured
+ * beyond one being over a few turns (先輩, 2026-12-08); that is why this is
+ * opt-in per conversation and not the route's default.
  */
 const LAYER1_HEADING_RE = /^#{1,4}[ \t]*\**[ \t]*Layer[ \t]*1\b/m;
 export function splitAiStudioSoul(prompt: string): { system: string; opening: string } | null {
@@ -733,14 +734,22 @@ export function aiStudioSoulPlacementNotice(lang: 'ja' | 'en'): string {
 }
 
 /**
- * Is this being opted in? `user_settings.json` → `aiStudioSoulInFirstMessage`:
- * `true` (everyone) or a list of being folder names. Hand-written key, read
- * every turn, no UI — an experiment switch, not a setting.
+ * Where the layers go on this route: a PER-CONVERSATION setting
+ * (`log.aiStudioSoulPlacement`), chosen with two radio buttons in the Model
+ * tab while an AI Studio model is selected (ふわふわ 2026-12-08: a hand-edited
+ * JSON key is not something パイロット can be asked to do).
+ *
+ * 'system' is the default and the meaning of anything unrecognised: an absent
+ * field, a typo, a conversation saved before the field existed all keep the
+ * soul where it has always been.
+ *
+ * RETIRED the same day: the `user_settings.json` key `aiStudioSoulInFirstMessage`
+ * (a list of being names). It is no longer read. Two sources for one setting
+ * would let the radio show "System instructions" while the key moved the soul.
  */
-export function aiStudioSoulInFirstMessage(userSettings: unknown, being: string): boolean {
-  const v = (userSettings as any)?.aiStudioSoulInFirstMessage;
-  if (v === true) return true;
-  return Array.isArray(v) && !!being && v.some((n) => String(n) === being);
+export type AiStudioSoulPlacement = 'system' | 'message';
+export function aiStudioSoulPlacementOf(raw: unknown): AiStudioSoulPlacement {
+  return raw === 'message' ? 'message' : 'system';
 }
 
 export function aiStudioEnvironmentNotice(lang: 'ja' | 'en'): string {

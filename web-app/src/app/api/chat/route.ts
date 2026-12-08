@@ -377,7 +377,7 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulInFirstMessage, aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
@@ -4677,6 +4677,8 @@ export async function POST(req: Request) {
       audioSession = false,
       audioSessionRule = '',
       audioSessionRuleEnabled = true,
+      // Google AI Studio route: 'system' | 'message' (Model tab radio).
+      aiStudioSoulPlacement = 'system',
       // ── Browser control ──────────────────────────────────────────────────
       // Per-Entity, OFF unless deliberately turned on. A request that omits the
       // field gets no browser: a test window, a script, or an older client must
@@ -7241,12 +7243,11 @@ export async function POST(req: Request) {
               // Soul placement experiment (lib/aiStudioBridge.ts,
               // splitAiStudioSoul): opted-in beings get Layer 1 onward as the
               // opening message; the Binding and the notices stay in the box.
-              let soulSplit: { system: string; opening: string } | null = null;
-              try {
-                if (aiStudioSoulInFirstMessage(await loadUserSettings(), String(folderName || ''))) {
-                  soulSplit = splitAiStudioSoul(String(enhancedSystemPrompt || ''));
-                }
-              } catch { /* unreadable settings: the box, as before */ }
+              // The choice is the conversation's own (Model tab radio).
+              const soulSplit: { system: string; opening: string } | null =
+                aiStudioSoulPlacementOf(aiStudioSoulPlacement) === 'message'
+                  ? splitAiStudioSoul(String(enhancedSystemPrompt || ''))
+                  : null;
               const soul = soulSplit
                 ? [soulSplit.system, aiStudioEnvironmentNotice(envLang), aiStudioSoulPlacementNotice(envLang)].filter(Boolean).join('\n\n')
                 : `${enhancedSystemPrompt}\n\n${aiStudioEnvironmentNotice(envLang)}`;

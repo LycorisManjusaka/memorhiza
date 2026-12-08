@@ -113,6 +113,7 @@ const WIRE_KEYS = [
   'injectTurnId', 'clientId', 'baseBindingMode', 'bindingLayered',
   'continueFromMessage', 'maxToolIterations', 'betrayalDefense',
   'audioSession', 'audioSessionRule', 'audioSessionRuleEnabled',
+  'aiStudioSoulPlacement',
 ];
 
 describe('buildTurnRequestBody — the exact key set', () => {

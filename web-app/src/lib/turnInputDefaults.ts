@@ -133,6 +133,9 @@ export const SUPPLIED_BY_CALLER = [
   'audioSession',
   'audioSessionRule',
   'audioSessionRuleEnabled',
+  // AI Studio soul placement (2026-12-08): same shape — optional on the wire,
+  // read from the log, clamped to 'system' when absent.
+  'aiStudioSoulPlacement',
 ] as const;
 
 export const TURN_INPUT_DEFAULTS: TurnInputDefaults = {

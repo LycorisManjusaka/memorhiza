@@ -60,7 +60,7 @@ import { placeAnnouncedUser } from '@/lib/announcedUser';
 import { retiredModelLabel } from '@/lib/retiredModels';
 import { parseSnapshot, viewWindow, weekPace, WEEK_MS, type ClaudeUsageSnapshot, type WindowView } from '@/lib/claudeUsage';
 import { isOpenCodeModel, parseGoUsage, windowPace, monthWindowStart, type GoUsageSnapshot, openCodeGoHandoffRows } from '@/lib/opencodeGo';
-import { aiStudioHandoffRows } from '@/lib/aiStudioBridge';
+import { aiStudioHandoffRows, isAiStudioModel, aiStudioSoulPlacementOf, type AiStudioSoulPlacement } from '@/lib/aiStudioBridge';
 import { buildSoulExport, soulExportFilename } from '@/lib/soulExport';
 import { defaultSummaryHintForLang } from '@/lib/summaryHint';
 import { useT, useLanguage, Tx, renderRich } from '@/lib/i18n';
@@ -797,6 +797,9 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   const [audioRuleEnabled, setAudioRuleEnabled] = useState(true);
   const [audioKeepWarm, setAudioKeepWarm] = useState(false); // audioKeepWarm: lib/audioKeepWarm.ts
   const [audioKeepWarmMin, setAudioKeepWarmMin] = useState<number>(KEEP_WARM_DEFAULT_MIN);
+  // ふわふわ 2026-12-08: where the layers ride on the Google AI Studio route.
+  // Absent on disk = 'system'. See lib/aiStudioBridge.ts#aiStudioSoulPlacementOf.
+  const [aiStudioSoulPlacement, setAiStudioSoulPlacement] = useState<AiStudioSoulPlacement>('system');
   // つよ 2026-11-17: turns nobody asked for wait while the context is at 100%.
   // Default ON (absent on disk = ON). See lib/autoHold.ts.
   const [autoStopAtFull, setAutoStopAtFull] = useState(true);
@@ -1769,6 +1772,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     setAudioRuleEnabled(data.audioSessionRuleEnabled !== false);
     setAudioKeepWarm(data.audioKeepWarm === true);
     setAudioKeepWarmMin(keepWarmMinutes(data.audioKeepWarmMin));
+    setAiStudioSoulPlacement(aiStudioSoulPlacementOf(data.aiStudioSoulPlacement));
     setAutoStopAtFull(data.autoStopAtFull !== false);
     setAutoSoulUpdate(data.autoSoulUpdate === true);
     setLocalAiName(data.aiName || aiName);
@@ -2129,8 +2133,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // is what keeps the dependency list complete — it caught claudeAuthMode,
   // which the old inline save-effect dep array had silently dropped.
   const buildLogData = useCallback((msgs: unknown[]) => ({
-    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
-  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
+    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
+  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
 
   useEffect(() => {
     // Skip the disk-save POST WHILE a reply is streaming (loading === true).
@@ -9540,6 +9544,25 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                   localModelsError={localModelsError}
                   onRefreshLocal={refreshLocalModels}
                 />
+
+                {isAiStudioModel(specificModel) && (
+                  <div className="mb-4">
+                    <div className="text-xs font-medium text-muted-foreground mb-1">{t('model.aistudio.soulPlacement')}</div>
+                    {(['system', 'message'] as const).map((p) => (
+                      <label key={p} className="flex items-center gap-2 cursor-pointer text-sm text-foreground py-0.5">
+                        <input
+                          type="radio"
+                          name="aistudio-soul-placement"
+                          checked={aiStudioSoulPlacement === p}
+                          onChange={() => setAiStudioSoulPlacement(p)}
+                          className="border-border text-sky-500 focus:ring-sky-500 bg-background"
+                        />
+                        <span>{t(p === 'system' ? 'model.aistudio.soulPlacement.system' : 'model.aistudio.soulPlacement.message')}</span>
+                      </label>
+                    ))}
+                    <div className="text-[10px] text-muted-foreground leading-relaxed mt-1">{t('model.aistudio.soulPlacement.help')}</div>
+                  </div>
+                )}
 
                 {localAiName === 'Local' && (
                   <>

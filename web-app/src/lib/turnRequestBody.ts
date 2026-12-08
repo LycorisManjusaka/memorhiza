@@ -101,6 +101,12 @@ export interface TurnRequestInput {
   audioSessionRule?: string;
   /** つよ 2026-11-17: show the hidden audio text at all. Absent = ON. */
   audioSessionRuleEnabled?: boolean;
+  /**
+   * Google AI Studio route only: 'system' (default) or 'message' — where the
+   * layers ride (lib/aiStudioBridge.ts#aiStudioSoulPlacementOf). Optional:
+   * absent = 'system'.
+   */
+  aiStudioSoulPlacement?: string;
 
   browserEnabled: boolean;
   /** Text as typed in the UI; this module turns it into the wire array. */
@@ -216,6 +222,7 @@ export function buildTurnRequestBody(
     audioSession: input.audioSession === true,
     audioSessionRule: input.audioSessionRule ?? '',
     audioSessionRuleEnabled: input.audioSessionRuleEnabled !== false,
+    aiStudioSoulPlacement: input.aiStudioSoulPlacement === 'message' ? 'message' : 'system',
     browserEnabled: input.browserEnabled,
     // Text in the UI, array on the wire. Split on newlines and commas so the
     // box accepts whichever way the host list was typed.

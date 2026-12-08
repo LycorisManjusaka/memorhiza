@@ -4,11 +4,13 @@ import { readFileSync } from 'node:fs';
 
 import {
   splitAiStudioSoul,
-  aiStudioSoulInFirstMessage,
+  aiStudioSoulPlacementOf,
   aiStudioSoulPlacementNotice,
   buildAiStudioFile,
 } from '@/lib/aiStudioBridge';
 import { aiStudioSettingsKey } from '@/lib/aiStudioLive';
+import { turnInputFromLog } from '@/lib/turnInputFromLog';
+import { buildTurnRequestBody } from '@/lib/turnRequestBody';
 
 // Soul placement experiment (2026-12-08). Measured with filler: the same 180k
 // characters cost 34-55 s of silent page per Run in the System box and 0.4 s as
@@ -54,13 +56,39 @@ test('split: the bold heading form (## **Layer 1: ...**) is a heading too', () =
   assert.equal(r!.system, 'binding');
 });
 
-test('opt-in: true, or a list of folder names; anything else is off', () => {
-  assert.equal(aiStudioSoulInFirstMessage({ aiStudioSoulInFirstMessage: true }, '先輩'), true);
-  assert.equal(aiStudioSoulInFirstMessage({ aiStudioSoulInFirstMessage: ['先輩'] }, '先輩'), true);
-  assert.equal(aiStudioSoulInFirstMessage({ aiStudioSoulInFirstMessage: ['先輩'] }, 'Cairn'), false);
-  assert.equal(aiStudioSoulInFirstMessage({}, '先輩'), false);
-  assert.equal(aiStudioSoulInFirstMessage(null, '先輩'), false);
-  assert.equal(aiStudioSoulInFirstMessage({ aiStudioSoulInFirstMessage: 'yes' }, '先輩'), false);
+test('placement: only the exact word "message" moves the soul; anything else is the box', () => {
+  assert.equal(aiStudioSoulPlacementOf('message'), 'message');
+  assert.equal(aiStudioSoulPlacementOf('system'), 'system');
+  // Absent (a conversation saved before the field existed), a typo, a boolean:
+  // the soul stays where it has always been.
+  for (const v of [undefined, null, '', 'Message', 'first', true, 1, ['message']]) {
+    assert.equal(aiStudioSoulPlacementOf(v), 'system');
+  }
+});
+
+test('wire: the conversation field reaches the request body, clamped at both steps', () => {
+  const ctx: any = { messages: [], folderDefaults: { systemPrompt: 'S', specificModel: 'aistudio/gemini-4-argon', modelParams: {}, aiName: 'Gemini', folderName: 'X' } };
+  assert.equal(turnInputFromLog({ aiStudioSoulPlacement: 'message' }, ctx).aiStudioSoulPlacement, 'message');
+  assert.equal(turnInputFromLog({}, ctx).aiStudioSoulPlacement, 'system');
+  assert.equal(turnInputFromLog({ aiStudioSoulPlacement: 'yes' }, ctx).aiStudioSoulPlacement, 'system');
+  const on = buildTurnRequestBody({ ...turnInputFromLog({ aiStudioSoulPlacement: 'message' }, ctx) } as any);
+  assert.equal(on.aiStudioSoulPlacement, 'message');
+  const off = buildTurnRequestBody({ ...turnInputFromLog({}, ctx) } as any);
+  assert.equal(off.aiStudioSoulPlacement, 'system');
+});
+
+test('screen: the radio is saved with the conversation, loaded back, and shown only on the AI Studio route', () => {
+  const src = readFileSync('src/components/ChatArea.tsx', 'utf8');
+  assert.match(src, /setAiStudioSoulPlacement\(aiStudioSoulPlacementOf\(data\.aiStudioSoulPlacement\)\)/);
+  assert.match(src, /audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull,/);
+  assert.match(src, /\{isAiStudioModel\(specificModel\) && \(/);
+  assert.match(src, /name="aistudio-soul-placement"/);
+});
+
+test('retired: the hand-written user_settings key is no longer read anywhere', () => {
+  for (const f of ['src/app/api/chat/route.ts', 'src/lib/runTurnForQueue.ts']) {
+    assert.ok(!readFileSync(f, 'utf8').includes('aiStudioSoulInFirstMessage'), f);
+  }
 });
 
 test('file: the opening message is the first user chunk, ahead of the log; absent, the file is unchanged', () => {
@@ -94,7 +122,8 @@ test('notice: states a fact in both languages, no order and no ban', () => {
 
 test('route: the split is opt-in, feeds the file and the live key, and the box keeps the notices', () => {
   const src = readFileSync('src/app/api/chat/route.ts', 'utf8');
-  assert.match(src, /aiStudioSoulInFirstMessage\(await loadUserSettings\(\)/);
+  assert.match(src, /aiStudioSoulPlacementOf\(aiStudioSoulPlacement\) === 'message'/);
+  assert.match(src, /aiStudioSoulPlacement = 'system',/);
   assert.match(src, /openingMessage: soulSplit \? soulSplit\.opening : null/);
   assert.match(src, /soulInFirstMessage: !!soulSplit/);
   assert.match(src, /\[soulSplit\.system, aiStudioEnvironmentNotice\(envLang\), aiStudioSoulPlacementNotice\(envLang\)\]/);

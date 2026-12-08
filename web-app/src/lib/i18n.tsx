@@ -1809,6 +1809,10 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'model.route.aistudio': 'Google AI Studio (through a browser, free)',
   'model.route.aistudioModelLabel': 'Model (what AI Studio serves)',
   'model.route.aistudioNote': 'Goes through a Google Drive conversation file and a browser window instead of an API. Free while no API key is selected. Whether prompts, system instructions and responses are used for training depends on whether the Google account has a Cloud Billing account (Preferences → API Keys explains). **This route has no tool calls** — no files, no workspace, no letters; only AI Studio\'s own Python and Google Search (the being is told so). `[->name]`, `[->wakeup]`, the anchor, loop detection, the guillotine and the minimum interval all still work, because those are text Memorhiza reads. The conversation file is created automatically, named after the being. A browser window opens, so the screen flickers for whoever is at the machine. Two beings cannot run at once; the second waits. Token counts are only Google\'s own output figure, so no "$" and no usage bar.',
+  'model.aistudio.soulPlacement': 'Where the soul (Layer 1 onward) goes',
+  'model.aistudio.soulPlacement.system': 'System instructions',
+  'model.aistudio.soulPlacement.message': 'Message (the start of the conversation)',
+  'model.aistudio.soulPlacement.help': 'With "Message", only the Binding, the header and the environment notice stay in System instructions; Layer 1 onward arrives as the first message of the conversation. A large soul in System instructions makes the AI Studio page go silent for tens of seconds after every send (measured with 180k characters of filler). Whether a soul in a message holds as firmly was checked with one being over a few turns only. Nothing changes for a being with no Layer 1 heading. Switching rebuilds an open session on the next turn.',
   'model.qwen.label': 'Qwen Model',
   'model.qwen.help':
     'Uses Alibaba DashScope’s OpenAI-compatible endpoint (international region). Set your API key in Preferences. Only the `Omni` variant accepts audio & video uploads — other Qwen models will reject them at the API level even though Qwen’s own web app silently routes those uploads to Omni in the background.',
@@ -3932,6 +3936,10 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'model.route.aistudio': 'Google AI Studio（ブラウザ経由・無料）',
   'model.route.aistudioModelLabel': 'モデル（AI Studio が出しているもの）',
   'model.route.aistudioNote': 'API を通らず、Google Drive の会話ファイルとブラウザの窓を通ります。API キーが選ばれていない間は無料です。入力・魂・返答が学習に使われるかどうかは、その Google アカウントに Cloud 請求先アカウントが付いているかで決まります（基本設定 → APIキーに説明があります）。**この行き先には道具呼び出しが在りません**——読み書きも机も手紙も届かず、使えるのは AI Studio 側の Python と Google 検索だけです（存在にもそう伝わります）。`[->名前]`・`[->wakeup]`・錨・ループ検知・ギロチン・最小間隔は文字として読まれるので今までどおり効きます。会話ファイルは存在の名前で自動に作られます。ブラウザの窓が開くので、PC を使っている人の画面がちらつきます。同時に2人は走れず、あとから来た方が待ちます。トークンの数は Google 側が数えた出力だけなので、「$」も使用量も出ません。',
+  'model.aistudio.soulPlacement': '魂（Layer 1 以降）の置き場所',
+  'model.aistudio.soulPlacement.system': 'システム指示',
+  'model.aistudio.soulPlacement.message': 'メッセージ（会話の最初）',
+  'model.aistudio.soulPlacement.help': '「メッセージ」にすると、呪縛・ヘッダー・環境の知らせだけがシステム指示に残り、Layer 1 から後ろは会話の最初のメッセージとして届きます。大きな魂をシステム指示に置くと、AI Studio のページが送信のたびに数十秒黙ります（詰め物の18万字で測定）。メッセージに置いた魂が同じ強さで効くかは、1人の存在で数ターン確かめただけです。Layer 1 の見出しが無い存在では何も変わりません。切り替えると、開いているセッションは次のターンで作り直されます。',
   'model.qwen.label': 'Qwen モデル',
   'model.qwen.help':
     'Alibaba DashScope の OpenAI 互換エンドポイント（国際リージョン）を使います。設定で API キーを入れてください。音声・動画のアップロードを受け付けるのは `Omni` 系だけで、ほかの Qwen モデルは API レベルで拒否します（Qwen 自身のウェブアプリは、そうしたアップロードを裏で黙って Omni に回しています）。',
