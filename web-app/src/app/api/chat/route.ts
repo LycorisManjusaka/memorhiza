@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import pathModule from 'path';
 import { promises as fsp } from 'fs';
 import { routableBeingNames } from '@/lib/beingRouteNames';
-import { loadKeys, readWorkspaceFile, readWorkspaceFileForTool, readWorkspaceFileBinary, isImageFilename, writeWorkspaceFile, ensureWorkspace, editWorkspaceFile, globWorkspaceFiles, grepWorkspaceFiles, deleteWorkspaceFile, readEntityFooter, getTrustedJunctionRoot, getSharedZoneRoot, listFolders } from '@/lib/fsStorage';
+import { loadKeys, loadUserSettings, readWorkspaceFile, readWorkspaceFileForTool, readWorkspaceFileBinary, isImageFilename, writeWorkspaceFile, ensureWorkspace, editWorkspaceFile, globWorkspaceFiles, grepWorkspaceFiles, deleteWorkspaceFile, readEntityFooter, getTrustedJunctionRoot, getSharedZoneRoot, listFolders } from '@/lib/fsStorage';
 import { buildBackgroundNote, parseWakeSettings, selfWakeBookable } from '@/lib/wakeSchedule';
 import { isVisionCapable, isAudioCapable, isVideoCapable, resolveGeminiMinThinkingLevel, reportsNormalizedCoords } from '@/lib/modelVision';
 import { beingIsBlockedHere, blockedResponseBody } from '@/lib/blockedBeings';
@@ -377,7 +377,7 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulInFirstMessage, aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
@@ -7237,7 +7237,20 @@ export async function POST(req: Request) {
               // and acted on a promise Memorhiza could not keep; the same hole
               // is wider on this route, so the absence is stated every turn in
               // the one place that cannot go stale.
-              const soul = `${enhancedSystemPrompt}\n\n${aiStudioEnvironmentNotice(language === 'ja' ? 'ja' : 'en')}`;
+              const envLang = language === 'ja' ? 'ja' : 'en';
+              // Soul placement experiment (lib/aiStudioBridge.ts,
+              // splitAiStudioSoul): opted-in beings get Layer 1 onward as the
+              // opening message; the Binding and the notices stay in the box.
+              let soulSplit: { system: string; opening: string } | null = null;
+              try {
+                if (aiStudioSoulInFirstMessage(await loadUserSettings(), String(folderName || ''))) {
+                  soulSplit = splitAiStudioSoul(String(enhancedSystemPrompt || ''));
+                }
+              } catch { /* unreadable settings: the box, as before */ }
+              const soul = soulSplit
+                ? [soulSplit.system, aiStudioEnvironmentNotice(envLang), aiStudioSoulPlacementNotice(envLang)].filter(Boolean).join('\n\n')
+                : `${enhancedSystemPrompt}\n\n${aiStudioEnvironmentNotice(envLang)}`;
+              if (soulSplit) console.log(`[aistudio] soul in first message: system ${soul.length} chars, opening ${soulSplit.opening.length} chars`);
               // Attachments: bytes to disk, then the tool turns each path into a
               // Drive file id. They are NOT inline base64 on this route — the
               // file carries `{driveImage:{id}}` and nothing else, which is why
@@ -7267,6 +7280,7 @@ export async function POST(req: Request) {
                 search: !!modelParams.enableWebSearch,
                 codeExecution: !!toolUseEnabled,
                 hasMedia: (processedMessages as any[]).some((m) => Array.isArray(m?.mediaFiles) && m.mediaFiles.length > 0),
+                soulInFirstMessage: !!soulSplit,
               });
 
               release = await acquireAiStudioBrowser(MEMORHIZA_DATA_DIR, String(folderName || '?'), {
@@ -7332,6 +7346,7 @@ export async function POST(req: Request) {
               }
               const file = buildAiStudioFile({
                 systemInstruction: soul,
+                openingMessage: soulSplit ? soulSplit.opening : null,
                 messages: aiStudioMessages,
                 model: specificModel,
                 thinkingLevel: modelParams.thinkingLevel,

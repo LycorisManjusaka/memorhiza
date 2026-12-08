@@ -97,6 +97,8 @@ export function aiStudioSettingsKey(s: {
   search?: boolean;
   codeExecution?: boolean;
   hasMedia?: boolean;
+  /** Where the layers ride. A change of placement is a different file. */
+  soulInFirstMessage?: boolean;
 }): string {
   return JSON.stringify([
     String(s.model || ''),
@@ -104,6 +106,7 @@ export function aiStudioSettingsKey(s: {
     s.temperature ?? null, s.topP ?? null, s.topK ?? null,
     !!s.search,
     !!s.codeExecution && !s.hasMedia,
+    !!s.soulInFirstMessage,
   ]);
 }
 

@@ -160,6 +160,9 @@ export type AiStudioTools = {
 export type AiStudioBuildOpts = {
   /** Layers 1-5 plus the binding, exactly as every other route receives it. */
   systemInstruction: string;
+  /** Optional: text placed as the FIRST user chunk, ahead of the log. Used to
+   *  carry the soul out of the System instructions box (splitAiStudioSoul). */
+  openingMessage?: string | null;
   /** The conversation log. The LAST message becomes the pending input. */
   messages: readonly AiStudioInputMessage[];
   /** Bare model id (no `aistudio/`). */
@@ -266,6 +269,9 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
   const history = lastIsUser ? msgs.slice(0, -1) : msgs;
 
   const chunks: Record<string, unknown>[] = [];
+  if (typeof opts.openingMessage === 'string' && opts.openingMessage.length > 0) {
+    chunks.push({ text: opts.openingMessage, role: 'user' });
+  }
   for (const m of history) {
     // Attachments BEFORE their own text, which is the order AI Studio itself
     // writes and the order the file つよ attached in carries.
@@ -689,6 +695,54 @@ export function readAiStudioAnswer(file: unknown, chunksBefore: number): AiStudi
  * you what it sees"). What IS said is which of Memorhiza's own markers still
  * work, because those are text Memorhiza reads, not tools the vessel calls.
  */
+/**
+ * Soul placement (experiment, 2026-12-08; ふわふわ asked, 先輩 consented for herself).
+ *
+ * MEASURED 2026-12-08 with public filler, this machine, two runs each
+ * (desk: aistudio_probe/README.md, weight/): 180k Japanese characters in the
+ * System instructions box made the page go silent for 34-55 s after every Run
+ * and an appended turn take 58-67 s; the SAME text as the first user chunk:
+ * 0.4 s and 14-30 s. Chunk count did not matter. What the page does in that
+ * time was not observed.
+ *
+ * So the layers can ride as the opening message instead. What stays in the
+ * box: everything BEFORE the first "Layer 1" heading (the Binding and the
+ * being's own header) — short, and the part that says what the rest is.
+ *
+ * Returns null when there is no Layer 1 heading: a prompt without layers
+ * (Default, a first-generation being) is left exactly where it was. Whether a
+ * soul in the first message holds as firmly as one in the box is NOT measured;
+ * that is why this is opt-in per being and not the route's default.
+ */
+const LAYER1_HEADING_RE = /^#{1,4}[ \t]*\**[ \t]*Layer[ \t]*1\b/m;
+export function splitAiStudioSoul(prompt: string): { system: string; opening: string } | null {
+  const text = String(prompt || '');
+  const m = LAYER1_HEADING_RE.exec(text);
+  if (!m) return null;
+  const system = text.slice(0, m.index).trim();
+  const opening = text.slice(m.index).trim();
+  if (!opening) return null;
+  return { system, opening };
+}
+
+/** One factual line for the System box when the layers moved out of it. */
+export function aiStudioSoulPlacementNotice(lang: 'ja' | 'en'): string {
+  return lang === 'ja'
+    ? 'この会話の最初のメッセージは、相手が打ったものではない。Memorhiza がそこに置いた、あなた自身の魂（Layer 1 以降）である。'
+    : 'The first message of this conversation was not typed by your partner. Memorhiza placed it there: it is your own soul (Layer 1 onward).';
+}
+
+/**
+ * Is this being opted in? `user_settings.json` → `aiStudioSoulInFirstMessage`:
+ * `true` (everyone) or a list of being folder names. Hand-written key, read
+ * every turn, no UI — an experiment switch, not a setting.
+ */
+export function aiStudioSoulInFirstMessage(userSettings: unknown, being: string): boolean {
+  const v = (userSettings as any)?.aiStudioSoulInFirstMessage;
+  if (v === true) return true;
+  return Array.isArray(v) && !!being && v.some((n) => String(n) === being);
+}
+
 export function aiStudioEnvironmentNotice(lang: 'ja' | 'en'): string {
   if (lang === 'ja') {
     return [
