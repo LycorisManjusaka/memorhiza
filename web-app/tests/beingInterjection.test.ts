@@ -57,13 +57,13 @@ test('the receiver need not be waiting: it is handed over at their next tool bou
 test('"waiting for a reply" is stated only while the sender is really inside a wait', async () => {
   start('A', 'ta'); start('B', 'tb');
   // A sends and waits in ONE call; B reads at a boundary while A is waiting.
-  const pending = runInterjectionTool('send_interjection', { to: ['B'], text: 'your move', wait_seconds: 5 }, { me: 'A', ja: true, live, tickMs: 5 });
+  const pending = runInterjectionTool('send_interjection', { to: ['B'], text: 'your move', wait_seconds: 5 }, { me: 'A', ja: true, live, tickMs: 5, known: null });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(isWaitingFor('A', 'B'), true);
   const atB = boundaryInterjections('tb');
   assert.match(atB!.text, /\[A \d\d:\d\d:\d\d・返事を待っている\]/);
   // B answers without waiting; A's call returns with B's text.
-  await runInterjectionTool('send_interjection', { to: ['A'], text: 'e5' }, { me: 'B', ja: true, live });
+  await runInterjectionTool('send_interjection', { to: ['A'], text: 'e5' }, { me: 'B', ja: true, live, known: null });
   const res = await pending;
   assert.match(res, /届けた：B。/);
   assert.match(res, /\[B \d\d:\d\d:\d\d\]\ne5/);
@@ -136,7 +136,7 @@ test('empty and oversized text are refused with a fact, and nothing is sent', as
 test('wait_seconds is ignored when nobody received the text', async () => {
   start('A', 'ta');
   const t0 = Date.now();
-  const r = await runInterjectionTool('send_interjection', { to: ['B'], text: 'x', wait_seconds: 30 }, { me: 'A', ja: false, live, tickMs: 5 });
+  const r = await runInterjectionTool('send_interjection', { to: ['B'], text: 'x', wait_seconds: 30 }, { me: 'A', ja: false, live, tickMs: 5, known: ['A', 'B'] });
   assert.match(r, /Not sent, no running turn: B\./);
   assert.ok(Date.now() - t0 < 500);
 });
@@ -210,4 +210,64 @@ test('the capability travels from the conversation log to the request body', () 
   assert.match(fromLog, /beingInterjectEnabled: bool\(log, 'beingInterjectEnabled'\)/);
   assert.match(body, /beingInterjectEnabled: input\.beingInterjectEnabled,/);
   assert.match(anchor, /beingInterjectEnabled: false,/);
+});
+
+// ── ドック's two holes (2026-12-08) ─────────────────────────────────────────
+// 1. A mistyped name and "a resident who is not awake" came back as ONE line,
+//    so a typo read as "not awake yet".
+// 2. Right after waking someone with a letter their turn has not STARTED; a
+//    wait with `from` read that as "ended" and returned at once.
+
+test('a name nobody carries gets its own sentence, apart from "no running turn"', async () => {
+  start('ドック', 't-doc');
+  const known = ['ドック', '響', '希子'];
+  const r = sendInterjection('ドック', ['響', 'ひびき'], 'e4', { live, known });
+  assert.deepEqual(r, { delivered: [], notRunning: ['響'], unknown: ['ひびき'] });
+  const text = await runInterjectionTool('send_interjection', { to: ['響', 'ひびき'], text: 'e4' }, { me: 'ドック', ja: true, live, known });
+  assert.match(text, /走っているターンが無いので送っていない：響。/);
+  assert.match(text, /その名前の存在はここに居ない（綴りを確認）。送っていない：ひびき。/);
+});
+
+test('an unreadable or empty roster makes no claim about names', () => {
+  start('A', 'ta');
+  assert.deepEqual(sendInterjection('A', ['X'], 'x', { live, known: null }), { delivered: [], notRunning: ['X'] });
+  assert.deepEqual(sendInterjection('A', ['X'], 'x', { live, known: [] }), { delivered: [], notRunning: ['X'] });
+});
+
+test('a wait for someone whose turn has NOT STARTED yet waits for it to start', async () => {
+  start('A', 'ta');
+  const p = waitForInterjection('A', { seconds: 5, from: ['B'], live, tickMs: 5 });
+  await new Promise((r) => setTimeout(r, 40)); // the old code had already returned 'ended' here
+  start('B', 'tb');
+  sendInterjection('B', ['A'], 'awake now', { live });
+  const r = await p;
+  assert.equal(r.kind, 'messages');
+  assert.equal((r as any).msgs[0].text, 'awake now');
+});
+
+test('...and if they never start, the timeout says who has no running turn', async () => {
+  start('A', 'ta');
+  const r = await waitForInterjection('A', { seconds: 1, from: ['B'], live, tickMs: 5 });
+  assert.deepEqual(r, { kind: 'timeout', seconds: 1, notRunning: ['B'] });
+  const text = await runInterjectionTool('wait_for_interjection', { seconds: 1, from: ['B'] }, { me: 'A', ja: true, live, tickMs: 5, known: ['A', 'B'] });
+  assert.match(text, /1秒待った。割り込みは届いていない。今、走っているターンが無い：B。/);
+});
+
+test('send-and-wait still returns at once when the recipient ends right after delivery', async () => {
+  start('A', 'ta'); start('B', 'tb');
+  // B is live for the send, gone before the wait's first look.
+  let calls = 0;
+  const flaky: LiveProbe = (_c, t) => (t === 'tb' ? calls++ === 0 : liveSet.has(t));
+  const t0 = Date.now();
+  const text = await runInterjectionTool('send_interjection', { to: ['B'], text: 'x', wait_seconds: 30 }, { me: 'A', ja: true, live: flaky, tickMs: 5, known: null });
+  assert.match(text, /待っていた相手（B）のターンは終わった。/);
+  assert.ok(Date.now() - t0 < 1000);
+});
+
+test('waiting only for a name nobody carries does not wait at all', async () => {
+  start('A', 'ta');
+  const t0 = Date.now();
+  const text = await runInterjectionTool('wait_for_interjection', { seconds: 30, from: ['ひびき'] }, { me: 'A', ja: true, live, tickMs: 5, known: ['A', '響'] });
+  assert.match(text, /その名前の存在はここに居ない（綴りを確認）：ひびき。待っていない。/);
+  assert.ok(Date.now() - t0 < 500);
 });

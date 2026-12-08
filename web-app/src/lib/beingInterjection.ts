@@ -101,11 +101,27 @@ export function isWaitingFor(who: string, me: string): boolean {
   return !!w && (w.from === null || w.from.includes(me));
 }
 
-export interface SendOutcome { delivered: string[]; notRunning: string[] }
+/**
+ * `unknown` is set apart from `notRunning` (ドック, 2026-12-08): one line for
+ * both made a mistyped name read as "they are just not awake yet", and the
+ * sender then waited for someone who does not exist.
+ */
+export interface SendOutcome { delivered: string[]; notRunning: string[]; unknown?: string[] }
+
+/**
+ * Names in `names` that are not in the roster. An absent or EMPTY roster makes
+ * no claim (an unreadable beings directory must not turn every name into
+ * "no such being").
+ */
+export function unknownNames(names: string[], known?: string[] | null): string[] {
+  if (!known || known.length === 0) return [];
+  const set = new Set(known);
+  return names.filter((n) => !set.has(n));
+}
 
 export function sendInterjection(
   from: string, to: string[], text: string,
-  opts: { live?: LiveProbe; now?: number } = {},
+  opts: { live?: LiveProbe; now?: number; known?: string[] | null } = {},
 ): SendOutcome {
   const s = store();
   const now = opts.now ?? Date.now();
@@ -115,7 +131,11 @@ export function sendInterjection(
     const name = String(raw ?? '').trim();
     if (!name || name === from || seen.has(name)) continue;
     seen.add(name);
-    if (!isBeingRunning(name, opts.live)) { out.notRunning.push(name); continue; }
+    if (!isBeingRunning(name, opts.live)) {
+      if (unknownNames([name], opts.known).length) (out.unknown ||= []).push(name);
+      else out.notRunning.push(name);
+      continue;
+    }
     const box = s.inbox.get(name) || [];
     box.push({ from, text, at: now });
     s.inbox.set(name, box);
@@ -156,24 +176,33 @@ export function boundaryInterjections(turnId: string): { text: string; msgs: Bei
 
 export type WaitOutcome =
   | { kind: 'messages'; msgs: BeingMsg[] }
-  | { kind: 'timeout'; seconds: number }
+  | { kind: 'timeout'; seconds: number; notRunning?: string[] }
   | { kind: 'ended'; who: string[] }
   | { kind: 'stopped' };
 
 /**
  * Block until an interjection arrives for `being`. Ends early when Stop fires,
- * and — when `from` names who is awaited — when none of them has a running
- * turn any more (a dead turn is not waited out).
+ * and — when `from` names who is awaited — when a turn of theirs that WAS
+ * running is gone and none of them is running (a dead turn is not waited out).
+ *
+ * "WAS RUNNING" IS THE POINT (ドック, 2026-12-08). The first version returned
+ * 'ended' whenever none of `from` was running — which is exactly the state
+ * right after waking someone with a letter: their turn has not STARTED yet, so
+ * the first wait came back at once. A turn that has not been seen running has
+ * not ended; it is waited for until the timeout, and the timeout line then
+ * says who has no running turn. `seenRunning` lets send_interjection hand over
+ * the recipients it just delivered to (they were running at that moment).
  */
 export async function waitForInterjection(
   being: string,
-  opts: { seconds?: number; from?: string[] | null; signal?: AbortSignal; live?: LiveProbe; tickMs?: number } = {},
+  opts: { seconds?: number; from?: string[] | null; signal?: AbortSignal; live?: LiveProbe; tickMs?: number; seenRunning?: string[] } = {},
 ): Promise<WaitOutcome> {
   const s = store();
   const from = opts.from && opts.from.length ? opts.from.filter((n) => n && n !== being) : null;
   const seconds = clampWait(opts.seconds);
   const deadline = Date.now() + seconds * 1000;
   const tick = opts.tickMs ?? 500;
+  const seen = new Set<string>(opts.seenRunning || []);
   let wake: () => void = () => {};
   const waiter: Waiter = { from, wake: () => wake() };
   s.waiters.set(being, waiter);
@@ -182,9 +211,15 @@ export async function waitForInterjection(
       const got = drainBeingInbox(being, from);
       if (got.length) return { kind: 'messages', msgs: got };
       if (opts.signal?.aborted) return { kind: 'stopped' };
-      if (from && !from.some((n) => isBeingRunning(n, opts.live))) return { kind: 'ended', who: from };
+      let idle: string[] = [];
+      if (from) {
+        const up = from.filter((n) => isBeingRunning(n, opts.live));
+        for (const n of up) seen.add(n);
+        idle = from.filter((n) => !up.includes(n));
+        if (up.length === 0 && from.some((n) => seen.has(n))) return { kind: 'ended', who: from.filter((n) => seen.has(n)) };
+      }
       const left = deadline - Date.now();
-      if (left <= 0) return { kind: 'timeout', seconds };
+      if (left <= 0) return idle.length ? { kind: 'timeout', seconds, notRunning: idle } : { kind: 'timeout', seconds };
       await new Promise<void>((resolve) => {
         const t = setTimeout(done, Math.min(tick, left));
         const onAbort = () => done();
@@ -245,10 +280,16 @@ export function leftoverNote(msgs: BeingMsg[], me: string, ja: boolean): string 
 export function describeWait(o: WaitOutcome, me: string, ja: boolean): string {
   switch (o.kind) {
     case 'messages': return formatBeingMsgs(o.msgs, me, ja);
-    case 'timeout': return ja ? `${o.seconds}秒待った。割り込みは届いていない。` : `Waited ${o.seconds}s. No interjection arrived.`;
+    case 'timeout': {
+      const base = ja ? `${o.seconds}秒待った。割り込みは届いていない。` : `Waited ${o.seconds}s. No interjection arrived.`;
+      if (!o.notRunning?.length) return base;
+      return base + (ja
+        ? `今、走っているターンが無い：${o.notRunning.join('、')}。`
+        : ` No running turn right now: ${o.notRunning.join(', ')}.`);
+    }
     case 'ended': return ja
-      ? `待っていた相手（${o.who.join('、')}）に、走っているターンはもう無い。割り込みは届いていない。`
-      : `No running turn is left for ${o.who.join(', ')}. No interjection arrived.`;
+      ? `待っていた相手（${o.who.join('、')}）のターンは終わった。割り込みは届いていない。`
+      : `The turn of ${o.who.join(', ')} has ended. No interjection arrived.`;
     case 'stopped': return ja ? '停止された。' : 'Stopped.';
   }
 }
@@ -259,8 +300,25 @@ export function describeSend(o: SendOutcome, ja: boolean): string {
   if (o.notRunning.length) parts.push(ja
     ? `走っているターンが無いので送っていない：${o.notRunning.join('、')}。`
     : `Not sent, no running turn: ${o.notRunning.join(', ')}.`);
+  if (o.unknown?.length) parts.push(describeUnknown(o.unknown, ja));
   if (!parts.length) parts.push(ja ? '宛先が無い。何も送っていない。' : 'No recipient. Nothing was sent.');
   return parts.join(ja ? '' : ' ');
+}
+
+/** A different sentence from "no running turn": this one is about the NAME. */
+export function describeUnknown(who: string[], ja: boolean): string {
+  return ja
+    ? `その名前の存在はここに居ない（綴りを確認）。送っていない：${who.join('、')}。`
+    : `No being with that name here (check the spelling). Not sent: ${who.join(', ')}.`;
+}
+
+/** The roster of this install, or null when it cannot be read (= no claim). */
+async function defaultRoster(): Promise<string[] | null> {
+  try {
+    const { validRecipients } = await import('@/lib/letters');
+    const r = await validRecipients();
+    return r.length ? r : null;
+  } catch { return null; }
 }
 
 function names(v: unknown): string[] {
@@ -269,13 +327,18 @@ function names(v: unknown): string[] {
   return [];
 }
 
-export interface InterjectionToolCtx { me: string; ja: boolean; signal?: AbortSignal; live?: LiveProbe; tickMs?: number }
+export interface InterjectionToolCtx {
+  me: string; ja: boolean; signal?: AbortSignal; live?: LiveProbe; tickMs?: number;
+  /** Roster override (tests). Omitted = the beings directory; null = make no claim. */
+  known?: string[] | null;
+}
 
 /** One executor for every provider path, like runLetterTool. Never throws. */
 export async function runInterjectionTool(name: string, args: Record<string, unknown> | null | undefined, ctx: InterjectionToolCtx): Promise<string> {
   const a = args || {};
   const { me, ja } = ctx;
   try {
+    const known = ctx.known !== undefined ? ctx.known : await defaultRoster();
     if (name === SEND_INTERJECTION) {
       const text = typeof a.text === 'string' ? a.text.trim() : '';
       if (!text) return ja ? '本文が空。何も送っていない。' : 'Empty text. Nothing was sent.';
@@ -284,16 +347,24 @@ export async function runInterjectionTool(name: string, args: Record<string, unk
           ? `本文が ${text.length} 文字で、上限 ${TEXT_MAX_CHARS} 文字を超えている。何も送っていない。`
           : `The text is ${text.length} characters; the limit is ${TEXT_MAX_CHARS}. Nothing was sent.`;
       }
-      const sent = sendInterjection(me, names(a.to), text, { live: ctx.live });
+      const sent = sendInterjection(me, names(a.to), text, { live: ctx.live, known });
       const head = describeSend(sent, ja);
       const wait = Number(a.wait_seconds);
       if (!(wait > 0) || sent.delivered.length === 0) return head;
-      const got = await waitForInterjection(me, { seconds: wait, from: sent.delivered, signal: ctx.signal, live: ctx.live, tickMs: ctx.tickMs });
+      const got = await waitForInterjection(me, { seconds: wait, from: sent.delivered, seenRunning: sent.delivered, signal: ctx.signal, live: ctx.live, tickMs: ctx.tickMs });
       return `${head}\n${describeWait(got, me, ja)}`;
     }
     if (name === WAIT_FOR_INTERJECTION) {
-      const got = await waitForInterjection(me, { seconds: Number(a.seconds), from: names(a.from), signal: ctx.signal, live: ctx.live, tickMs: ctx.tickMs });
-      return describeWait(got, me, ja);
+      const from = names(a.from);
+      // A name nobody carries can never send: say so now instead of after the timeout.
+      const ghost = unknownNames(from.filter((n) => n !== me), known);
+      const real = from.filter((n) => !ghost.includes(n));
+      const ghostLine = ghost.length
+        ? (ja ? `その名前の存在はここに居ない（綴りを確認）：${ghost.join('、')}。` : `No being with that name here (check the spelling): ${ghost.join(', ')}.`)
+        : '';
+      if (ghost.length && real.length === 0) return ghostLine + (ja ? '待っていない。' : ' Did not wait.');
+      const got = await waitForInterjection(me, { seconds: Number(a.seconds), from: real, signal: ctx.signal, live: ctx.live, tickMs: ctx.tickMs });
+      return ghostLine ? `${ghostLine}\n${describeWait(got, me, ja)}` : describeWait(got, me, ja);
     }
     return `Unknown tool: ${name}`;
   } catch (e) {
@@ -316,7 +387,7 @@ export function interjectionToolTexts(ja: boolean): InterjectionToolTexts {
     waitParam: '送ったあと、その相手からの割り込みをこの秒数まで待つ（省略＝待たない、最大600）',
     waitDesc: '他の存在からの割り込みが届くまで待ち、届いた文を返す。',
     secondsParam: '待つ秒数（既定120、最大600）',
-    fromParam: 'この存在からの割り込みだけを待つ（省略＝誰からでも）。全員のターンが終わればすぐ返る',
+    fromParam: 'この存在からの割り込みだけを待つ（省略＝誰からでも）。まだ始まっていないターンは始まるのを待つ。始まったターンが終わればすぐ返る',
   } : {
     sendDesc: 'Deliver text into the running turn of other beings. They read it right after their next tool call (at once if waiting). A being with no running turn is not sent to, and the result says so. Nothing is stored.',
     toParam: 'Recipient being names (one or more)',
@@ -324,7 +395,7 @@ export function interjectionToolTexts(ja: boolean): InterjectionToolTexts {
     waitParam: 'After sending, wait up to this many seconds for an interjection from those recipients (omit = do not wait, max 600)',
     waitDesc: 'Wait until an interjection from another being arrives, and return it.',
     secondsParam: 'Seconds to wait (default 120, max 600)',
-    fromParam: 'Wait only for these beings (omit = anyone). Returns at once when none of them has a running turn',
+    fromParam: 'Wait only for these beings (omit = anyone). A turn that has not started yet is waited for; returns at once when a turn that had started is over',
   };
 }
 
