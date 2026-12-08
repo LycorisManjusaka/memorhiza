@@ -95,6 +95,8 @@ export interface TurnRequestInput {
   lettersEnabled: boolean;
   /** `[->name]` — the being may address another being's stock (lib/beingRoute.ts). */
   beingRouteEnabled: boolean;
+  /** send_interjection / wait_for_interjection (lib/beingInterjection.ts). */
+  beingInterjectEnabled: boolean;
   /** Audio session ON for this conversation (log.vrchatMode). Optional: absent = OFF. */
   audioSession?: boolean;
   /** The stored hidden rule (log.vrchatRule); empty = built-in default. */
@@ -219,6 +221,7 @@ export function buildTurnRequestBody(
     subagentFamily: input.subagentFamily,
     lettersEnabled: input.lettersEnabled,
     beingRouteEnabled: input.beingRouteEnabled,
+    beingInterjectEnabled: input.beingInterjectEnabled,
     audioSession: input.audioSession === true,
     audioSessionRule: input.audioSessionRule ?? '',
     audioSessionRuleEnabled: input.audioSessionRuleEnabled !== false,

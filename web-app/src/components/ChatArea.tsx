@@ -546,6 +546,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   const [subagentEnabled, setSubagentEnabled] = useState(TURN_INPUT_DEFAULTS.subagentEnabled);
   const [lettersEnabled, setLettersEnabled] = useState(TURN_INPUT_DEFAULTS.lettersEnabled);
   const [beingRouteEnabled, setBeingRouteEnabled] = useState(TURN_INPUT_DEFAULTS.beingRouteEnabled);
+  const [beingInterjectEnabled, setBeingInterjectEnabled] = useState(TURN_INPUT_DEFAULTS.beingInterjectEnabled);
   // Browser control. OFF unless deliberately turned on, like every other
   // capability here. A throwaway test window must start with nothing enabled —
   // an entity that can browse before anyone asked it to is a surprise, and a
@@ -1744,6 +1745,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     setSubagentEnabled(data.subagentEnabled === true);
     setLettersEnabled(data.lettersEnabled === true);
     setBeingRouteEnabled(data.beingRouteEnabled === true);
+    setBeingInterjectEnabled(data.beingInterjectEnabled === true);
     // `=== true`: absent field means off. A conversation saved before
     // browser control existed never asked for it, so it does not get it.
     setBrowserEnabled(data.browserEnabled === true);
@@ -2030,6 +2032,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
         setSubagentEnabled(pick('subagentEnabled', false));
         setLettersEnabled(pick('lettersEnabled', false));
         setBeingRouteEnabled(pick('beingRouteEnabled', false));
+        setBeingInterjectEnabled(pick('beingInterjectEnabled', false));
         setBrowserEnabled(pick('browserEnabled', false));
         setBrowserAllowedHosts(pick('browserAllowedHosts', ''));
         setBrowserAllowAnyHost(pick('browserAllowAnyHost', false));
@@ -2133,8 +2136,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // is what keeps the dependency list complete — it caught claudeAuthMode,
   // which the old inline save-effect dep array had silently dropped.
   const buildLogData = useCallback((msgs: unknown[]) => ({
-    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
-  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
+    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
+  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
 
   useEffect(() => {
     // Skip the disk-save POST WHILE a reply is streaming (loading === true).
@@ -8723,6 +8726,23 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                 </p>
               </div>
 
+              {/* ── Interjections between beings whose turns run together ─────
+                  Two tools, lib/beingInterjection.ts. OFF by default. */}
+              <div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={beingInterjectEnabled}
+                    onChange={(e) => setBeingInterjectEnabled(e.target.checked)}
+                    className="accent-amber-500"
+                  />
+                  <span className="text-sm font-semibold text-foreground">{t('id.interject.label')}</span>
+                </label>
+                <p className="text-xs text-muted-foreground mt-1 ml-6 leading-relaxed">
+                  <Tx k="id.interject.help" />
+                </p>
+              </div>
+
               {/* ── Browser control ───────────────────────────────────────────
                   OFF by default, like everything else on this tab. Two separate
                   boundaries: this flag decides whether the tools exist, the host
@@ -9919,6 +9939,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       subagentFamily,
                       lettersEnabled,
                       beingRouteEnabled,
+                      beingInterjectEnabled,
                       browserEnabled,
                       browserAllowedHosts,
                       browserAllowAnyHost,

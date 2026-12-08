@@ -253,6 +253,7 @@ export function buildAnchorChatBody(a: {
     agentFullSystemAccess: false,
     lettersEnabled: false,
     beingRouteEnabled: false,
+    beingInterjectEnabled: false,
     subagentEnabled: false,
     browserEnabled: false,
     computerControlEnabled: false,

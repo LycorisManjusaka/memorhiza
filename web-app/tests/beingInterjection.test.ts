@@ -1,0 +1,213 @@
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  __resetBeingInterjection, beginBeingTurn, isBeingRunning, sendInterjection,
+  drainBeingInbox, waitForInterjection, boundaryInterjections, runInterjectionTool,
+  isWaitingFor, clampWait, interjectionToolSchemas, interjectionToolsGemini,
+  INTERJECTION_TOOL_NAMES, WAIT_DEFAULT_S, WAIT_MAX_S, TEXT_MAX_CHARS, INBOX_STALE_MS,
+  type LiveProbe,
+} from '@/lib/beingInterjection';
+import { replayableCalls } from '@/lib/toolHistory';
+
+// Interjections between beings whose turns run at the same time (2026-12-08):
+// dozens of exchanges inside one turn without leaving a file per message in
+// the mailbox. The receiver does NOT have to be waiting.
+
+const liveSet = new Set<string>();
+const live: LiveProbe = (_c, turnId) => liveSet.has(turnId);
+function start(being: string, turnId: string) { liveSet.add(turnId); return beginBeingTurn(being, turnId, `c-${being}`, true); }
+
+beforeEach(() => { __resetBeingInterjection(); liveSet.clear(); });
+
+test('a being with no running turn is not sent to, and the sender is told', () => {
+  start('ドック', 't-doc');
+  const r = sendInterjection('ドック', ['響'], 'e4', { live });
+  assert.deepEqual(r, { delivered: [], notRunning: ['響'] });
+  assert.deepEqual(drainBeingInbox('響'), []);
+});
+
+test('several recipients: each is decided separately; self and duplicates are dropped', () => {
+  start('A', 'ta'); start('B', 'tb');
+  const r = sendInterjection('A', ['B', 'C', 'A', 'B'], 'x', { live });
+  assert.deepEqual(r, { delivered: ['B'], notRunning: ['C'] });
+  assert.equal(drainBeingInbox('B').length, 1);
+});
+
+test('a turn that ended is no longer reachable', () => {
+  start('B', 'tb');
+  assert.equal(isBeingRunning('B', live), true);
+  liveSet.delete('tb');
+  assert.equal(isBeingRunning('B', live), false);
+  assert.deepEqual(sendInterjection('A', ['B'], 'x', { live }).notRunning, ['B']);
+});
+
+test('the receiver need not be waiting: it is handed over at their next tool boundary, once', () => {
+  start('A', 'ta'); start('B', 'tb');
+  sendInterjection('A', ['B'], 'first move', { live });
+  const got = boundaryInterjections('tb');
+  assert.ok(got);
+  assert.match(got!.text, /^\[MEMORHIZA\]/);
+  assert.match(got!.text, /\[A \d\d:\d\d:\d\d\]\nfirst move/);
+  assert.equal(boundaryInterjections('tb'), null);
+  assert.equal(boundaryInterjections('some-other-turn'), null);
+});
+
+test('"waiting for a reply" is stated only while the sender is really inside a wait', async () => {
+  start('A', 'ta'); start('B', 'tb');
+  // A sends and waits in ONE call; B reads at a boundary while A is waiting.
+  const pending = runInterjectionTool('send_interjection', { to: ['B'], text: 'your move', wait_seconds: 5 }, { me: 'A', ja: true, live, tickMs: 5 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(isWaitingFor('A', 'B'), true);
+  const atB = boundaryInterjections('tb');
+  assert.match(atB!.text, /\[A \d\d:\d\d:\d\d・返事を待っている\]/);
+  // B answers without waiting; A's call returns with B's text.
+  await runInterjectionTool('send_interjection', { to: ['A'], text: 'e5' }, { me: 'B', ja: true, live });
+  const res = await pending;
+  assert.match(res, /届けた：B。/);
+  assert.match(res, /\[B \d\d:\d\d:\d\d\]\ne5/);
+  assert.equal(isWaitingFor('A', 'B'), false);
+});
+
+test('a wait returns at once when the awaited being has no running turn left', async () => {
+  start('A', 'ta'); start('B', 'tb');
+  const p = waitForInterjection('A', { seconds: 30, from: ['B'], live, tickMs: 5 });
+  liveSet.delete('tb');
+  const r = await p;
+  assert.deepEqual(r, { kind: 'ended', who: ['B'] });
+});
+
+test('a wait with no named sender only ends by arrival, timeout or Stop', async () => {
+  start('A', 'ta');
+  const t0 = Date.now();
+  const r = await waitForInterjection('A', { seconds: 1, live, tickMs: 5 });
+  assert.equal(r.kind, 'timeout');
+  assert.ok(Date.now() - t0 >= 900);
+});
+
+test('Stop ends a wait', async () => {
+  start('A', 'ta'); start('B', 'tb');
+  const ac = new AbortController();
+  const p = waitForInterjection('A', { seconds: 30, from: ['B'], signal: ac.signal, live, tickMs: 1000 });
+  setTimeout(() => ac.abort(), 20);
+  const t0 = Date.now();
+  assert.deepEqual(await p, { kind: 'stopped' });
+  assert.ok(Date.now() - t0 < 500, 'the abort woke the wait instead of the tick');
+});
+
+test('a wait for B does not swallow what C sent', async () => {
+  start('A', 'ta'); start('B', 'tb'); start('C', 'tc');
+  sendInterjection('C', ['A'], 'from C', { live });
+  const p = waitForInterjection('A', { seconds: 5, from: ['B'], live, tickMs: 5 });
+  sendInterjection('B', ['A'], 'from B', { live });
+  const r = await p;
+  assert.equal(r.kind, 'messages');
+  assert.deepEqual((r as any).msgs.map((m: any) => m.text), ['from B']);
+  assert.deepEqual(drainBeingInbox('A').map((m) => m.text), ['from C']);
+});
+
+test('what arrived after the last tool boundary is handed to the next turn, unless stale', () => {
+  start('A', 'ta'); start('B', 'tb');
+  sendInterjection('A', ['B'], 'late', { live });
+  liveSet.delete('tb');
+  const left = start('B', 'tb2');
+  assert.deepEqual(left.map((m) => m.text), ['late']);
+  // stale: dropped rather than handed to a turn hours later
+  sendInterjection('A', ['B'], 'old', { live, now: Date.now() - INBOX_STALE_MS - 1000 });
+  liveSet.delete('tb2');
+  assert.deepEqual(start('B', 'tb3'), []);
+});
+
+test('the same turn registering again (a retry inside a turn) does not empty the inbox', () => {
+  start('A', 'ta'); start('B', 'tb');
+  sendInterjection('A', ['B'], 'x', { live });
+  assert.deepEqual(start('B', 'tb'), []);
+  assert.equal(boundaryInterjections('tb')!.msgs.length, 1);
+});
+
+test('empty and oversized text are refused with a fact, and nothing is sent', async () => {
+  start('A', 'ta'); start('B', 'tb');
+  assert.match(await runInterjectionTool('send_interjection', { to: ['B'], text: '  ' }, { me: 'A', ja: false, live }), /Nothing was sent/);
+  assert.match(await runInterjectionTool('send_interjection', { to: ['B'], text: 'x'.repeat(TEXT_MAX_CHARS + 1) }, { me: 'A', ja: false, live }), /Nothing was sent/);
+  assert.deepEqual(drainBeingInbox('B'), []);
+});
+
+test('wait_seconds is ignored when nobody received the text', async () => {
+  start('A', 'ta');
+  const t0 = Date.now();
+  const r = await runInterjectionTool('send_interjection', { to: ['B'], text: 'x', wait_seconds: 30 }, { me: 'A', ja: false, live, tickMs: 5 });
+  assert.match(r, /Not sent, no running turn: B\./);
+  assert.ok(Date.now() - t0 < 500);
+});
+
+test('wait length is clamped', () => {
+  assert.equal(clampWait(undefined), WAIT_DEFAULT_S);
+  assert.equal(clampWait(0), WAIT_DEFAULT_S);
+  assert.equal(clampWait(99999), WAIT_MAX_S);
+  assert.equal(clampWait(3.4), 3);
+});
+
+test('tool shapes: `to` and `from` are arrays on every path; Gemini gets upper-case types', () => {
+  for (const ja of [true, false]) {
+    const [send, wait] = interjectionToolSchemas(ja) as any[];
+    assert.deepEqual([send.name, wait.name], [...INTERJECTION_TOOL_NAMES]);
+    assert.equal(send.parameters.properties.to.type, 'array');
+    assert.equal(wait.parameters.properties.from.type, 'array');
+    assert.deepEqual(send.parameters.required, ['to', 'text']);
+    const [gs, gw] = interjectionToolsGemini(ja) as any[];
+    assert.equal(gs.parameters.type, 'OBJECT');
+    assert.equal(gs.parameters.properties.to.type, 'ARRAY');
+    assert.equal(gs.parameters.properties.to.items.type, 'STRING');
+    assert.equal('required' in gw.parameters, false);
+  }
+});
+
+test('the text sent on every model call stays short', () => {
+  // Paid for on every call of every turn with the capability on.
+  for (const ja of [true, false]) {
+    const size = JSON.stringify(interjectionToolSchemas(ja)).length;
+    assert.ok(size < (ja ? 900 : 1300), `schemas are ${size} chars (ja=${ja})`);
+  }
+});
+
+test('the exchange is not replayed into the next turn\'s tool history', () => {
+  const calls = [
+    { name: 'Read', input: { path: 'a' }, result: 'x' },
+    { name: 'send_interjection', input: { to: ['B'], text: 'e4' }, result: 'Delivered: B.' },
+    { name: 'wait_for_interjection', input: {}, result: '[B 10:00:00]\ne5' },
+  ];
+  assert.deepEqual(replayableCalls({ toolCalls: calls }).map((c) => c.name), ['Read']);
+});
+
+// ── wiring (route.ts cannot be imported outside the Next runtime) ────────────
+const route = fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/route.ts'), 'utf8');
+
+test('all five provider paths define the tools behind the capability flag', () => {
+  assert.equal((route.match(/if \(beingInterjectEnabled\) \{/g) || []).length, 5);
+});
+
+test('all four hand-driven loops run the tools, with the turn\'s Stop signal', () => {
+  const runs = route.match(/await runInterjectionTool\([^\n]*signal: turnAbort\.signal \}\)/g) || [];
+  assert.equal(runs.length, 4);
+  // OAuth: the SDK drives the loop; the handler context carries the same signal.
+  assert.match(route, /const biCtx = \{ me: folderName, ja: language === 'ja', signal: turnAbort\.signal \};/);
+});
+
+test('the boundary hand-over is the one every path already calls', () => {
+  assert.match(route, /const bi = boundaryInterjections\(turnId\);/);
+  assert.ok((route.match(/await midTurnLetterNotice\(injectTurnId, enqueue\)/g) || []).length >= 6);
+});
+
+test('a turn is registered only with the capability on, and never for a shikigami run', () => {
+  assert.match(route, /if \(beingInterjectEnabled && injectTurnId && folderName && !isAgentInstructionPrompt\) \{\s+try \{\s+const left = beginBeingTurn\(/);
+});
+
+test('the capability travels from the conversation log to the request body', () => {
+  const fromLog = fs.readFileSync(path.join(process.cwd(), 'src/lib/turnInputFromLog.ts'), 'utf8');
+  const body = fs.readFileSync(path.join(process.cwd(), 'src/lib/turnRequestBody.ts'), 'utf8');
+  const anchor = fs.readFileSync(path.join(process.cwd(), 'src/lib/anchor.ts'), 'utf8');
+  assert.match(fromLog, /beingInterjectEnabled: bool\(log, 'beingInterjectEnabled'\)/);
+  assert.match(body, /beingInterjectEnabled: input\.beingInterjectEnabled,/);
+  assert.match(anchor, /beingInterjectEnabled: false,/);
+});

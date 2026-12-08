@@ -138,6 +138,7 @@ export const BOOLEAN_LOG_FIELDS = [
   'subagentEnabled',
   'lettersEnabled',
   'beingRouteEnabled',
+  'beingInterjectEnabled',
   'browserEnabled',
   'browserAllowAnyHost',
   'computerControlEnabled',
@@ -215,6 +216,7 @@ export function turnInputFromLog(
     subagentEnabled: bool(log, 'subagentEnabled'),
     lettersEnabled: bool(log, 'lettersEnabled'),
     beingRouteEnabled: bool(log, 'beingRouteEnabled'),
+    beingInterjectEnabled: bool(log, 'beingInterjectEnabled'),
     // Audio session (lib/audioSessionRule.ts). Before 2026-11-17 the runner
     // never carried these, so the hidden rule reached no server-side turn.
     audioSession: bool(log, 'vrchatMode'),

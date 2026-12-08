@@ -346,16 +346,29 @@ import { recordToolResult, collectSecrets } from '@/lib/toolResultRecord';
 // Called at every tool boundary that already hands over partner interjections.
 // Returns the text for the being, or null; mail is never worth failing a turn.
 async function midTurnLetterNotice(turnId: string, enqueue: (o: any) => void): Promise<string | null> {
+  const parts: string[] = [];
+  // Interjections from other beings (lib/beingInterjection.ts) ride the same
+  // boundary. Memory only, so this cannot fail on disk; guarded anyway.
+  try {
+    const bi = boundaryInterjections(turnId);
+    if (bi) {
+      try { enqueue({ type: 'tool_call', call: { name: BEING_INTERJECTION_EVENT, kind: 'event', at: Date.now(), input: { from: bi.msgs.map((m) => m.from), texts: bi.msgs.map((m) => m.text) } } }); } catch {}
+      parts.push(bi.text);
+    }
+  } catch (e) {
+    console.error('[interjection] boundary hand-over failed:', e);
+  }
   try {
     const got = await pollLetterArrivals(turnId);
-    if (!got) return null;
-    // display-only row in the tool log, at the boundary where it was handed over
-    try { enqueue({ type: 'tool_call', call: { name: LETTER_ARRIVAL_EVENT, kind: 'event', at: Date.now(), input: { letters: got.letters } } }); } catch {}
-    return got.text;
+    if (got) {
+      // display-only row in the tool log, at the boundary where it was handed over
+      try { enqueue({ type: 'tool_call', call: { name: LETTER_ARRIVAL_EVENT, kind: 'event', at: Date.now(), input: { letters: got.letters } } }); } catch {}
+      parts.push(got.text);
+    }
   } catch (e) {
     console.error('[letters] mid-turn arrival check failed:', e);
-    return null;
   }
+  return parts.length ? parts.join('\n\n') : null;
 }
 
 async function emitToolResult(enqueue: (o: any) => void, name: string, content: unknown): Promise<void> {
@@ -368,6 +381,7 @@ import { runSubagent } from '@/lib/subagent';
 import { messageGetsTimeTag } from '@/lib/timeTagRule';
 import { runLetterTool, LETTER_TOOL_NAMES, announceLetters, unreadFor } from '@/lib/letters';
 import { startLetterWatch, pollLetterArrivals, LETTER_ARRIVAL_EVENT } from '@/lib/midTurnLetters';
+import { INTERJECTION_TOOL_NAMES, BEING_INTERJECTION_EVENT, beginBeingTurn, boundaryInterjections, leftoverNote, runInterjectionTool, interjectionToolTexts, interjectionToolSchemas, interjectionToolsGemini } from '@/lib/beingInterjection';
 import { ensureLmStudioLaunched, getLocalModelsMeta, loadLocalModel } from '@/lib/localModels';
 import { isMockModelId, mockNameFromId, planMockRound, planZombieRound, zombieCoordsNormalized, mockChunks, lastToolResultText, fillLastResult, mockRoundsDoneFor } from '@/lib/mockModel';
 import { loadMockScenario } from '@/lib/mockModelStore';
@@ -779,6 +793,8 @@ function toolActivityLabel(name: string): string | null {
     case 'list_recipients': return 'look up who can be written to';
     case 'read_letter': return 'read a letter';
     case 'archive_letter': return 'set a letter aside';
+    case 'send_interjection': return 'interject into another being\'s turn';
+    case 'wait_for_interjection': return 'wait for an interjection';
     case 'browser_navigate': return 'open a web page';
     case 'browser_snapshot': return 'look at the page';
     case 'browser_click': return 'click something on the page';
@@ -1094,6 +1110,7 @@ async function streamClaudeViaAgentSDK(args: {
   subagentModel: string;           // model the child runs on ('' = cheap default)
   subagentFamily: string;          // provider family of the child model ('' = Claude)
   lettersEnabled: boolean;         // per-Entity: expose the letter MCP tools
+  beingInterjectEnabled?: boolean; // per-Entity: send_interjection / wait_for_interjection
   browserEnabled: boolean;         // per-Entity: expose the browser MCP tools
   browserAllowedHosts: string[];   // per-Entity: hosts beyond localhost
   browserAllowAnyHost: boolean;    // per-Entity: drop the allowlist entirely
@@ -1107,7 +1124,7 @@ async function streamClaudeViaAgentSDK(args: {
   turnAbort: AbortController;      // fires on browser Stop (req.signal) or the stop key — see POST
   betrayalSend: GuardedSender;     // guarded SSE writer — see lib/betrayalGuard.ts
 }): Promise<Response> {
-  const { oauthToken, model, systemPrompt, processedMessages, resumeSessionId, modelSelectedPayload, modelParams, folderName, toolUseEnabled, senseEvents, enableReadConversation, agentFullSystemAccess, agentDangerousTools, agentReadOnlyTools, instructionOverrides, language, uiLang, classifierNoticeVaccine, askUserEnabled, askUserTimeoutMs, handoff, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, convoId, keys, injectTurnId, hiddenAttachmentsAccessible, conversationAttachmentRefs, turnAbort, betrayalSend } = args;
+  const { oauthToken, model, systemPrompt, processedMessages, resumeSessionId, modelSelectedPayload, modelParams, folderName, toolUseEnabled, senseEvents, enableReadConversation, agentFullSystemAccess, agentDangerousTools, agentReadOnlyTools, instructionOverrides, language, uiLang, classifierNoticeVaccine, askUserEnabled, askUserTimeoutMs, handoff, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, convoId, keys, injectTurnId, hiddenAttachmentsAccessible, conversationAttachmentRefs, turnAbort, betrayalSend } = args;
   // Human-facing notices only. NOT a replacement for `language` — that one
   // feeds the hidden instructions and the Base Binding, i.e. the being's own
   // context. See lib/noticeLanguage.ts.
@@ -1509,6 +1526,37 @@ async function streamClaudeViaAgentSDK(args: {
                   if (r.media?.kind === 'image') content.push({ type: 'image' as const, data: r.media.base64, mimeType: r.media.mimeType });
                   return { content };
                 },
+              ),
+            );
+          }
+          if (beingInterjectEnabled) {
+            // Interjections between beings whose turns run at the same time
+            // (lib/beingInterjection.ts). One executor for every provider path.
+            const bt = interjectionToolTexts(language === 'ja');
+            const biCtx = { me: folderName, ja: language === 'ja', signal: turnAbort.signal };
+            nexusTools.push(
+              sdk.tool(
+                'send_interjection',
+                bt.sendDesc,
+                {
+                  to: z.union([z.string(), z.array(z.string())]).describe(bt.toParam),
+                  text: z.string().describe(bt.textParam),
+                  wait_seconds: z.number().optional().describe(bt.waitParam),
+                },
+                async (a: { to: string | string[]; text: string; wait_seconds?: number }) => ({
+                  content: [{ type: 'text' as const, text: await runInterjectionTool('send_interjection', a, biCtx) }],
+                }),
+              ),
+              sdk.tool(
+                'wait_for_interjection',
+                bt.waitDesc,
+                {
+                  seconds: z.number().optional().describe(bt.secondsParam),
+                  from: z.array(z.string()).optional().describe(bt.fromParam),
+                },
+                async (a: { seconds?: number; from?: string[] }) => ({
+                  content: [{ type: 'text' as const, text: await runInterjectionTool('wait_for_interjection', a, biCtx) }],
+                }),
               ),
             );
           }
@@ -3514,6 +3562,7 @@ async function streamViaAnthropicCompat(args: {
   subagentModel: string;
   subagentFamily: string;
   lettersEnabled: boolean;
+  beingInterjectEnabled?: boolean;
   browserEnabled: boolean;
   browserAllowedHosts: string[];
   browserAllowAnyHost: boolean;
@@ -3534,7 +3583,7 @@ async function streamViaAnthropicCompat(args: {
     toolHistoryEnabled,
     enableReadConversation, agentFullSystemAccess, agentDangerousTools, agentReadOnlyTools,
     instructionOverrides, language, uiLang, askUserEnabled, askUserTimeoutMs, handoff,
-    subagentEnabled, subagentModel, subagentFamily, lettersEnabled,
+    subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingInterjectEnabled,
     browserEnabled, browserAllowedHosts, browserAllowAnyHost,
     computerControlEnabled, appControlEnabled, convoId, keys, injectTurnId, maxToolRounds,
     hiddenAttachmentsAccessible, conversationAttachmentRefs, turnAbort, betrayalSend,
@@ -3678,6 +3727,9 @@ async function streamViaAnthropicCompat(args: {
       { name: 'read_attachment', description: I.readAttachmentDesc, input_schema: { type: 'object', properties: { ref: { type: 'string', description: I.readAttachmentPrefixParam }, pattern: { type: 'string', description: I.readAttachmentPatternParam } }, required: ['ref'] } },
     );
   }
+  if (beingInterjectEnabled) {
+    tools.push(...interjectionToolSchemas(language === 'ja').map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })));
+  }
   if (lettersEnabled) {
     tools.push(
       { name: 'write_letter', description: I.toolWriteLetterDesc, input_schema: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' }, description: I.writeLetterToParam }, title: { type: 'string', description: I.writeLetterTitleParam }, text: { type: 'string', description: I.writeLetterTextParam }, attachments: { type: 'array', items: { type: 'string' }, description: I.writeLetterAttachmentsParam } }, required: ['to', 'title', 'text'] } },
@@ -3763,7 +3815,7 @@ async function streamViaAnthropicCompat(args: {
     'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Delete', 'Bash',
     'web_search', 'web_fetch', 'read_conversation', 'search_conversations', 'read_attachment', 'search_attachments',
     'AskQuestion', 'spawn_subagent', 'change_model',
-    ...LETTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...COMPUTER_TOOL_NAMES, ...APP_TOOL_NAMES,
+    ...LETTER_TOOL_NAMES, ...INTERJECTION_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...COMPUTER_TOOL_NAMES, ...APP_TOOL_NAMES,
   ]);
 
   const readableStream = new ReadableStream({
@@ -4262,6 +4314,8 @@ async function streamViaAnthropicCompat(args: {
                   : r.text;
               } else if (tu.name === 'search_attachments') {
                 resultContent = await runSearchAttachments(folderName, String(tu.input?.query || '').trim(), !!tu.input?.regex, agentFullSystemAccess);
+              } else if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(tu.name)) {
+                resultContent = await runInterjectionTool(tu.name, tu.input || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal });
               } else if ((LETTER_TOOL_NAMES as readonly string[]).includes(tu.name)) {
                 resultContent = await runLetterTool(tu.name, tu.input || {}, { me: folderName, convoId, instructions: I, fullAccess: agentFullSystemAccess });
               } else if ((BROWSER_TOOL_NAMES as readonly string[]).includes(tu.name)) {
@@ -4696,6 +4750,7 @@ export async function POST(req: Request) {
       // `[->name]` (lib/beingRoute.ts): only a note in the system prompt here;
       // the cutting happens in the runner after the reply is finished.
       beingRouteEnabled = false,
+      beingInterjectEnabled = false,
       // Audio session hidden text (lib/audioSessionRule.ts).
       audioSession = false,
       audioSessionRule = '',
@@ -5716,6 +5771,28 @@ export async function POST(req: Request) {
       }
     }
 
+    // ── Interjections between beings (lib/beingInterjection.ts) ─────────────
+    // Registering here is what makes this being reachable by send_interjection
+    // for the length of this turn. Anything that reached them after their
+    // previous turn's last tool boundary is handed over now, marked as such.
+    if (beingInterjectEnabled && injectTurnId && folderName && !isAgentInstructionPrompt) {
+      try {
+        const left = beginBeingTurn(folderName, injectTurnId, convoId, language === 'ja');
+        if (left.length) {
+          const note = leftoverNote(left, folderName, language === 'ja');
+          for (let i = processedMessages.length - 1; i >= 0; i--) {
+            if (processedMessages[i].role === 'user') {
+              const body = processedMessages[i].content || '';
+              processedMessages[i] = { ...processedMessages[i], content: body ? `${body}\n\n${note}` : note };
+              break;
+            }
+          }
+        }
+      } catch (e) {
+        console.error('[interjection] could not register the turn:', e);
+      }
+    }
+
     // ── Manual continuation ──────────────────────────────────────────────────
     // The client sent history ending with the assistant message to continue.
     // The resume instruction is added HERE, as a user turn, rather than by the
@@ -5853,6 +5930,7 @@ export async function POST(req: Request) {
           subagentModel,
           subagentFamily,
           lettersEnabled,
+          beingInterjectEnabled,
           browserEnabled,
           browserAllowedHosts,
           browserAllowAnyHost,
@@ -6178,6 +6256,9 @@ export async function POST(req: Request) {
             required: ['ref'],
           },
         });
+      }
+      if (beingInterjectEnabled) {
+        claudeTools.push(...interjectionToolSchemas(language === 'ja').map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })));
       }
       if (lettersEnabled) {
         // Mail between Digital Identities — same four tools, same executor, as
@@ -6703,7 +6784,7 @@ export async function POST(req: Request) {
               // turn dead-ends mid-tool-call (Claude waits forever for a result
               // that never comes). Web search/fetch are Anthropic server-side
               // tools (no client round-trip) so they're intentionally excluded.
-              const LOCAL_TOOLS = new Set(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Delete', 'Bash', 'read_conversation', 'search_conversations', 'read_attachment', 'search_attachments', 'AskQuestion', 'spawn_subagent', 'change_model', ...LETTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...COMPUTER_TOOL_NAMES, ...APP_TOOL_NAMES]);
+              const LOCAL_TOOLS = new Set(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Delete', 'Bash', 'read_conversation', 'search_conversations', 'read_attachment', 'search_attachments', 'AskQuestion', 'spawn_subagent', 'change_model', ...LETTER_TOOL_NAMES, ...INTERJECTION_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...COMPUTER_TOOL_NAMES, ...APP_TOOL_NAMES]);
               const toolUses = assistantBlocks.filter(b => b.type === 'tool_use' && LOCAL_TOOLS.has(b.name));
               if (toolUses.length === 0) {
                 // ── Truncated at the token cap → continue automatically ──────
@@ -7014,6 +7095,8 @@ export async function POST(req: Request) {
                       : r.text;
                   } else if (tu.name === 'search_attachments') {
                     resultContent = await runSearchAttachments(folderName, String(tu.input?.query || '').trim(), !!tu.input?.regex, attachmentPathsVisible);
+                  } else if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(tu.name)) {
+                    resultContent = await runInterjectionTool(tu.name, tu.input || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal });
                   } else if ((LETTER_TOOL_NAMES as readonly string[]).includes(tu.name)) {
                     // Mail between identities. `me` is folderName — the sender is
                     // never taken from the model's arguments.
@@ -7805,6 +7888,9 @@ export async function POST(req: Request) {
           ],
         });
       }
+      if (beingInterjectEnabled) {
+        geminiTools.push({ functionDeclarations: interjectionToolsGemini(language === 'ja') });
+      }
       if (lettersEnabled) {
         // Mail between Digital Identities. Gemini needs a `parameters` object on
         // every declaration, so list_letters gets an empty OBJECT rather than
@@ -8559,6 +8645,8 @@ export async function POST(req: Request) {
                       }
                     } else if (fc.name === 'search_attachments') {
                       result = { report: await runSearchAttachments(folderName, String(fc.args?.query || '').trim(), !!fc.args?.regex, attachmentPathsVisible) };
+                    } else if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(fc.name)) {
+                      result = { report: await runInterjectionTool(fc.name, fc.args || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal }) };
                     } else if ((LETTER_TOOL_NAMES as readonly string[]).includes(fc.name)) {
                       // Mail between identities. `me` is folderName — the sender
                       // is never taken from the model's arguments.
@@ -8953,6 +9041,7 @@ export async function POST(req: Request) {
         subagentModel,
         subagentFamily,
         lettersEnabled,
+        beingInterjectEnabled,
         browserEnabled,
         browserAllowedHosts,
         browserAllowAnyHost,
@@ -9690,6 +9779,9 @@ export async function POST(req: Request) {
 
       // Letters — mail between Digital Identities. Same four tools and the same
       // executor as every other provider path.
+      if (beingInterjectEnabled) {
+        localTools.push(...interjectionToolSchemas(language === 'ja').map((t) => ({ type: 'function', function: t })));
+      }
       if (lettersEnabled) {
         localTools.push({
           type: 'function',
@@ -11238,6 +11330,8 @@ export async function POST(req: Request) {
                       }
                     } else if (tc.name === 'search_attachments') {
                       resultText = await runSearchAttachments(folderName, String(parsed.query || '').trim(), !!parsed.regex, attachmentPathsVisible);
+                    } else if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(tc.name)) {
+                      resultText = await runInterjectionTool(tc.name, parsed || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal });
                     } else if ((LETTER_TOOL_NAMES as readonly string[]).includes(tc.name)) {
                       // Mail between identities. `me` is folderName — the sender
                       // is never taken from the model's arguments.

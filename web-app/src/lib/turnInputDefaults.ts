@@ -53,6 +53,7 @@ export type TurnInputDefaultKeys =
   | 'subagentEnabled'
   | 'lettersEnabled'
   | 'beingRouteEnabled'
+  | 'beingInterjectEnabled'
   | 'browserEnabled'
   | 'browserAllowedHosts'
   | 'browserAllowAnyHost'
@@ -148,6 +149,7 @@ export const TURN_INPUT_DEFAULTS: TurnInputDefaults = {
   subagentEnabled: false,
   lettersEnabled: false,
   beingRouteEnabled: false,
+  beingInterjectEnabled: false,
   browserEnabled: false,
   browserAllowedHosts: '',
   browserAllowAnyHost: false,

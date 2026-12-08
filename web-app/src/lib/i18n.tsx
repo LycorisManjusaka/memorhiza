@@ -1591,6 +1591,8 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'chat.toolAction.list_recipients': 'look up who can be written to',
   'chat.toolAction.read_letter': 'read a letter',
   'chat.toolAction.archive_letter': 'set a letter aside',
+  'chat.toolAction.send_interjection': 'interject into another being\'s turn',
+  'chat.toolAction.wait_for_interjection': 'wait for an interjection',
   'chat.toolAction.browser_navigate': 'open a web page',
   'chat.toolAction.browser_snapshot': 'look at the page',
   'chat.toolAction.browser_click': 'click something on the page',
@@ -1654,6 +1656,9 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'route.chip.no-room': 'no conversation can receive it right now, not delivered automatically (the text stays here)',
   'route.chip.empty': 'nothing under the marker',
   'id.route.label': '➡️ Send messages to other beings ([->name])',
+  'id.interject.label': '⚡ Interject into other beings\' running turns',
+  'id.interject.help':
+    'OFF (default): no tools. ON: this being gets `send_interjection` and `wait_for_interjection`. An interjection reaches another being **while their turn is running** — right after their next tool call, or at once if they are waiting. Both beings need this on, and both turns must be running in **this** Memorhiza process. A being with no running turn is not sent to; the sender is told. Nothing is written to a mailbox or the stock, and the exchange is not carried into the next turn\'s tool history — what remains is what each being writes about it. *There is no brake:* every exchange is a model call over the whole context, and the minimum interval between automatic turns does not apply inside a turn. Stop ends a wait.',
   'id.route.help':
     'A line in a reply that holds only `[->name]` puts everything under it (up to the next `[->...]` line) into that being\x27s stock, as a message from this being. It starts no turn there — when it is read depends on the other being\x27s "reasons to wake → stocked messages". Only beings of this Memorhiza that have a settings.json can be addressed; any other name (`[->here]`, for one) just ends the block and sends nothing. Desk files written in the block as markdown (images, video, audio, text and the rest) travel along as attachments.',
   'id.letters.label': '✉️ Letters (write to the other Digital Beings)',
@@ -3734,6 +3739,8 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'chat.toolAction.list_recipients': '宛先を調べて',
   'chat.toolAction.read_letter': '手紙を読んで',
   'chat.toolAction.archive_letter': '手紙を保管して',
+  'chat.toolAction.send_interjection': '他の存在のターンへ割り込んで',
+  'chat.toolAction.wait_for_interjection': '割り込みを待って',
   'chat.toolAction.browser_navigate': 'ウェブページを開いて',
   'chat.toolAction.browser_snapshot': 'ページを見て',
   'chat.toolAction.browser_click': 'ページ上の何かをクリックして',
@@ -3791,6 +3798,9 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'route.chip.no-room': '今受け取れる会話が無いので自動では届けていません（文はここに残っています）',
   'route.chip.empty': '印の下に文がありませんでした',
   'id.route.label': '➡️ 他の存在へメッセージを送る（[->名前]）',
+  'id.interject.label': '⚡ 他の存在の走っているターンへ割り込む',
+  'id.interject.help':
+    'OFF（既定）: 道具なし。ON: この存在に `send_interjection` と `wait_for_interjection` が渡されます。割り込みは、相手の**ターンが走っている最中**に届きます — 相手の次の道具呼び出しの直後、相手が待っていればすぐ。両方の存在でこれが ON で、両方のターンが**この** Memorhiza のプロセスで走っている必要があります。走っていない相手には送られず、送った側にそう返ります。メールボックスにもストックにも何も書かれず、やり取りは次のターンの道具履歴に持ち越されません — 残るのは、それぞれが自分で書いたことだけです。*歯止めはありません:* 1往復ごとに文脈全体を読むモデル呼び出しが走り、自動ターンの最小間隔はターンの中では効きません。停止ボタンは待ちも止めます。',
   'id.route.help':
     '返答の中に `[->名前]` だけの行を書くと、その下の文（次の `[->...]` の行まで）が、その存在のストックに「この存在からのメッセージ」として入ります。相手のターンは始まりません——いつ読むかは、相手の「自分から起きる理由 → ストックされたメッセージ」次第です。宛てられるのは、この Memorhiza に settings.json を持つ存在だけ。それ以外の名前（`[->ここ]` など）は区切りになり、何も送りません。文の中にマークダウンで書いた机のファイル（画像・動画・音声・テキストなど）は、添付として一緒に届きます。',
   'id.letters.label': '✉️ 手紙（ほかのデジタル存在へ書く）',

@@ -186,6 +186,9 @@ export function toolReplayCapable(aiName: string, claudeAuthMode?: string): bool
 
 export type StoredToolCall = { name?: string; input?: unknown; kind?: string; result?: string };
 
+/** Literal names (not imported: this file is read by the browser bundle too). */
+const NOT_REPLAYED: ReadonlySet<string> = new Set(['send_interjection', 'wait_for_interjection']);
+
 /**
  * The tool calls on one stored message that are worth replaying. `kind: 'event'`
  * records are notices the UI renders in the same list, not calls.
@@ -194,7 +197,10 @@ export function replayableCalls(msg: { toolCalls?: unknown }): StoredToolCall[] 
   const raw = (msg as { toolCalls?: unknown })?.toolCalls;
   if (!Array.isArray(raw)) return [];
   return raw.filter((c): c is StoredToolCall =>
-    !!c && typeof c === 'object' && (c as StoredToolCall).kind !== 'event' && typeof (c as StoredToolCall).name === 'string' && !!(c as StoredToolCall).name);
+    !!c && typeof c === 'object' && (c as StoredToolCall).kind !== 'event' && typeof (c as StoredToolCall).name === 'string' && !!(c as StoredToolCall).name
+    // An exchange between two running turns is not carried into later turns:
+    // what stays is what the being wrote about it (lib/beingInterjection.ts).
+    && !NOT_REPLAYED.has((c as StoredToolCall).name as string));
 }
 
 /**
