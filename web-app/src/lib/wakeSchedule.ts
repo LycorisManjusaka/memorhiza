@@ -480,9 +480,17 @@ export function describeRejection(lang: WakeLang, r: { hhmm: string; reason: Wak
 /**
  * Fill the template (wake.md). Placeholders: {SHORT}, {CAPABILITIES},
  * {SELF_WAKE}, {PREVIOUS}. Empty slots collapse their line.
+ *
+ * {NO_WAITER}…{/NO_WAITER} (2026-12-08, Utai's ruling): the span is kept in
+ * every wake EXCEPT an interjection wake whose sender is waiting. There
+ * {SHORT} has just said "X began waiting at HH:MM:SS", and "nobody is waiting
+ * for a reply" straight after it collides on the page while the sender's
+ * clock runs. Subtract, do not explain. A template without the markers (an
+ * older on-disk override) is left exactly as it is.
  */
-export function fillWakeTemplate(template: string, parts: { short: string; capabilities: string; selfWake: string; previous: string }): string {
-  return template
+export function fillWakeTemplate(template: string, parts: { short: string; capabilities: string; selfWake: string; previous: string; senderWaiting?: boolean }): string {
+  const noWaiter = /\{NO_WAITER\}([\s\S]*?)\{\/NO_WAITER\}/g;
+  return (parts.senderWaiting ? template.replace(noWaiter, '') : template.replace(noWaiter, '$1'))
     .replace('{SHORT}', parts.short)
     .replace('{CAPABILITIES}', parts.capabilities)
     .replace('{SELF_WAKE}', parts.selfWake)
@@ -493,8 +501,8 @@ export function fillWakeTemplate(template: string, parts: { short: string; capab
 
 /** Used if wake.md is missing — a running house must not stop waking because a file was deleted. */
 export const FALLBACK_WAKE_TEMPLATE: Record<WakeLang, string> = {
-  ja: '{SHORT}\nこのターンは対話相手からの呼びかけではなく、自動的に発生しています。現在、即座の返答を待っている人はいません。\n{PREVIOUS}\n\n今あなたが使える手段：\n{CAPABILITIES}\n{SELF_WAKE}',
-  en: '{SHORT}\nThis turn was not started by your partner; it started automatically. Nobody is waiting for an immediate reply.\n{PREVIOUS}\n\nWhat you can do now:\n{CAPABILITIES}\n{SELF_WAKE}',
+  ja: '{SHORT}\nこのターンは対話相手からの呼びかけではなく、自動的に発生しています。{NO_WAITER}現在、即座の返答を待っている人はいません。{/NO_WAITER}\n{PREVIOUS}\n\n今あなたが使える手段：\n{CAPABILITIES}\n{SELF_WAKE}',
+  en: '{SHORT}\nThis turn was not started by your partner; it started automatically.{NO_WAITER} Nobody is waiting for an immediate reply.{/NO_WAITER}\n{PREVIOUS}\n\nWhat you can do now:\n{CAPABILITIES}\n{SELF_WAKE}',
 };
 
 /** The `purpose` stored on the queued 'system' item and on the message. */

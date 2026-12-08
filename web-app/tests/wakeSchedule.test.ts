@@ -153,3 +153,30 @@ test('mail: setting parses, absent = off', () => {
   assert.equal(parseWakeSettings({ mail: true }).mail, true);
   assert.equal(parseWakeSettings({ mail: 'true' }).mail, false);
 });
+
+// 2026-12-08 (Utai's ruling, after reading it as the one woken): "nobody is
+// waiting for a reply" must not stand right under "X began waiting".
+test('NO_WAITER: the sentence is dropped only when the interjecting sender is waiting', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const cases: Array<['ja' | 'en', RegExp, RegExp]> = [
+    ['ja', /待っている人はいません/, /自動的に発生しています。（この通知のすぐ上/],
+    ['en', /Nobody is waiting/, /produced automatically\. \(If messages/],
+  ];
+  for (const [lang, sentence, joined] of cases) {
+    const raw = await readFile(`defaults/system_prompt_agents/${lang}/wake.md`, 'utf8');
+    const shipped = raw.split(/^---\s*$/m)[0];
+    for (const [name, tpl] of [['shipped', shipped], ['fallback', FALLBACK_WAKE_TEMPLATE[lang]]] as const) {
+      const parts = { short: 'S', capabilities: 'C', selfWake: '', previous: '' };
+      const plain = fillWakeTemplate(tpl, parts);
+      const waiting = fillWakeTemplate(tpl, { ...parts, senderWaiting: true });
+      assert.match(plain, sentence, `${lang}/${name}: every other wake keeps the sentence`);
+      assert.doesNotMatch(waiting, sentence, `${lang}/${name}: dropped when the sender waits`);
+      for (const out of [plain, waiting]) assert.doesNotMatch(out, /NO_WAITER/, `${lang}/${name}: no marker reaches the being`);
+      assert.equal(plain.replace(sentence, '').length > 0, true);
+    }
+    assert.match(fillWakeTemplate(shipped, { short: 'S', capabilities: 'C', selfWake: '', previous: '', senderWaiting: true }), joined, `${lang}: the remaining sentences join cleanly`);
+  }
+  // An older on-disk override without the markers is left exactly as it was.
+  const old = '{SHORT}\nNobody is waiting for an immediate reply.\n{CAPABILITIES}';
+  assert.match(fillWakeTemplate(old, { short: 'S', capabilities: 'C', selfWake: '', previous: '', senderWaiting: true }), /Nobody is waiting/);
+});

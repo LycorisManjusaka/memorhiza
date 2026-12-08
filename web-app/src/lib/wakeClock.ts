@@ -361,6 +361,7 @@ async function fireSlot(being: string, w: WakeSettings, slot: DueSlot, selfId: s
       capabilities: buildCapabilityList(lang, capabilitiesFromLog(log)),
       selfWake: buildSelfWakeLine(lang, w, remainingToday(w, s.bookings, now)),
       previous: s.rejection ? describeRejection(lang, s.rejection) : '',
+      senderWaiting: !!slot.waiting,
     });
     if (lead) {
       await enqueue(being, convoId, {
