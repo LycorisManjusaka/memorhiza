@@ -8,6 +8,7 @@ import { buildBackgroundNote, parseWakeSettings, selfWakeBookable } from '@/lib/
 import { isVisionCapable, isAudioCapable, isVideoCapable, resolveGeminiMinThinkingLevel, reportsNormalizedCoords } from '@/lib/modelVision';
 import { beingIsBlockedHere, blockedResponseBody } from '@/lib/blockedBeings';
 import { type ThinkTagState, newThinkTagState, splitThinkTags, enterThinkFromPrefill } from '@/lib/thinkTagSplitter';
+import { reasoningEndsInsideQuotedTag, thinkLeakNotice, MAX_THINK_LEAK_RETRIES } from '@/lib/thinkLeak';
 import { resolveBridge, mediaKindOf, bridgedDescriptionText, attachmentKind, undeliverableReason, notDeliveredTag } from '@/lib/attachmentVisibility';
 import { describeImage } from '@/lib/eyesVision';
 import { describeAudio } from '@/lib/earsBridge';
@@ -10089,6 +10090,8 @@ export async function POST(req: Request) {
         toolCalls: { id: string; name: string; arguments: string }[];
         usage: any;
         webSources: { url: string; title?: string }[];
+        /** The reasoning closed on a think tag the model only wrote. */
+        thinkLeak?: boolean;
       }> => {
         if (isLocal && isMockModelId(localModel)) return runMockOnce(msgs, controller, opts);
         const requestBody: any = {
@@ -10592,8 +10595,21 @@ export async function POST(req: Request) {
         // Both go through betrayalSend rather than controller.enqueue: they are
         // defined upstream of the stream's `enqueue` helper, so writing raw
         // here would put the local/OpenAI-compatible path outside the guard.
+        // Set when the reasoning channel closed on a think tag the model only
+        // WROTE (see lib/thinkLeak.ts). Checked once, at the first visible
+        // byte — the only moment the reasoning is complete and nothing has
+        // been shown yet. Nothing after that byte is emitted or kept.
+        let thinkLeak = false;
+        let thinkLeakChecked = false;
         const emitText = (t: string) => {
-          if (!t) return;
+          if (!t || thinkLeak) return;
+          if (!thinkLeakChecked) {
+            thinkLeakChecked = true;
+            if (!visibleText && reasoningEndsInsideQuotedTag(reasoningText)) {
+              thinkLeak = true;
+              return;
+            }
+          }
           visibleText += t;
           betrayalSend(controller, { type: 'text', content: t });
         };
@@ -10633,6 +10649,9 @@ export async function POST(req: Request) {
         while (true) {
           // Stop pressed mid-stream: drop the rest instead of draining it.
           if (turnAbort.signal.aborted) { try { await reader.cancel(); } catch {} break; }
+          // The reasoning leaked: stop paying for a round that cannot recover
+          // (measured: it runs to the output cap with no tool call).
+          if (thinkLeak) { try { await reader.cancel(); } catch {} break; }
           const { done, value } = await reader.read();
           if (done) break;
           buf += decoder.decode(value, { stream: true });
@@ -10682,6 +10701,12 @@ export async function POST(req: Request) {
 
         // Stable-order array (by index) so we can iterate deterministically
         const toolCalls = [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+        if (thinkLeak) {
+          // A leaked round returns nothing to act on: no text, no tool calls
+          // (none can have arrived — the leak is detected at the first visible
+          // byte), and no finish reason of its own.
+          return { visibleText: '', reasoningText, finishReason: null, toolCalls: [], usage, webSources: [...webSourceMap.values()], thinkLeak: true };
+        }
         return { visibleText, reasoningText, finishReason, toolCalls, usage, webSources: [...webSourceMap.values()] };
       };
 
@@ -10914,6 +10939,8 @@ export async function POST(req: Request) {
           // and the model emits nothing — the "continued ×N, no output" bug).
           let cumulativeReasoningText = '';
           let attempt = 0;
+          // Rounds thrown away because the reasoning leaked (lib/thinkLeak.ts).
+          let thinkLeakCount = 0;
           let toolIterations = 0;
           // Dedup web-search citations across every tool-loop iteration +
           // continuation so the final `web_sources` event carries the full set.
@@ -10944,7 +10971,9 @@ export async function POST(req: Request) {
                     .slice(0, 16)
                 : '';
 
-              const { visibleText, reasoningText, finishReason, toolCalls, usage, webSources } = await (useOpenAiResponses ? runOpenAiResponsesOnce : runLocalOnce)(msgs, controller, tagState);
+              const onceResult = await (useOpenAiResponses ? runOpenAiResponsesOnce : runLocalOnce)(msgs, controller, tagState);
+              const { visibleText, reasoningText, finishReason, toolCalls, usage, webSources } = onceResult;
+              const thinkLeaked = (onceResult as { thinkLeak?: boolean }).thinkLeak === true;
               for (const s of webSources) {
                 if (!cumWebSourceMap.has(s.url)) cumWebSourceMap.set(s.url, s);
               }
@@ -10977,6 +11006,24 @@ export async function POST(req: Request) {
                   `prompt_tokens=${usage.prompt_tokens || 0} cached=${iterCached} ` +
                   `raw_usage=${JSON.stringify(usage)}`
                 );
+              }
+
+              // The reasoning closed on a think tag the model only wrote, and
+              // the round was cut at the first leaked byte (lib/thinkLeak.ts).
+              // Same messages, one more try: the leak is a sampling accident,
+              // not a property of the request. A second leak ends the turn
+              // with the reason said out loud — never a loop. A continuation
+              // round is not retried: its prefill has put the splitter in a
+              // state a blind re-send would not reproduce.
+              if (thinkLeaked && !turnAbort.signal.aborted) {
+                thinkLeakCount++;
+                const retry = thinkLeakCount <= MAX_THINK_LEAK_RETRIES && attempt === 0;
+                enqueue({ type: 'notice', content: thinkLeakNotice(language === 'ja' ? 'ja' : 'en', retry) });
+                if (retry) {
+                  Object.assign(tagState, newThinkTagState());
+                  continue;
+                }
+                break;
               }
 
               // Model wants tools but the budget is gone — say so rather than
