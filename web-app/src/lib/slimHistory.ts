@@ -73,6 +73,13 @@ export interface SlimHistoryMessage {
   anchorAct?: AnchorAct | null;
   /** On a user turn whose answer the anchor had replaced (INTERCEPT_RETRY). */
   anchorRetryNotice?: string | null;
+  /**
+   * On the newest user turn of a RERUN: what the answer being thrown away had
+   * already called — lib/rerunTrace.ts. Set on the outgoing copy only (the
+   * runner marks `history`, never `keep`), so it travels for this turn and is
+   * gone from the next with no deletion step.
+   */
+  rerunTrace?: string | null;
   /** On a reply whose `[->name]` blocks could not all be sent — lib/beingRoute.ts. */
   routeNotice?: string | null;
   /** On a reply that held a `[->wakeup: …]` line: what happened to it — lib/wakeSelfOps.ts. */
@@ -216,7 +223,7 @@ function buildSlimMessages(
       // the model every single turn. Non-destructive: only this outgoing
       // copy is cleaned, the stored log is untouched.
       content: idx === newestUserIdx
-        ? withAnchorNotices(stripTurnNotices(wireContent(m, true)), [...anchorNoticesFor(history, idx), routeNoticeFor(history, idx), replyNoticeFor(history, idx, 'wakeNotice')])
+        ? withAnchorNotices(stripTurnNotices(wireContent(m, true)), [...anchorNoticesFor(history, idx), routeNoticeFor(history, idx), replyNoticeFor(history, idx, 'wakeNotice'), m.rerunTrace || ''])
         : stripTurnNotices(wireContent(m, false)),
       role: m.role,
       timestamp: m.timestamp,

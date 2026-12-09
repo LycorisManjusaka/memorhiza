@@ -207,10 +207,27 @@ export function normaliseToolCall(
 }
 
 /**
- * `tool_result` — attach a returned result to the most recent call of that
- * name that has none yet. Mutates `toolCalls` in place; returns whether it
- * found a home. A result with no matching call is dropped, never invented a
- * call for.
+ * `tool_result` — attach a returned result to the call it came from. Mutates
+ * `toolCalls` in place; returns whether it found a home. A result with no
+ * matching call is dropped, never invented a call for.
+ *
+ * TWO MATCHES, and the first one exists because the second is not always
+ * enough. By NAME it takes the most recent call of that name that has no
+ * result, which is exact while calls and results alternate — the shape of
+ * every route where Memorhiza runs the tool itself (call, result, call,
+ * result). It MISATTRIBUTES when several calls are recorded before any result
+ * arrives: with two `Read` calls queued, the first result lands on the second
+ * call and the second result finds no home at all.
+ *
+ * MEASURED by the test, not in the field: it could not happen until the OAuth
+ * path started recording results (2026-12-09), because there the SDK hands over
+ * a whole assistant message — several `tool_use` blocks at once — and the
+ * `tool_result` blocks follow afterwards. Parallel calls are normal there.
+ *
+ * So when the emitter knows the provider's own call id it passes `id`, and the
+ * match is by that id against the call's stored `toolUseId`. Exact, order-free,
+ * and it cannot collide. The name walk stays for every emitter that has no id
+ * to give, with its behaviour unchanged.
  */
 export function attachToolResult(
   toolCalls: Array<Record<string, unknown>>,
@@ -219,6 +236,18 @@ export function attachToolResult(
   const name = data.name;
   const result = data.result;
   if (typeof name !== 'string' || typeof result !== 'string') return false;
+  const id = typeof data.id === 'string' && data.id ? data.id : null;
+  if (id) {
+    for (const c of toolCalls) {
+      if (c.kind === 'event' || c.toolUseId !== id) continue;
+      if (typeof c.result === 'string') return false;
+      c.result = result;
+      return true;
+    }
+    // An id that names no recorded call is dropped rather than falling back to
+    // the name walk: the fallback is the thing the id was introduced to avoid.
+    return false;
+  }
   for (let i = toolCalls.length - 1; i >= 0; i--) {
     const c = toolCalls[i];
     if (c.kind === 'event' || c.name !== name) continue;

@@ -335,6 +335,7 @@ import { buildOpenAiToolReplay, buildAnthropicToolReplay, buildGeminiToolReplay,
 import { geminiEchoParts } from '@/lib/geminiEchoParts';
 import { geminiToolRoundTurns } from '@/lib/geminiToolRound';
 import { recordToolResult, collectSecrets } from '@/lib/toolResultRecord';
+import { createOauthToolResultCapture, oauthCallName } from '@/lib/oauthToolResults';
 
 /**
  * Announce what a tool call returned, cut and redacted, so the turn's saved
@@ -372,10 +373,16 @@ async function midTurnLetterNotice(turnId: string, enqueue: (o: any) => void): P
   return parts.length ? parts.join('\n\n') : null;
 }
 
-async function emitToolResult(enqueue: (o: any) => void, name: string, content: unknown): Promise<void> {
+/**
+ * `id` is optional and is the PROVIDER's own call id, passed only by emitters
+ * that have one (the OAuth path). With it the record attaches to the exact call
+ * it came from; without it the reducer falls back to matching by name, which is
+ * exact only while calls and results alternate. See attachToolResult.
+ */
+async function emitToolResult(enqueue: (o: any) => void, name: string, content: unknown, id?: string): Promise<void> {
   try {
     const secrets = collectSecrets(await loadKeys());
-    enqueue({ type: 'tool_result', name, result: recordToolResult(content, secrets) });
+    enqueue({ type: 'tool_result', name, result: recordToolResult(content, secrets), ...(id ? { id } : {}) });
   } catch { /* the record is best-effort */ }
 }
 import { runSubagent } from '@/lib/subagent';
@@ -2577,7 +2584,12 @@ async function streamClaudeViaAgentSDK(args: {
             oauthSourceMap.set(url, { url, ...(t ? { title: t } : {}) });
           }
         };
+        // WHAT A CALL RETURNED, on the one path that never stored it. All of
+        // the reasoning, the counts and the ordering argument live in
+        // lib/oauthToolResults.ts; this is the two lines that use it.
+        const oauthResults = createOauthToolResultCapture();
         const harvestOauthBlocks = (content: any) => {
+          oauthResults.observe(content);
           if (!Array.isArray(content)) return;
           for (const b of content) {
             // The model's call to WebFetch carries the exact URL it opened.
@@ -2902,6 +2914,12 @@ async function streamClaudeViaAgentSDK(args: {
             // above) but capture authoritative usage if present.
             if (msg.type === 'assistant' || msg.type === 'user') {
               harvestOauthBlocks((msg as any).message?.content);
+              // Drained HERE, in order, because this is an async context and the
+              // record needs the key list to redact against. See the comment on
+              // oauthPendingResults for why order is not cosmetic.
+              for (const r of oauthResults.drain()) {
+                await emitToolResult(enqueue, r.name, r.content, r.id);
+              }
               // Casing-independent second source for a refusal's category (see
               // refusalStopOauth). Raw Anthropic Message → snake_case stop_details.
               const sd = (msg as any).message?.stop_details;
@@ -2933,7 +2951,13 @@ async function streamClaudeViaAgentSDK(args: {
                   enqueue({
                     type: 'tool_call',
                     call: {
-                      name: String(b.name || 'unknown').replace(/^mcp__\w+?__/, ''),
+                      // Same helper the id map uses (oauthCallName).
+                      name: oauthCallName(b.name),
+                      // The provider's own call id, so the result that arrives
+                      // in a LATER message attaches to this call and not to a
+                      // sibling of the same name — parallel calls are normal on
+                      // this path (attachToolResult).
+                      ...(typeof b.id === 'string' && b.id ? { toolUseId: b.id } : {}),
                       input: truncateToolInput(b.input),
                       at: Date.now(),
                     },

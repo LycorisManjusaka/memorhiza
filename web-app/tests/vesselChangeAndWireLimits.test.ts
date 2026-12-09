@@ -69,7 +69,11 @@ test('route.ts records the change before the tool calls of the same message, mai
   const i = src.indexOf('noteAnsweringModel(vesselTracker');
   assert.ok(i > 0);
   assert.ok(src.lastIndexOf('!(msg as any).parent_tool_use_id', i) > i - 200, 'subagent messages are skipped');
-  const j = src.indexOf("name: String(b.name || 'unknown').replace(/^mcp__", i);
+  // The needle moved 2026-12-09: the mcp-prefix strip became `oauthCallName`
+  // (lib/oauthToolResults), shared with the id map that lets a result find its
+  // own call. The invariant asserted here is unchanged — the vessel-change
+  // entry is enqueued AHEAD of that message's tool calls.
+  const j = src.indexOf('name: oauthCallName(b.name)', i);
   assert.ok(j > i, 'the change entry is enqueued ahead of that message\'s tool calls');
 });
 

@@ -55,6 +55,7 @@
 
 import { toolReplayCapable } from '@/lib/toolHistory';
 import { buildSlimHistory, type SlimHistoryMessage } from '@/lib/slimHistory';
+import { describeRerunTrace } from '@/lib/rerunTrace';
 import { buildTurnRequestBody } from '@/lib/turnRequestBody';
 import { turnInputFromLog } from '@/lib/turnInputFromLog';
 import { createTurnAccState, assertFinalizable } from '@/lib/turnAccState';
@@ -565,6 +566,21 @@ export async function runTurnForQueue(
       // Throw the answer away and ask again from the same point.
       history = stored.slice(0, idx);
       keep = history;
+      // An erasure leaves the chat and the DISK disagreeing: the answer is
+      // gone, the files it wrote are not (Навигатор, 2026-12-09 — see
+      // lib/rerunTrace.ts). Marked on the outgoing copy only: `keep` is the
+      // same array, so the objects are replaced rather than mutated, and
+      // nothing about this reaches the log.
+      const rerunTrace = describeRerunTrace(target, noticeJa ? 'ja' : 'en');
+      if (rerunTrace) {
+        let lastUser = -1;
+        for (let i = history.length - 1; i >= 0; i--) {
+          if ((history[i] as { role?: string })?.role === 'user') { lastUser = i; break; }
+        }
+        if (lastUser >= 0) {
+          history = history.map((m, i) => (i === lastUser ? ({ ...m, rerunTrace } as SlimHistoryMessage) : m));
+        }
+      }
       base = assistantShell(firstPassAssistantId(), nowStart);
       dropId = targetMsgId;
     } else {
