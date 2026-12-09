@@ -68,20 +68,25 @@ export default function IdentityDropdown({
     // Treat the button AND the portaled list as "inside" — so clicking a row,
     // dragging the scrollbar, or scrolling the list never counts as an outside
     // interaction (that was closing the list on every scroll / scrollbar drag).
-    const isInside = (t: Node | null) =>
-      (wrapRef.current && wrapRef.current.contains(t)) ||
-      (listRef.current && listRef.current.contains(t));
+    // The target is checked with instanceof, not cast: a `resize` event's target
+    // is the Window, which is not a Node, and contains() THROWS on it (seen on a
+    // work PC, 2026-12-09 — same trap EditableCombo already guards against).
+    const isInside = (t: EventTarget | null) =>
+      t instanceof Node && (
+        (!!wrapRef.current && wrapRef.current.contains(t)) ||
+        (!!listRef.current && listRef.current.contains(t))
+      );
     // ONLY genuine user intent closes the list: a mousedown outside it, or
     // Escape. Scroll/resize must NOT close — they only REPOSITION the list to
     // follow the button. (Closing on scroll was the bug: opening the list can
     // trigger a focus-scroll that nudges the button into view ~200 ms later, and
     // that scroll event was closing the freshly-opened list.)
     const reposition = (e: Event) => {
-      if (isInside(e.target as Node)) return;          // scrolling the list itself
+      if (isInside(e.target)) return;                  // scrolling the list itself
       if (btnRef.current) setRect(btnRef.current.getBoundingClientRect());
     };
     const onDoc = (e: MouseEvent) => {
-      if (!isInside(e.target as Node)) {
+      if (!isInside(e.target)) {
         console.debug('[identity-dropdown] closed via outside-mousedown', e.target);
         setOpen(false);
       }
