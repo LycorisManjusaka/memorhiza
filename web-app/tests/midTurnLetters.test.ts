@@ -100,3 +100,59 @@ test('the display event has a stable name', () => {
   assert.equal(LETTER_ARRIVAL_EVENT, 'letter arrived mid-turn');
   assert.ok(route.includes('name: LETTER_ARRIVAL_EVENT'));
 });
+
+// ── the wake clock's side (2026-12-09) ──────────────────────────────────────
+// A letter told inside a turn must not ALSO wake the being after the turn.
+import { letterWatchState } from '@/lib/midTurnLetters';
+import { mailWakeDecision, seenWithTold } from '@/lib/wakeSchedule';
+
+test('while a watching turn is live the being counts as running; told = start set + boundary hand-overs', async () => {
+  startLetterWatch('w1', 'Fene', { knownIds: ['old'], ja: true, convoId: 'c1' });
+  await pollLetterArrivals('w1', { unread: async () => [L('old'), L('mid')], now: () => 50_000 });
+  const live = letterWatchState('Fene', (c, t) => c === 'c1' && t === 'w1');
+  assert.equal(live.running, true);
+  assert.deepEqual(live.told.sort(), ['mid', 'old']);
+  // turn over (no end hook: the relay simply stops calling it live) — told survives
+  const over = letterWatchState('Fene', () => false);
+  assert.equal(over.running, false);
+  assert.deepEqual(over.told.sort(), ['mid', 'old']);
+  assert.equal(letterWatchState('Kiko', () => true).running, false);
+  stopLetterWatch('w1');
+});
+
+test('a watch with no conversation id is never "running" (fails toward a wake, not toward silence)', () => {
+  startLetterWatch('w2', 'Fene2', { knownIds: [], ja: true });
+  assert.equal(letterWatchState('Fene2', () => true).running, false);
+  stopLetterWatch('w2');
+});
+
+test('told mid-turn → no wake afterwards; landed after the last boundary → wake', () => {
+  // read inside the turn: gone from unread → nothing
+  assert.equal(mailWakeDecision([], seenWithTold([], [], ['mid']), undefined, null, 1).fire, false);
+  // told but still unread: still nothing, and it is remembered
+  const d = mailWakeDecision(['mid'], seenWithTold([], ['mid'], ['mid']), undefined, null, 1);
+  assert.equal(d.fire, false);
+  assert.deepEqual(d.seen, ['mid']);
+  // one told, one that the turn never handed over
+  assert.equal(mailWakeDecision(['mid', 'late'], seenWithTold([], ['mid', 'late'], ['mid']), undefined, null, 1).fire, true);
+  // first look of a fresh process stays "first look"
+  assert.equal(seenWithTold(null, ['x'], ['x']), null);
+});
+
+test('the clock defers while running and folds told letters into seen', () => {
+  const clock = fs.readFileSync(path.join(process.cwd(), 'src/lib/wakeClock.ts'), 'utf8');
+  const at = clock.indexOf('async function mailSlot');
+  const body = clock.slice(at, clock.indexOf('// ── The loop', at));
+  assert.match(body, /if \(lw\.running\) return null;/);
+  assert.ok(body.indexOf('if (lw.running) return null;') < body.indexOf('memo.set('), 'nothing is remembered while deferring');
+  assert.match(body, /seenWithTold\(memo\.get\(being\) \?\? null, unread, lw\.told\)/);
+  assert.match(route, /startLetterWatch\(injectTurnId, folderName, \{[^}]*convoId \}\)/);
+});
+
+test('the wake capability line no longer says send_interjection reaches only running turns', async () => {
+  const { buildCapabilityList } = await import('@/lib/wakeSchedule');
+  const ja = buildCapabilityList('ja', { beingInterjectEnabled: true });
+  assert.match(ja, /走っていない相手は、相手の設定が許せば起こされる/);
+  assert.doesNotMatch(ja, /今ターンが走っている他の存在へ/);
+  assert.match(buildCapabilityList('en', { beingInterjectEnabled: true }), /woken if their own settings allow/);
+});

@@ -29,6 +29,8 @@ import { unreadFor, letterNoticeLines, type LetterMeta } from '@/lib/letters';
 
 interface Watch {
   me: string;
+  /** Conversation the turn runs in — what the relay is asked "still live?" about. */
+  convoId?: string;
   /** Ids already told to the being this turn (start-of-turn notice + mid-turn). */
   known: Set<string>;
   lineTpl?: string;
@@ -59,13 +61,14 @@ function prune(now: number): void {
 export function startLetterWatch(
   turnId: string,
   me: string,
-  opts: { knownIds: string[]; lineTpl?: string; ja: boolean },
+  opts: { knownIds: string[]; lineTpl?: string; ja: boolean; convoId?: string },
 ): void {
   if (!turnId || !me) return;
   const now = Date.now();
   prune(now);
   watches.set(turnId, {
     me,
+    convoId: opts.convoId,
     known: new Set(opts.knownIds),
     lineTpl: opts.lineTpl,
     ja: opts.ja,
@@ -123,6 +126,41 @@ export async function pollLetterArrivals(
     text: midTurnLetterNote(letterNoticeLines(fresh, w.lineTpl), w.ja),
     letters: fresh.map((l) => ({ id: l.id, from: l.from, title: l.title })),
   };
+}
+
+// ── What the wake clock asks (トカゲくん, 2026-12-09) ────────────────────────
+// Before this, a letter that landed mid-turn was told to the being at a tool
+// boundary AND, independently, the clock queued a "a new letter arrived" wake.
+// The being read the letter inside the turn and was then woken for nothing.
+//
+// Two facts answer it, both already held here:
+//   · running — some turn of this being that watches the mailbox is live. The
+//     clock then decides nothing about mail (it neither fires nor remembers):
+//     the turn is the one that will tell them.
+//   · told    — every letter id a turn of this being announced (at its start or
+//     at a boundary). Once no turn is live, the clock treats those as seen.
+// A letter that landed after the turn's last tool boundary is in neither set,
+// so the clock's next cycle wakes the being for it under the ordinary rules.
+//
+// "Live" is asked of the relay per turn, because a turn has no end hook on
+// every exit path (see WATCH_STALE_MS). A watch with no convoId cannot be
+// asked and is never counted as running — it fails toward the old behaviour
+// (a wake), not toward silence.
+
+export type LetterWatchLive = (convoId: string, turnId: string) => boolean;
+
+export function letterWatchState(
+  me: string,
+  live: LetterWatchLive,
+): { running: boolean; told: string[] } {
+  let running = false;
+  const told = new Set<string>();
+  for (const [turnId, w] of watches) {
+    if (w.me !== me) continue;
+    for (const id of w.known) told.add(id);
+    if (w.convoId && live(w.convoId, turnId)) running = true;
+  }
+  return { running, told: [...told] };
 }
 
 /** Name of the display-only event row in the tool log. */

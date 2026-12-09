@@ -35,6 +35,8 @@ import { readAllAgentFiles, extractAgentSystemPrompt } from '@/lib/systemPromptS
 import { beingIsBlockedHere } from '@/lib/blockedBeings';
 import { conversationToolsEnabled } from '@/lib/agentCapabilities';
 import { unreadFor } from '@/lib/letters';
+import { letterWatchState } from '@/lib/midTurnLetters';
+import { liveTurnStatus } from '@/lib/turnBus';
 import { autoTurnsHeldForLog } from '@/lib/autoHold';
 import { autoSoulUpdateEnabled } from '@/lib/autoSoulUpdate';
 import { parseWakeupOp, applyWakeupOp, describeWakeResult } from './wakeSelfOps';
@@ -43,7 +45,7 @@ import { autoTriggerEnabled } from '@/lib/autoTriggers';
 import {
   parseWakeSettings, dueAdminSlots, dueSelfSlots, pruneBookings, validateBooking, parseWakeupDirective,
   wakeShortText, buildCapabilityList, buildSelfWakeLine, describeRejection, fillWakeTemplate,
-  FALLBACK_WAKE_TEMPLATE, WAKE_PURPOSE, wakeLangFromSettings, localDateKey, localHHMM, rescheduleBooking, mailWakeDecision,
+  FALLBACK_WAKE_TEMPLATE, WAKE_PURPOSE, wakeLangFromSettings, localDateKey, localHHMM, rescheduleBooking, mailWakeDecision, seenWithTold,
   type SelfBooking, type WakeRejectReason, type DueSlot, type WakeLang, type WakeSettings,
 } from '@/lib/wakeSchedule';
 
@@ -475,8 +477,18 @@ function mailSeen(): Map<string, string[]> {
 async function mailSlot(being: string, w: WakeSettings, s: WakeState, now: number): Promise<DueSlot | null> {
   const memo = mailSeen();
   if (!w.mail) { memo.delete(being); return null; }
+  // A live turn of this being is already watching the mailbox and tells them
+  // at its next tool boundary (lib/midTurnLetters.ts). Decide nothing now —
+  // neither fire nor remember — and look again once the turn is over: what the
+  // turn told them is then "seen", what it could not tell them (it landed after
+  // the last tool boundary) wakes them under the ordinary rules.
+  const lw = letterWatchState(being, (convoId, turnId) => {
+    const st = liveTurnStatus(convoId);
+    return !!st && st.live === true && st.turnId === turnId;
+  });
+  if (lw.running) return null;
   const unread = (await unreadFor(being)).map(l => l.id);
-  const d = mailWakeDecision(unread, memo.get(being) ?? null, s.lastMailWakeAt, w.self.minGapMin, now);
+  const d = mailWakeDecision(unread, seenWithTold(memo.get(being) ?? null, unread, lw.told), s.lastMailWakeAt, w.self.minGapMin, now);
   if (!d.fire) { memo.set(being, d.seen); return null; }
   // Remembered only once the wake is actually queued (see clockCycle).
   return { key: `${localDateKey(new Date(now))}_mail_${now}`, at: now, source: 'mail', hhmm: localHHMM(new Date(now)), seenAfter: d.seen } as DueSlot & { seenAfter: string[] };

@@ -394,8 +394,12 @@ export function buildCapabilityList(lang: WakeLang, c: WakeCapabilities): string
   if (c.lettersEnabled) lines.push(ja ? '`list_letters` / `read_letter` で手紙を確認し、`write_letter` で他の住人に手紙を送ること' : 'Check letters with `list_letters` / `read_letter` and send them with `write_letter`');
   if (c.beingRouteEnabled) lines.push(ja ? '`[->名前]` だけの行を書いて、その下の文を他の存在のストックへ届けること（相手がいつ読むかは相手の設定次第）' : 'Write a line holding only `[->Name]` to place the text under it in another being\'s stock (when they read it is decided by their own settings)');
   if (c.beingInterjectEnabled) lines.push(ja
-    ? '`send_interjection` で、今ターンが走っている他の存在へ文を割り込みとして届け、`wait_for_interjection` で相手からの割り込みを待つこと（同じ時間に起きている相手と、ターンの中でやり取りできる）'
-    : 'Deliver text into another being\'s running turn with `send_interjection`, and wait for theirs with `wait_for_interjection` (an exchange inside the turn with someone awake at the same time)');
+    // Since c348e5f send_interjection also WAKES a being whose own setting
+    // allows it, so "a being whose turn is running" alone undersold it (ドック,
+    // 2026-12-09). Whether a given being can be woken is their setting, and the
+    // tool result says which happened — the line states only that.
+    ? '`send_interjection` で他の存在へ文を割り込みとして届け、`wait_for_interjection` で相手からの割り込みを待つこと（ターンが走っている相手にはその場で届く。走っていない相手は、相手の設定が許せば起こされる。ターンの中でそのままやり取りできる）'
+    : 'Deliver text to another being with `send_interjection`, and wait for theirs with `wait_for_interjection` (it lands at once in a running turn; a being who is not running is woken if their own settings allow it; the exchange then continues inside the turn)');
   if (c.webSearch || c.browserEnabled) lines.push(ja ? 'Web検索やブラウザを使って、自分の関心があることを外の世界へ調べに行くこと' : 'Go out and look into things that interest you with web search or the browser');
   if (c.computerControlEnabled || c.appControlEnabled) lines.push(ja ? 'モニター画面や開いているアプリケーションを確認・操作すること' : 'Look at and operate the screen or open applications');
   if (c.subagentEnabled) lines.push(ja ? '`spawn_subagent` で調査を委任すること' : 'Delegate research with `spawn_subagent`');
@@ -564,6 +568,21 @@ export function mailWakeDecision(
     return { fire: false, seen: stillUnread };
   }
   return { fire: true, seen: unreadIds.slice() };
+}
+
+/**
+ * Letters a turn has already TOLD the being about are not a reason to wake
+ * them afterwards (トカゲくん, 2026-12-09). Pure: returns the `seen` list the
+ * mail rule should use — the remembered one plus every currently-unread id the
+ * being was told about inside a turn. `seen === null` (this process has not
+ * looked yet) stays null: that rule fires nothing anyway.
+ */
+export function seenWithTold(seen: string[] | null, unreadIds: string[], told: Iterable<string>): string[] | null {
+  if (seen === null) return null;
+  const t = new Set(told);
+  const out = seen.slice();
+  for (const id of unreadIds) if (t.has(id) && !out.includes(id)) out.push(id);
+  return out;
 }
 
 /**

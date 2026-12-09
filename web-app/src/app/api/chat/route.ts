@@ -5765,7 +5765,7 @@ export async function POST(req: Request) {
       try {
         if (injectTurnId) {
           const told = await unreadFor(folderName);
-          startLetterWatch(injectTurnId, folderName, { knownIds: told.map((l) => l.id), lineTpl: I.letterNoticeLine, ja: language === 'ja' });
+          startLetterWatch(injectTurnId, folderName, { knownIds: told.map((l) => l.id), lineTpl: I.letterNoticeLine, ja: language === 'ja', convoId });
         }
       } catch (e) {
         console.error('[letters] could not start the mid-turn watch:', e);
