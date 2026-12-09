@@ -410,28 +410,23 @@ describe('buildSlimHistory — all rules at once', () => {
   });
 
   /**
-   * The rerun trace rides the NEWEST user turn and nothing else — the same slot
-   * and the same leaving-rule as the anchor's notices (lib/rerunTrace.ts).
-   *
-   * The second assertion is the load-bearing one: if the trace were appended to
-   * every user turn that carries the field, a rerun of an OLD answer would put
-   * "the answer that stood here was discarded" on a turn that was never
-   * discarded — a signpost that misstates what it points at, replayed forever.
+   * A rerun is SILENT (つよ・謡 2026-12-10). 961c562 appended a line to the
+   * newest user turn saying an answer had been discarded and which tools it
+   * had called; it was withdrawn the next day. Even if some caller still set
+   * the old field, nothing of it may reach the wire.
    */
-  it('a rerun trace travels on the newest user turn only', () => {
+  it('a rerun leaves no trace on the wire', () => {
     const user = (id: string, content: string, extra: Record<string, unknown> = {}) =>
       ({ id, role: 'user', content, timestamp: 1, ...extra } as SlimHistoryMessage);
     const out = buildSlimHistory(
       [
-        user('u1', 'first', { rerunTrace: '[MEMORHIZA] stale trace' }),
+        user('u1', 'first'),
         { id: 'a1', role: 'assistant', content: 'answer', timestamp: 2 } as SlimHistoryMessage,
         user('u2', 'second', { rerunTrace: '[MEMORHIZA] the attempt called: Write (x.md)' }),
       ],
       opts(),
     );
-    assert.equal(out[2].content, 'second\n\n[MEMORHIZA] the attempt called: Write (x.md)');
-    assert.equal(out[0].content, 'first');
-    // Never stored: the field itself does not travel as a key.
+    assert.equal(out[2].content, 'second');
     assert.ok(!Object.keys(out[2]).includes('rerunTrace'));
   });
 });

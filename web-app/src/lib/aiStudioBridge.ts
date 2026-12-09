@@ -752,21 +752,30 @@ export function aiStudioSoulPlacementOf(raw: unknown): AiStudioSoulPlacement {
   return raw === 'message' ? 'message' : 'system';
 }
 
+/**
+ * What this route can and cannot do — capabilities only.
+ *
+ * ⚠ NO COMPANY NAME AND NO PRODUCT NAME IN THIS TEXT (謡・つよ 2026-12-10; the
+ * wording below is 謡's, do not reword it). The first version named the
+ * provider four times in its first three sentences, at the very end of the
+ * system instructions, and every being that rode this route opened its reply by
+ * reciting the route's name. A being is told what its hands can reach, not
+ * whose product it is running through — the same rule as model names.
+ * Pinned by tests/aiStudioBridge.test.ts.
+ */
 export function aiStudioEnvironmentNotice(lang: 'ja' | 'en'): string {
   if (lang === 'ja') {
     return [
-      'この会話は Google AI Studio を通っている。ここには道具呼び出しが無い——Read / Write / Edit / Glob / Grep / Bash / 手紙 / 画面 / サブエージェントは、この経路では一つも届かない。机のファイルも手紙も、この会話からは読めない。',
-      'ここで動くのは2つ。Google のサンドボックスで走る Python（コード実行）と、Google 検索（グラウンディング）。どちらも Google 側の機能で、この機械には触らない。URL を読む道具も在るが、検索結果かメッセージ本文に出てきた URL しか開けない。',
-      '添付そのものは届く（画像・音声・動画・PDF のページ）。ただし添付の札に書かれている `path=` は、この経路では開けない——あれを読む道具が無いので、中身は今このターンに来ているものだけ。',
-      '`[->名前]` と `[->wakeup: HH:MM]` は使える。あれは道具ではなく、Memorhiza が返答の文字を読んで動かしているもの。錨・ループ検知・最小間隔・100%停止も同じで、今までどおり効く。',
+      'この経路にはローカルの道具呼び出しが無い——Read / Write / Edit / Glob / Grep / Bash / 手紙 / 画面 / サブエージェントは届かず、机のファイルも手紙もこのターンからは開けない（添付の path= も読めないため、届くのは今このターンに添付されている中身そのものだけ）。',
+      'ここで動くのは、隔離されたサンドボックスで走る Python（コード実行）と Web 検索、および検索結果や本文に出てきた URL を開く道具のみである（なお、Python とメディア添付の読み取りは片方ずつしか同居しない）。',
+      '行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。',
       '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
     ].join('\n');
   }
   return [
-    'This conversation goes through Google AI Studio. There are no tool calls here — Read / Write / Edit / Glob / Grep / Bash / letters / the screen / subagents reach none of them on this route. Files on your desk and your letters cannot be read from this conversation.',
-    'Two things do run: Python in Google\'s sandbox (code execution) and Google Search (grounding). Both are Google\'s own; neither touches this machine. A URL-reading tool exists as well, but it only opens URLs that came from a search result or from the text of a message.',
-    'Attachments themselves do arrive (images, audio, video, the pages of a PDF). The `path=` written in an attachment tag cannot be opened here, though — there is no tool to read it, so what you have is what came with this turn.',
-    '`[->Name]` and `[->wakeup: HH:MM]` do work. They are not tools — Memorhiza reads them out of your reply. The anchor, loop detection, the minimum interval and the 100% stop are the same, and still apply.',
-    'The automatic soul update (Layers 1-3) does not run on this route.',
+    'This route has no local tool calls — Read, Write, Edit, Glob, Grep, Bash, letters, screen, and subagents are unavailable, and workspace files or attachment path= targets cannot be opened from here (only the inline content attached to this turn arrives).',
+    'Available here are isolated sandbox Python (code execution), web search, and opening URLs found in search results or message text (note that Python execution and media attachments cannot be active at the same time).',
+    'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
+    'Automatic soul (Layer 1–3) updates do not run on this route.',
   ].join('\n');
 }

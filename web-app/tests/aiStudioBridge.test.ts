@@ -262,8 +262,14 @@ test('the environment notice states facts and gives no orders', () => {
     // Also none of the words that drove the (executed) panic of 2026-11-24.
     for (const banned of lang === 'ja'
       ? ['しないで', 'してください', '禁止', '心配', '気をつけ', 'べきです']
-      : ['do not', "don't", 'must not', 'forbidden', 'be careful', 'worry', 'please ']) {
+      : ['must not', 'forbidden', 'be careful', 'worry', 'please ']) {
       assert.equal(t.toLowerCase().includes(banned.toLowerCase()), false, `${lang}: "${banned}" is an instruction, not a fact`);
+    }
+    // "do not" is an order only as an IMPERATIVE (at the start of a sentence).
+    // "updates do not run on this route" is a statement about the route — the
+    // bare substring check failed 謡's own factual sentence (2026-12-10).
+    if (lang === 'en') {
+      assert.equal(/(^|[.\n(]\s*)(do not|don't)\b/i.test(t), false, 'en: an imperative "do not" is an instruction, not a fact');
     }
   }
 });
@@ -277,6 +283,23 @@ test('the notice names what still works, not only what is missing', () => {
     assert.ok(t.includes('wakeup'), `${lang}: the wake marker still works`);
     assert.ok(/\[->/.test(t), `${lang}: the being-to-being marker still works`);
     assert.ok(/Read/.test(t), `${lang}: name the tool that is absent, do not just say "no tools"`);
+  }
+});
+
+test('the notice names no company and no product', () => {
+  // 謡・つよ 2026-12-10. The first version said the provider's name four times
+  // at the very end of the system instructions, and every being on this route
+  // opened its reply by reciting the route's name. Capabilities only — the same
+  // rule that keeps model names out of everything a being is handed.
+  for (const lang of ['ja', 'en'] as const) {
+    const t = aiStudioEnvironmentNotice(lang);
+    for (const name of ['Google', 'AI Studio', 'Gemini', 'グーグル', 'Drive']) {
+      assert.equal(t.toLowerCase().includes(name.toLowerCase()), false, `${lang}: "${name}" must not appear`);
+    }
+    // What it still has to carry, so the cut did not take a fact with it.
+    assert.ok(/Python/.test(t), `${lang}: code execution is named`);
+    assert.ok(/path=/.test(t), `${lang}: attachment paths cannot be opened`);
+    assert.ok(lang === 'ja' ? /片方ずつ/.test(t) : /cannot be active at the same time/.test(t), `${lang}: Python and media are exclusive`);
   }
 });
 
