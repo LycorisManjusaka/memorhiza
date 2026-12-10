@@ -13,22 +13,22 @@ Nexus never hardcodes its own folder name. Every cross-project path (`local_data
 just wherever `npm run dev` was launched from, whatever that folder is called.
 
 So: this repo's root can be cloned as `nexus`, `chat-manager`, or anything
-else -- as long as `web-app/`, `voicechanger/`, and (after install)
+else -- as long as `web-app/` and (after install)
 `local_data/` stay siblings inside it, the app finds everything correctly.
-The repo's tracked layout already puts `web-app/` and `voicechanger/` at that
+The repo's tracked layout already puts `web-app/` at that
 sibling relationship; `install.ps1` only needs to add `local_data/` next to
 them, which it does.
 
 ## voicechanger
 
 Tracked directly in this repo as a sibling folder of `web-app/`, resolved via
-`NEXUS_VOICECHANGER_DIR` (default `../voicechanger` relative to `web-app`).
+`NEXUS_VOICECHANGER_DIR` (default `tools/voicechanger` inside `web-app`).
 It's a separate Python project (real-time STT + VRChat voice changer) that
 Nexus only reads a handful of files from at runtime (`chara_settings.json`,
 `speakers.json`, `kohai.txt`, `ear_log.txt` -- see `src/lib/voicechangerPaths.ts`).
-Its own Python dependencies (`voicechanger/requirements.txt`) and any
+Its own Python dependencies (`tools/voicechanger/requirements.txt`) and any
 machine-specific setup are not installed by `install.ps1` -- see
-`voicechanger/README.md`. `kohai.txt` and `ear_log.txt` are not tracked in
+`tools/voicechanger/`. `kohai.txt` and `ear_log.txt` are not tracked in
 git; both files are opened in append mode (`open(path, 'a')`) by the Python
 scripts that write them, so they're created automatically on first run if
 missing.

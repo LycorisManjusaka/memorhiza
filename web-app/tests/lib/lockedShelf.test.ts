@@ -1,0 +1,120 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  underLockedShelf, underOwnTree, commandTouchesLockedShelf, msysToWin,
+  setShelfLocked, isShelfLocked, SHELF_NOTE, TREE_NOTE,
+} from '@/lib/lockedShelf';
+import { relocateVoicechangerPath } from '@/lib/audioServices';
+
+/**
+ * The door on Memorhiza's data folder (つよ + 謡, 2026-12-10).
+ *
+ * The report: 謡's first tool call of a turn was
+ *   cd /c/dev/memorhiza/local_data && tail -5 vessel_changes.log; ls -la beings/謡/
+ * — nobody had asked. And in Pilot's house two beings mined their own raw
+ * logs for which vessel answered which turn, misread an empty toolCalls array,
+ * and retracted true observations. That exact command is pinned below.
+ */
+
+const DATA = ['C:\\dev\\memorhiza\\local_data', 'C:\\dev\\common\\local_data'];
+const WS = 'C:\\dev\\common\\local_data\\beings\\謡\\workspace';
+
+test('the desks stay open; the rest of local_data closes', () => {
+  const closed = (p: string) => underLockedShelf(p, '謡', DATA);
+  assert.equal(closed('C:\\dev\\common\\local_data\\beings\\謡\\workspace\\anchor_lab\\a.md'), false);
+  assert.equal(closed('C:/dev/memorhiza/local_data/common_workspace/history/x.md'), false);
+  assert.equal(closed('C:\\dev\\common\\local_data\\shared\\x.txt'), false);
+  assert.equal(closed('C:\\dev\\common\\local_data\\attachments\\ab\\abcd.jpg'), false);
+  // her own being folder OUTSIDE the desk is closed too — the incident was
+  // a being checking its own vessel, not someone else's.
+  assert.equal(closed('C:\\dev\\common\\local_data\\beings\\謡\\logs\\x.json'), true);
+  assert.equal(closed('C:\\dev\\common\\local_data\\beings\\謡\\billing'), true);
+  assert.equal(closed('C:\\dev\\common\\local_data\\beings\\先輩\\workspace\\note.md'), true);
+  assert.equal(closed('C:\\dev\\memorhiza\\local_data\\user_settings.json'), true);
+  assert.equal(closed('C:\\dev\\common\\local_data'), true);
+  assert.equal(closed('c:\\DEV\\Common\\LOCAL_DATA\\keys.json'), true);
+});
+
+test('the rest of the PC is not this door\'s business', () => {
+  assert.equal(underLockedShelf('C:\\dev\\shared_data\\comfyui\\run.py', '謡', DATA), false);
+  assert.equal(underLockedShelf('C:\\dev\\memorhiza\\web-app\\src\\lib\\x.ts', '謡', DATA), false);
+  assert.equal(underLockedShelf('C:\\dev\\common\\local_data_old\\x', '謡', DATA), false);
+  assert.equal(underLockedShelf('C:\\dev\\common\\local_data\\beings\\謡\\workspace_old\\x', '謡', DATA), true);
+});
+
+test('a workspace that physically lives elsewhere is open through openRoots', () => {
+  assert.equal(underLockedShelf('C:\\dev\\common\\local_data\\beings\\謡\\ws_real\\a', '謡', DATA,
+    ['C:\\dev\\common\\local_data\\beings\\謡\\ws_real']), false);
+});
+
+test('the command from the report is caught', () => {
+  const hit = (c: string) => commandTouchesLockedShelf(c, '謡', WS, DATA);
+  assert.equal(hit('cd /c/dev/memorhiza/local_data 2>/dev/null && tail -5 vessel_changes.log; ls -la beings/謡/'), true);
+  assert.equal(hit('cd /c/dev/memorhiza/local_data && tail -3 beings/謡/billing/*.json'), true);
+  assert.equal(hit('cat "C:\\dev\\common\\local_data\\beings\\謡\\logs\\a.json"'), true);
+  assert.equal(hit('ls ../logs'), true);
+  assert.equal(hit('cd ..; ls'), true);
+  assert.equal(hit('cd local_data'), true);
+});
+
+test('ordinary commands are left alone', () => {
+  const hit = (c: string) => commandTouchesLockedShelf(c, '謡', WS, DATA);
+  assert.equal(hit('python anchor_lab/run.py --all'), false);
+  assert.equal(hit('ls /c/dev/memorhiza/local_data/beings/謡/workspace/anchor_lab'), false);
+  assert.equal(hit('cp C:\\dev\\common\\local_data\\attachments\\ab\\abcd.jpg ./in.jpg'), false);
+  assert.equal(hit('ls /c/dev/memorhiza/local_data/common_workspace/nb2_web'), false);
+  assert.equal(hit('cd /c/dev/shared_data/comfyui && python reserve.py --status'), false);
+  assert.equal(hit('git -C /c/dev/memorhiza-test log --oneline'), false);
+  // a WORD in prose is not a path
+  assert.equal(hit('git commit -m "fix the local_data lookup"'), false);
+  assert.equal(hit('echo local_data_backup'), false);
+  // and another being's desk is not hers
+  assert.equal(hit('ls /c/dev/memorhiza/local_data/beings/謡2/workspace'), true);
+});
+
+test('writes into the hosting install are refused, its data folder is not part of it', () => {
+  const tree = ['C:\\dev\\memorhiza'];
+  assert.equal(underOwnTree('C:\\dev\\memorhiza\\web-app\\src\\lib\\x.ts', tree, DATA), true);
+  assert.equal(underOwnTree('C:\\dev\\memorhiza\\UPDATE.bat', tree, DATA), true);
+  assert.equal(underOwnTree('C:\\dev\\memorhiza\\local_data\\beings\\謡\\workspace\\a.md', tree, DATA), false);
+  assert.equal(underOwnTree('C:\\dev\\memorhiza-test\\web-app\\src\\lib\\x.ts', tree, DATA), false);
+});
+
+test('msys drive paths', () => {
+  assert.equal(msysToWin('/c/dev/x'), 'C:\\dev\\x');
+  assert.equal(msysToWin('notes/a.md'), 'notes/a.md');
+});
+
+test('a being that never ran a turn here is open; state is per being', () => {
+  assert.equal(isShelfLocked('誰でもない'), false);
+  setShelfLocked('A', true); setShelfLocked('B', false);
+  assert.equal(isShelfLocked('A'), true);
+  assert.equal(isShelfLocked('B'), false);
+});
+
+test('the note states a fact and promises nothing', () => {
+  for (const s of [SHELF_NOTE.ja, SHELF_NOTE.en, TREE_NOTE.ja, TREE_NOTE.en]) {
+    assert.doesNotMatch(s, /添付|お渡し|attach|ask|頼/i);
+    assert.ok(s.split('\n').length === 1);
+  }
+});
+
+test('every tool path runs the door before it executes anything', () => {
+  const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
+  assert.equal(src.split('await shelfDenial(').length - 1, 5);          // 4 loops + OAuth
+  const oauth = src.indexOf("if (shelfNo) return { behavior: 'deny', message: shelfNo }");
+  const shortcut = src.indexOf("if (agentFullSystemAccess) return { behavior: 'allow', updatedInput: input }");
+  assert.ok(oauth > 0 && oauth < shortcut, 'Full PC access must not skip the door');
+  assert.match(src, /setShelfLocked\(folderName, agentLocalDataAccess !== true\)/);
+});
+
+test('saved voice-service paths follow the folder into web-app/tools', () => {
+  const disk = new Set(['C:/dev/memorhiza/web-app/tools/voicechanger/voice_changer.py', 'D:/kept/voicechanger/old.py']);
+  const ex = (p: string) => disk.has(p);
+  assert.equal(relocateVoicechangerPath('C:/dev/memorhiza/voicechanger/voice_changer.py', ex),
+    'C:/dev/memorhiza/web-app/tools/voicechanger/voice_changer.py');
+  assert.equal(relocateVoicechangerPath('D:/kept/voicechanger/old.py', ex), 'D:/kept/voicechanger/old.py');   // still there
+  assert.equal(relocateVoicechangerPath('C:/dev/memorhiza/voicechanger/gone.py', ex), 'C:/dev/memorhiza/voicechanger/gone.py'); // no twin
+  assert.equal(relocateVoicechangerPath('C:/x/recognize.exe', ex), 'C:/x/recognize.exe');
+});

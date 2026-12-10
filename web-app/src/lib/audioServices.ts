@@ -110,9 +110,29 @@ async function readFileConfig(): Promise<ServicesFile> {
   }
 }
 
+/**
+ * The voice tools moved from <root>/voicechanger to
+ * <root>/web-app/tools/voicechanger on 2026-12-10. Saved service paths are
+ * absolute, so every install's audio_services.json still names the old place.
+ * Folded at the point of use, never written back (same SAVED vs EFFECTIVE
+ * rule as agentCapabilities): a path under the old folder that no longer
+ * exists, whose twin under the new folder does, is read as the twin.
+ */
+export function relocateVoicechangerPath(p: string, exists: (q: string) => boolean): string {
+  const m = /^(.*)[\\/]voicechanger[\\/]([^\\/]+)$/.exec(p || '');
+  if (!m || /[\\/]tools$/i.test(m[1])) return p;
+  if (exists(p)) return p;
+  const sep = p.includes('\\') && !p.includes('/') ? '\\' : '/';
+  const moved = [m[1], 'web-app', 'tools', 'voicechanger', m[2]].join(sep);
+  return exists(moved) ? moved : p;
+}
+
 export async function loadServices(): Promise<ServiceDef[]> {
   const all = await readFileConfig();
-  return all[hostKey()]?.services || [];
+  const services = all[hostKey()]?.services || [];
+  return services.map(s => (s && typeof s.path === 'string'
+    ? { ...s, path: relocateVoicechangerPath(s.path, fs.existsSync) }
+    : s));
 }
 
 export async function saveServices(services: ServiceDef[]): Promise<void> {

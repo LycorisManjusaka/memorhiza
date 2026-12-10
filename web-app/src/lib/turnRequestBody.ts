@@ -81,6 +81,8 @@ export interface TurnRequestInput {
   toolUseEnabled: boolean;
   agentFullSystemAccess: boolean;
   agentDangerousTools: boolean;
+  /** ON = this being's tools may open Memorhiza's data folder outside the desks (lib/lockedShelf.ts). */
+  agentLocalDataAccess: boolean;
   hiddenAttachmentsAccessible: boolean;
   // Whether the being's past tool calls replay. Computed from the wire path
   // (lib/toolHistory.ts#toolReplayCapable), not a saved toggle, so it is
@@ -212,6 +214,7 @@ export function buildTurnRequestBody(
     toolUseEnabled: input.toolUseEnabled,
     agentFullSystemAccess: input.agentFullSystemAccess,
     agentDangerousTools: input.agentDangerousTools,
+    agentLocalDataAccess: input.agentLocalDataAccess,
     hiddenAttachmentsAccessible: input.hiddenAttachmentsAccessible,
     toolHistoryEnabled: input.toolHistoryEnabled ?? false,
     askUserEnabled: input.askUserEnabled,

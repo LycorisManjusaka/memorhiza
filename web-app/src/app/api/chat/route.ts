@@ -330,6 +330,7 @@ import {
   type LoadedInjectMedia, type MediaKindNarrow, type AttachmentAddressing,
 } from '@/lib/injectMedia';
 import { runShellCommand } from '@/lib/shellTool';
+import { setShelfLocked, shelfDenial } from '@/lib/lockedShelf';
 import { effectiveFullAccess } from '@/lib/agentCapabilities';
 import { buildOpenAiToolReplay, buildAnthropicToolReplay, buildGeminiToolReplay, toolHistoryNote } from '@/lib/toolHistory';
 import { geminiEchoParts } from '@/lib/geminiEchoParts';
@@ -2236,6 +2237,11 @@ async function streamClaudeViaAgentSDK(args: {
               } as any;
             }
           }
+          // The door on local_data and on this install's own tree
+          // (lib/lockedShelf.ts) — checked before the Full-PC shortcut below,
+          // because Full PC access does not open it.
+          const shelfNo = await shelfDenial(folderName, toolName, input, language === 'ja');
+          if (shelfNo) return { behavior: 'deny', message: shelfNo } as any;
           if (agentFullSystemAccess) return { behavior: 'allow', updatedInput: input } as any;
           for (const field of ['file_path', 'path', 'notebook_path']) {
             const v = (input as any)?.[field];
@@ -4218,7 +4224,8 @@ async function streamViaAnthropicCompat(args: {
             if (actLabel) enqueue({ type: 'tool_activity', tool: actLabel, name: tu.name });
             enqueue({ type: 'tool_call', call: { name: tu.name, input: truncateToolInput(tu.input), at: Date.now() } });
             try {
-              if (tu.name === 'Read') {
+              const shelfNo = await shelfDenial(folderName, tu.name, tu.input, language === 'ja');
+              if (shelfNo) { resultContent = shelfNo; } else if (tu.name === 'Read') {
                 const p = String(tu.input?.path || '');
                 const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(provider === 'mimo' ? ['image', 'video', 'audio'] : ['image']), model), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(provider === 'mimo' ? 'mimo' : 'other') });
                 if (rm) {
@@ -4593,6 +4600,9 @@ export async function POST(req: Request) {
       //   path only) the Bash/shell family.
       agentFullSystemAccess = false,
       agentDangerousTools = false,
+      // agentLocalDataAccess: OFF (default) closes Memorhiza's own data folder
+      //   outside the desks to this being's tools. See lib/lockedShelf.ts.
+      agentLocalDataAccess = false,
       // Read-only file access for a non-Entity caller — currently only the
       // System Prompt Updater's agent runs (Update/Reorganize/Redistribute/
       // Genesis/Indexer). Grants Read/Glob/Grep against folderName's own
@@ -4926,6 +4936,9 @@ export async function POST(req: Request) {
     // The caller's SAVED setting is not touched — the client keeps sending
     // what the operator chose, and switching the shell back off restores it.
     agentFullSystemAccess = effectiveFullAccess(agentFullSystemAccess, agentDangerousTools);
+    // The door on local_data (lib/lockedShelf.ts). Set once per turn, read by
+    // every tool path, the fsStorage resolver, letters and subagents by name.
+    if (folderName) setShelfLocked(folderName, agentLocalDataAccess !== true);
     // ── Attachment addressing: paths OR refs, never both ────────────────────
     // An attachment's bytes live at refPath(ref) — a pure function of the ref,
     // under local_data/attachments/, which is OUTSIDE every workspace. So:
@@ -6953,7 +6966,8 @@ export async function POST(req: Request) {
                 if (actLabel) enqueue({ type: 'tool_activity', tool: actLabel, name: tu.name });
                 enqueue({ type: 'tool_call', call: { name: tu.name, input: truncateToolInput(tu.input), at: Date.now() } });
                 try {
-                  if (tu.name === 'Read') {
+                  const shelfNo = await shelfDenial(folderName, tu.name, tu.input, language === 'ja');
+                  if (shelfNo) { resultContent = shelfNo; } else if (tu.name === 'Read') {
                     const p = String(tu.input?.path || '');
                     const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(['image']), claudeModel), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }));
                     if (rm) {
@@ -8501,7 +8515,8 @@ export async function POST(req: Request) {
                   if (actLabel) enqueue({ type: 'tool_activity', tool: actLabel, name: fc.name });
                   enqueue({ type: 'tool_call', call: { name: fc.name, input: truncateToolInput(fc.args), at: Date.now() } });
                   try {
-                    if (fc.name === 'Read') {
+                    const shelfNo = await shelfDenial(folderName, fc.name, fc.args, language === 'ja');
+                    if (shelfNo) { result = { error: shelfNo }; } else if (fc.name === 'Read') {
                       const p = String(fc.args?.path || '');
                       const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), geminiModelId), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google') });
                       if (rm) {
@@ -11164,7 +11179,8 @@ export async function POST(req: Request) {
                   if (actLabel) enqueue({ type: 'tool_activity', tool: actLabel, name: tc.name });
                   enqueue({ type: 'tool_call', call: { name: tc.name, input: truncateToolInput(parsed), at: Date.now() } });
                   try {
-                    if (tc.name === 'Read') {
+                    const shelfNo = await shelfDenial(folderName, tc.name, parsed, language === 'ja');
+                    if (shelfNo) { resultText = shelfNo; } else if (tc.name === 'Read') {
                       const p = String(parsed.path || '');
                       const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(isLocal ? ['image'] : ['image', 'audio', 'video']), localModel, { visionOverride: isLocal ? localModelVisionCapable : undefined, eyesBridged: useEyesHere }), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(useOpenCodeGo ? 'other' : isMinimax ? 'minimax' : (isGLM && !useDigitalOcean) ? 'glm-zai' : 'other') });
                       if (rm) {

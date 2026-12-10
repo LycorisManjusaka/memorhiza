@@ -47,6 +47,7 @@ export type TurnInputDefaultKeys =
   | 'toolUseEnabled'
   | 'agentFullSystemAccess'
   | 'agentDangerousTools'
+  | 'agentLocalDataAccess'
   | 'hiddenAttachmentsAccessible'
   | 'askUserEnabled'
   | 'askUserTimeoutMs'
@@ -143,6 +144,7 @@ export const TURN_INPUT_DEFAULTS: TurnInputDefaults = {
   toolUseEnabled: false,
   agentFullSystemAccess: false,
   agentDangerousTools: false,
+  agentLocalDataAccess: false,
   hiddenAttachmentsAccessible: false,
   askUserEnabled: false,
   askUserTimeoutMs: 0,

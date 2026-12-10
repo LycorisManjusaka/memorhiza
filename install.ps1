@@ -7,10 +7,10 @@
 .DESCRIPTION
   This repo's root already contains everything Memorhiza needs as siblings:
     web-app/       -- the Next.js app itself
-    voicechanger/  -- the optional VRChat voice/STT pipeline (Python)
+    web-app/tools/voicechanger/  -- the optional VRChat voice/STT pipeline (Python)
   local_data/ is NOT tracked in git (it holds your personal conversation
-  logs, keys, and settings) -- this script creates it next to web-app/ and
-  voicechanger/ and seeds it from web-app/defaults/local_data.
+  logs, keys, and settings) -- this script creates it next to
+  web-app/ and seeds it from web-app/defaults/local_data.
 
   This script covers the "core app" tier: Node.js + npm install +
   Playwright's Chromium + a seeded local_data/. It deliberately does NOT
@@ -18,14 +18,14 @@
     - TTS engines (Voicevox / Coeiroink / AivisSpeech) -- large third-party
       binary/model downloads, not yet automated; see web-app/scripts/README.md
     - recognize.exe / voicechanger's Python environment -- needs
-      machine-specific setup; see voicechanger/README.md and
+      machine-specific setup; see web-app/tools/voicechanger/ and
       web-app/scripts/README.md
   Those are real gaps, not oversights.
 
-  Memorhiza resolves local_data and voicechanger as SIBLING folders of wherever
+  Memorhiza resolves local_data as a SIBLING folder of wherever
   web-app itself runs from (process.cwd()/..). Nothing in the code cares
-  what the repo's own root folder is named -- only that local_data/,
-  voicechanger/, and web-app/ stay siblings, which cloning this repo
+  what the repo's own root folder is named -- only that
+  local_data/ and web-app/ stay siblings, which cloning this repo
   preserves automatically.
 
 .EXAMPLE
@@ -138,7 +138,7 @@ Write-Host "  npm:  $(npm --version)"
 $RepoRoot = (Resolve-Path $RepoRoot).Path
 $appDir = Join-Path $RepoRoot "web-app"
 if (-not (Test-Path $appDir)) {
-  throw "$appDir not found. Run this script from the root of a checkout of the Memorhiza repo (it should contain web-app/ and voicechanger/ as siblings)."
+  throw "$appDir not found. Run this script from the root of a checkout of the Memorhiza repo (it should contain web-app/)."
 }
 
 Write-Step "Seeding local_data/ from web-app/defaults/local_data (sibling of web-app)"
@@ -219,4 +219,4 @@ Write-Host ""
 Write-Host "  Still manual (see web-app/scripts/README.md for why):" -ForegroundColor Yellow
 Write-Host "    - TTS engines: Voicevox / Coeiroink / AivisSpeech"
 Write-Host "    - recognize.exe (speech recognition)"
-Write-Host "    - voicechanger's Python environment (pip install -r voicechanger/requirements.txt, if you use VRChat voice features)"
+Write-Host "    - voicechanger's Python environment (pip install -r web-app/tools/voicechanger/requirements.txt, if you use VRChat voice features)"

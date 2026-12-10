@@ -1564,6 +1564,9 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'sysmodal.dangerous.label': '⚠ Dangerous tools (Delete everywhere · shell on every model)',
   'sysmodal.dangerous.help':
     'Adds a `Delete` tool and a `Bash` shell for **every** model — OAuth-Claude uses Claude Code\'s own shell, the other paths get an equivalent one. The shell does not inspect the command and is not confined to the workspace, so enabling this **forces Full PC access ON above and locks it** rather than claiming a boundary the shell walks straight through. Only the account\'s own Windows permissions still apply.',
+  'sysmodal.localdata.label': '⚠ Memorhiza\'s own data folder (outside the desks)',
+  'sysmodal.localdata.help':
+    'OFF (default): this being\'s tools do not open Memorhiza\'s data folder (`local_data`) outside the desks — its own workspace, the shared desks and the attachment store stay open; conversation logs, settings, other beings\' folders and the rest are closed. The rest of the PC is unaffected. ON: no such door, as before. For file tools the door is exact; for the shell it only catches plain commands — it is a sign on a door, not a lock. Separately, and always: no being\'s file tools can write into the Memorhiza install that is running its turn.',
   'sysmodal.hiddenAttach.label': '👁 Non-visible attachments readable via a tool (read_attachment)',
   'sysmodal.hiddenAttach.help':
     'OFF (default): an attachment you hide with the eye icon is dropped from the being\'s context entirely. ON: hidden attachments that have a content hash are instead shown to the being as a 12-character ref, and the `read_attachment` tool is exposed so they can read one back in full. Only works for attachments that have a content hash (images, audio, video, and text files sent after this feature was added) — the being can only ever reach attachments from THIS conversation, never another being\'s. Visible attachments are always sent inline either way.',
@@ -3716,6 +3719,9 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'sysmodal.dangerous.label': '⚠ 危険なツール（どこでも削除・すべてのモデルでシェル）',
   'sysmodal.dangerous.help':
     '**すべての**モデルに `Delete` ツールと `Bash` シェルを追加します（OAuth 版 Claude は Claude Code 自身のシェル、ほかの経路も同等のものを使います）。シェルはコマンドの中身を検査せず、ワークスペースにも閉じ込められません。ですからこれを有効にすると、上の「PC 全体へのアクセス」は**強制的にオンになり、変更できなくなります** — シェルが素通りする境界を、あるかのように表示しないためです。残る制限は、そのアカウント自身の Windows の権限だけです。',
+  'sysmodal.localdata.label': '⚠ Memorhiza のデータフォルダ（机の外）へのアクセス',
+  'sysmodal.localdata.help':
+    'OFF（既定）: この存在の道具は、Memorhiza のデータフォルダ（`local_data`）のうち机の外を開けません。自分の机・共有の机・添付の置き場は開いたままで、会話ログ・設定・ほかの存在のフォルダなどが閉じます。PC のほかの場所には影響しません。ON: 今までどおり、扉はありません。ファイルの道具に対しては正確に効きますが、シェルに対しては素直な書き方のコマンドを止めるだけです（鍵ではなく、扉に掛けた札です）。これとは別に、どの存在のファイルの道具も、そのターンを走らせている Memorhiza 自身のフォルダには書き込めません（常時）。',
   'sysmodal.hiddenAttach.label': '👁 非表示の添付をツールで読めるようにする（read_attachment）',
   'sysmodal.hiddenAttach.help':
     'OFF（既定）: 目のアイコンで隠した添付は、存在の文脈から完全に外れます。ON: ハッシュを持つ非表示の添付は、代わりに 12 文字の ref として存在に示され、`read_attachment` ツールで全文を読み戻せます。ハッシュを持つ添付（画像・音声・動画、およびこの機能の追加以降に送られたテキストファイル）でのみ機能します。存在が到達できるのは、この会話の添付だけです — ほかの存在の添付には決して届きません。表示中の添付は、どちらの場合も常にそのまま送られます。',

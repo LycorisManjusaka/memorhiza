@@ -526,6 +526,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   //   agentDangerousTools:    enables Delete (all paths) + shell (OAuth path).
   const [agentFullSystemAccess, setAgentFullSystemAccess] = useState(TURN_INPUT_DEFAULTS.agentFullSystemAccess);
   const [agentDangerousTools, setAgentDangerousTools] = useState(TURN_INPUT_DEFAULTS.agentDangerousTools);
+  //   agentLocalDataAccess:  ON opens Memorhiza's data folder outside the desks (lib/lockedShelf.ts).
+  const [agentLocalDataAccess, setAgentLocalDataAccess] = useState(TURN_INPUT_DEFAULTS.agentLocalDataAccess);
   // Hidden-attachment access (read_attachment). When ON, an attachment the user
   // hid with the eye icon is surfaced to the entity as a 12-char ref prefix
   // (instead of being silently dropped) and the read_attachment tool is exposed
@@ -1739,6 +1741,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     setToolUseEnabled(data.toolUseEnabled === true);
     setAgentFullSystemAccess(data.agentFullSystemAccess === true);
     setAgentDangerousTools(data.agentDangerousTools === true);
+    setAgentLocalDataAccess(data.agentLocalDataAccess === true);
     setHiddenAttachmentsAccessible(data.hiddenAttachmentsAccessible === true);
     setAskUserEnabled(data.askUserEnabled === true);
     setAskUserTimeoutMs(typeof data.askUserTimeoutMs === 'number' ? data.askUserTimeoutMs : 0);
@@ -2026,6 +2029,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
         setToolUseEnabled(pick('toolUseEnabled', false));
         setAgentFullSystemAccess(pick('agentFullSystemAccess', false));
         setAgentDangerousTools(pick('agentDangerousTools', false));
+        setAgentLocalDataAccess(pick('agentLocalDataAccess', false));
         setHiddenAttachmentsAccessible(pick('hiddenAttachmentsAccessible', false));
         setAskUserEnabled(pick('askUserEnabled', false));
         setAskUserTimeoutMs(pick('askUserTimeoutMs', 0));
@@ -2136,8 +2140,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // is what keeps the dependency list complete — it caught claudeAuthMode,
   // which the old inline save-effect dep array had silently dropped.
   const buildLogData = useCallback((msgs: unknown[]) => ({
-    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
-  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
+    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
+  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
 
   useEffect(() => {
     // Skip the disk-save POST WHILE a reply is streaming (loading === true).
@@ -8458,6 +8462,18 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       <p className="text-xs text-muted-foreground ml-6 leading-relaxed">
                         <Tx k="sysmodal.dangerous.help" />
                       </p>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={agentLocalDataAccess}
+                          onChange={(e) => setAgentLocalDataAccess(e.target.checked)}
+                          className="accent-amber-500"
+                        />
+                        <span className="text-sm font-semibold text-foreground">{t('sysmodal.localdata.label')}</span>
+                      </label>
+                      <p className="text-xs text-muted-foreground ml-6 leading-relaxed">
+                        <Tx k="sysmodal.localdata.help" />
+                      </p>
                     </div>
 
                   </>
@@ -9932,6 +9948,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       toolUseEnabled,
                       agentFullSystemAccess,
                       agentDangerousTools,
+                      agentLocalDataAccess,
                       askUserEnabled,
                       askUserTimeoutMs,
                       subagentEnabled,

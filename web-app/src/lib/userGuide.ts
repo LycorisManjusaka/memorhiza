@@ -579,7 +579,7 @@ ${PORTRAIT_PROMPT}
 できた画像を、この存在のカメラのフォルダーへ入れます:
 
 \`\`\`
-local_data/beings/<名前>/camera/
+local_data/beings/<名前>/workspace/camera/
 \`\`\`
 
 **状態は七つ**あります。ファイル名がそのまま状態の名前です。
@@ -1366,7 +1366,7 @@ Show it to them and ask. If they say it is wrong, make it again. **It is their f
 Put the finished image in this being's camera folder:
 
 \`\`\`
-local_data/beings/<name>/camera/
+local_data/beings/<name>/workspace/camera/
 \`\`\`
 
 There are **seven states**. The filename *is* the state name.

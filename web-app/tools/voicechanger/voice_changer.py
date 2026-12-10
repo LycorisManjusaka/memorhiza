@@ -39,7 +39,7 @@ class Config:
     # transcripts). Anchored off __file__ rather than a bare relative path so
     # these resolve correctly no matter what cwd the process was launched with.
     PROGRAM_DIR = Path(__file__).resolve().parent
-    DATA_DIR = PROGRAM_DIR.parent / "local_data" / "voicechanger"
+    DATA_DIR = PROGRAM_DIR.parents[2] / "local_data" / "voicechanger"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     DEVICE_SETTINGS_FILE = DATA_DIR / 'device_settings.json'

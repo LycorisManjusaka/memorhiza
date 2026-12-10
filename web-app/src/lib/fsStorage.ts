@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { pathClosedForBeing } from './lockedShelf';
 import { createReadStream } from 'fs';
 import { createHash } from 'crypto';
 import path from 'path';
@@ -410,6 +411,14 @@ export interface WsOpts { fullAccess?: boolean }
 // Unified resolver used by every workspace fs helper. Sandboxed by default;
 // unrestricted when fullAccess is on.
 async function resolvePathForAccess(folderName: string, relPath: string, opts?: WsOpts): Promise<string | null> {
+  const resolved = await resolvePathForAccessRaw(folderName, relPath, opts);
+  // The door on local_data (lib/lockedShelf.ts): a closed path resolves to
+  // "nothing there", for every caller that asks on a being's behalf.
+  if (resolved && await pathClosedForBeing(folderName, resolved)) return null;
+  return resolved;
+}
+
+async function resolvePathForAccessRaw(folderName: string, relPath: string, opts?: WsOpts): Promise<string | null> {
   if (opts?.fullAccess) {
     // Rewrite the Git Bash drive form (/c/...) BEFORE the absolute test, or
     // path.isAbsolute reads the leading slash as "rooted on C:" and resolves

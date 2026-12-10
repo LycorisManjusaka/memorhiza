@@ -65,7 +65,7 @@ from voice_changer import AudioManager, Config as VcConfig
 
 class Config:
     PROGRAM_DIR = Path(__file__).resolve().parent
-    DATA_DIR = PROGRAM_DIR.parent / "local_data" / "voicechanger"
+    DATA_DIR = PROGRAM_DIR.parents[2] / "local_data" / "voicechanger"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     KOHAI_TXT_PATH = DATA_DIR / "kohai.txt"
     # Program dir: the knowledge of what whisper hallucinates belongs with the

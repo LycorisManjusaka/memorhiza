@@ -38,7 +38,7 @@ class Config:
     PORT = 13000
     # See voice_changer.py's Config for the program/data split rationale.
     PROGRAM_DIR = Path(__file__).resolve().parent
-    DATA_DIR = PROGRAM_DIR.parent / "local_data" / "voicechanger"
+    DATA_DIR = PROGRAM_DIR.parents[2] / "local_data" / "voicechanger"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     KOHAI_TXT_PATH = DATA_DIR / "kohai.txt"
 

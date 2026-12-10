@@ -31,7 +31,7 @@ import os
 import time
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "local_data"
+DATA_DIR = Path(__file__).resolve().parents[3] / "local_data"
 USER_IDENTITY_FILE = DATA_DIR / "user_identity.json"
 CHARACTER_MAP_FILE = DATA_DIR / "character_map.json"
 

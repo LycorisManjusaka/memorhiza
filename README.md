@@ -106,20 +106,20 @@ is searchable across all pages.
 This repo tracks three top-level folders:
 
 - `web-app/` -- the Next.js application itself. Run everything from here.
-- `voicechanger/` -- optional Python real-time STT + voice-changer pipeline
+- `web-app/tools/voicechanger/` -- optional Python real-time STT + voice-changer pipeline
   used for VRChat voice features. Not required to run Memorhiza.
 - `install.ps1` (this folder) -- installs `web-app/`'s npm dependencies,
   downloads the Playwright/Chromium browser used by Browser Control, and
   seeds a starter `local_data/` folder.
 
 `local_data/` (your conversation logs, keys, and personal settings) is
-created next to `web-app/` and `voicechanger/` on first install, but is
+created next to `web-app/` on first install, but is
 **not tracked in git** -- it's yours, not part of the app.
 
 Nothing in the code hardcodes any of these folder names. Every cross-project
 path is resolved as a *sibling* of wherever `web-app` is actually running
 from (`process.cwd()/..`). You can clone this repo under any name, on any
-drive -- as long as `web-app/`, `voicechanger/`, and `local_data/` stay
+drive -- as long as `web-app/` and `local_data/` stay
 siblings, Memorhiza finds everything correctly.
 
 ## What the installer does NOT cover
@@ -132,14 +132,14 @@ for why each is harder than the core app:
 - **recognize.exe** (speech recognition) -- needs machine-specific source
   patches that aren't written down anywhere an installer could read yet.
 
-`voicechanger/`'s own Python environment (`pip install -r
-voicechanger/requirements.txt`) is also a manual step, only needed if you
+`web-app/tools/voicechanger/`'s own Python environment (`pip install -r
+web-app/tools/voicechanger/requirements.txt`) is also a manual step, only needed if you
 use the VRChat voice pipeline.
 
 ## More detail
 
 `web-app/scripts/README.md` has the fuller technical notes: why folder
-naming doesn't matter, exactly what Memorhiza reads from `voicechanger/`, and
+naming doesn't matter, exactly what Memorhiza reads from `web-app/tools/voicechanger/`, and
 the reasoning behind each deferred piece above.
 
 ## License

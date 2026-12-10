@@ -1,7 +1,7 @@
 # Nexus (web-app)
 
 This is the Next.js application. For install instructions and the full repo
-layout (including `voicechanger/` and `local_data/`), see the root
+layout (including `local_data/`), see the root
 [`README.md`](../README.md) one level up.
 
 ## Local development

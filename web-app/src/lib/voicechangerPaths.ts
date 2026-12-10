@@ -40,9 +40,16 @@ import path from 'path';
  * elsewhere.
  */
 
-// Mirrors how local_data is resolved (process.cwd() is the web-app dir, so
-// '..' is the repo root that holds the voicechanger folder).
-const DEFAULT_DIR = path.resolve(process.cwd(), '..', 'voicechanger');
+// MOVED 2026-12-10: the program folder now lives INSIDE web-app, at
+// tools/voicechanger (next to tools/aistudio_web), so the repo root holds
+// nothing a being's tools are meant to edit. The old sibling location
+// (<root>/voicechanger) is still honoured when the new one is absent — an
+// install that has not pulled yet, or a hand-kept copy.
+const NEW_DEFAULT_DIR = path.resolve(process.cwd(), 'tools', 'voicechanger');
+const LEGACY_DEFAULT_DIR = path.resolve(process.cwd(), '..', 'voicechanger');
+const DEFAULT_DIR = !fs.existsSync(NEW_DEFAULT_DIR) && fs.existsSync(LEGACY_DEFAULT_DIR)
+  ? LEGACY_DEFAULT_DIR
+  : NEW_DEFAULT_DIR;
 
 export const VOICECHANGER_DIR = process.env.NEXUS_VOICECHANGER_DIR || DEFAULT_DIR;
 

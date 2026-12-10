@@ -22,6 +22,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import path from 'path';
+import fs from 'fs';
 
 export const DATA_DIR = path.resolve(process.cwd(), '..', 'local_data');
 export const BEINGS_DIR = path.join(DATA_DIR, 'beings');
@@ -127,7 +128,15 @@ export function beingComputerLogsDir(name: string): string {
  * filename convention this directory is scanned under.
  */
 export function beingCameraDir(name: string): string {
-  return path.join(beingDir(name), 'camera');
+  // MOVED 2026-12-10: camera assets live ON THE DESK (workspace/camera), so a
+  // being whose tools are closed to the rest of local_data (lib/lockedShelf.ts)
+  // can still reach its own camera files. The old folder (beings/<name>/camera)
+  // keeps winning for as long as it exists: scripts/move_camera_to_workspace.bat
+  // is what moves it, and until that has run the desk may hold an unrelated
+  // `camera` folder of the being's own.
+  const legacy = path.join(beingDir(name), 'camera');
+  if (fs.existsSync(legacy)) return legacy;
+  return path.join(beingWorkspaceDir(name), 'camera');
 }
 
 export function beingSettingsFile(name: string): string {

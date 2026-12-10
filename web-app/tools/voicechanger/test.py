@@ -7,7 +7,7 @@ from pathlib import Path
 
 # See voice_changer.py's Config for the program/data split rationale.
 _PROGRAM_DIR = Path(__file__).resolve().parent
-_DATA_DIR = _PROGRAM_DIR.parent / "local_data" / "voicechanger"
+_DATA_DIR = _PROGRAM_DIR.parents[2] / "local_data" / "voicechanger"
 _DATA_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = _DATA_DIR / "device_settings.json"
 

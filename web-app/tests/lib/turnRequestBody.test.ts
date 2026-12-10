@@ -41,6 +41,7 @@ function fullInput(over: Partial<TurnRequestInput> = {}): TurnRequestInput {
     toolUseEnabled: true,
     agentFullSystemAccess: false,
     agentDangerousTools: false,
+    agentLocalDataAccess: false,
     hiddenAttachmentsAccessible: true,
     toolHistoryEnabled: true,
     askUserEnabled: false,
@@ -94,7 +95,7 @@ function fullInput(over: Partial<TurnRequestInput> = {}): TurnRequestInput {
  */
 const WIRE_KEYS = [
   'messages', 'aiName', 'folderName', 'systemPrompt', 'toolUseEnabled',
-  'agentFullSystemAccess', 'agentDangerousTools', 'hiddenAttachmentsAccessible',
+  'agentFullSystemAccess', 'agentDangerousTools', 'agentLocalDataAccess', 'hiddenAttachmentsAccessible',
   'toolHistoryEnabled', 'askUserEnabled', 'askUserTimeoutMs', 'subagentEnabled',
   'subagentModel', 'subagentFamily', 'lettersEnabled', 'beingRouteEnabled', 'beingInterjectEnabled', 'browserEnabled',
   'browserAllowedHosts', 'browserAllowAnyHost', 'computerControlEnabled',
