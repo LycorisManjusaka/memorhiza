@@ -2299,7 +2299,33 @@ async function streamClaudeViaAgentSDK(args: {
         // display line. That's why notes stopped arriving even on Bash once
         // this hook was added: the hook, not canUseTool, won the race, and the
         // hook's delivery channel was a no-op.
-        const deliverMidTurnNote = async () => {
+        const deliverMidTurnNote = async (hookInput?: any) => {
+          // The door (lib/lockedShelf.ts) MUST be checked here, not only in
+          // canUseTool: the SDK auto-allows Read/Glob/Grep and plain read-only
+          // shell commands without ever consulting canUseTool (the very trap
+          // the comment above describes). Measured 2026-12-10 from inside a
+          // locked turn: Read, Glob and `cd …/local_data && ls` all went
+          // through; only a compound command reached canUseTool. Checked
+          // BEFORE the drain so a refused call does not swallow a queued note.
+          try {
+            const tn = hookInput?.tool_name;
+            const ti = hookInput?.tool_input;
+            if (typeof tn === 'string' && ti && typeof ti === 'object') {
+              const shelfNo = await shelfDenial(folderName, tn, ti, language === 'ja');
+              if (shelfNo) {
+                return {
+                  continue: true,
+                  hookSpecificOutput: {
+                    hookEventName: 'PreToolUse',
+                    permissionDecision: 'deny',
+                    permissionDecisionReason: shelfNo,
+                  },
+                };
+              }
+            }
+          } catch (e) {
+            console.warn('[oauth] shelf hook check failed:', e);
+          }
           try {
             if (injectTurnId && pausedForRendezvous === 0) {
               const injected = drainInjections(injectTurnId);

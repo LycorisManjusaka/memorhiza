@@ -102,11 +102,22 @@ test('the note states a fact and promises nothing', () => {
 
 test('every tool path runs the door before it executes anything', () => {
   const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
-  assert.equal(src.split('await shelfDenial(').length - 1, 5);          // 4 loops + OAuth
+  assert.equal(src.split('await shelfDenial(').length - 1, 6);          // 4 loops + OAuth canUseTool + OAuth PreToolUse hook
   const oauth = src.indexOf("if (shelfNo) return { behavior: 'deny', message: shelfNo }");
   const shortcut = src.indexOf("if (agentFullSystemAccess) return { behavior: 'allow', updatedInput: input }");
   assert.ok(oauth > 0 && oauth < shortcut, 'Full PC access must not skip the door');
   assert.match(src, /setShelfLocked\(folderName, agentLocalDataAccess !== true\)/);
+});
+
+test('on the OAuth path the door is in the PreToolUse hook, not only in canUseTool', () => {
+  // The SDK never consults canUseTool for Read/Glob/Grep or plain read-only
+  // shell commands. Measured 2026-12-10: with the door only there, a locked
+  // being read local_data freely. The hook fires before every call.
+  const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
+  const hook = src.slice(src.indexOf('const deliverMidTurnNote = async'), src.indexOf('const queryOptions: any = {'));
+  assert.match(hook, /shelfDenial\(folderName, tn, ti/);
+  assert.match(hook, /permissionDecision: 'deny'/);
+  assert.ok(hook.indexOf('shelfDenial(') < hook.indexOf('drainInjections('), 'refuse before draining queued notes');
 });
 
 test('saved voice-service paths follow the folder into web-app/tools', () => {
