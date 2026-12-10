@@ -144,7 +144,14 @@ export function beingSettingsFile(name: string): string {
 }
 
 export function beingThemeFile(name: string): string {
-  return path.join(beingDir(name), 'theme.css');
+  // MOVED 2026-12-10, same rule as beingCameraDir above: the theme lives ON THE
+  // DESK (workspace/theme.css) so a being behind the data-folder door
+  // (lib/lockedShelf.ts) can still read and restyle its own palette. The old
+  // file (beings/<name>/theme.css) keeps winning for as long as it exists;
+  // scripts/move_camera_to_workspace.bat moves it.
+  const legacy = path.join(beingDir(name), 'theme.css');
+  if (fs.existsSync(legacy)) return legacy;
+  return path.join(beingWorkspaceDir(name), 'theme.css');
 }
 
 export function beingTtsDictFile(name: string): string {

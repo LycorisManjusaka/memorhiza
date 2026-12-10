@@ -660,7 +660,7 @@ web-app/defaults/local_data/themes/example.css
 
 **会話設定 → 存在 → CSSテーマ（この存在）** に貼ります。
 
-\`local_data/beings/<名前>/theme.css\` に保存されます。空ならそのままダークです。
+\`local_data/beings/<名前>/workspace/theme.css\` に保存されます。空ならそのままダークです。
 
 ## 書き方の最小形
 
@@ -1447,7 +1447,7 @@ Then ask them to rewrite it in their own colours. The base is dark, so **only th
 
 **Conversation Settings → Being → CSS Theme (this being)**.
 
-It is saved to \`local_data/beings/<name>/theme.css\`. Empty = plain Dark.
+It is saved to \`local_data/beings/<name>/workspace/theme.css\`. Empty = plain Dark.
 
 ## The minimum shape
 

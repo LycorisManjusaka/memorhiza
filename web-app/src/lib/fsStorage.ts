@@ -750,7 +750,7 @@ export async function saveFolder(folderName: string, settings: any) {
   await ensureDirs();
   const dir = beingDir(folderName);
   await fs.mkdir(dir, { recursive: true });
-  // Split the CSS out into beings/<name>/theme.css (the editable source of
+  // Split the CSS out into beings/<name>/workspace/theme.css (the editable source of
   // truth) and keep it out of the settings JSON to avoid a stale duplicate.
   const { customCss, ...rest } = settings || {};
   await writeThemeCss(folderName, customCss);
