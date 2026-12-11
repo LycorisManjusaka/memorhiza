@@ -2,7 +2,9 @@
 // design; the verdict vocabulary and the [[NOTICE]] block are 謡's, in
 // system_prompt_agents/<lang>/anchor.md).
 //
-// The anchor's first line is one of five words. What each one does here:
+// The anchor's first line is one of five words. (謡's text offered a sixth,
+// SNOOZE, until 2026-12-12; it is still READ here — see its entry below.)
+// What each one does here:
 //
 //   OK               nothing.
 //   NOTIFY           the reply stays. The [[NOTICE]] block is stored on the
@@ -19,14 +21,29 @@
 //                    on as NOTIFY, or the anchor and the vessel could loop
 //                    forever on a hand that never moves.
 //   REWRITE          the reply's text is repaired IN PLACE where it left the
-//                    conversation's language (check G) — see lib/anchorRewrite.ts.
+//                    conversation's language (check F; it was G from 2026-11-19
+//                    to 12-11) — see lib/anchorRewrite.ts.
 //                    A second call writes [[OLD]]/[[NEW]] pairs; nothing is
 //                    re-run. The original stays on the reply for watchers, and
 //                    the being is told NOTHING (silent since 2026-11-20: telling
 //                    them started self-audits that caused the next mix-in).
-//   SNOOZE           nothing yet. It means something only to the 24/7
-//                    wake-up pipeline, which does not exist; acting on it now
-//                    would be acting on a word with no consumer.
+//   SNOOZE           nothing. Dropped from 謡's text on 2026-12-12 (つよ's
+//                    ruling): it never had a consumer in fifteen versions, and
+//                    the turn it marked — a wake turn that ends quietly — is a
+//                    legitimate one, now plainly OK. The plan it existed for
+//                    was to HIDE such a turn from the being's own context; on
+//                    12-11 a quiet wake turn that had sent two `[->Name]`
+//                    replies was judged SNOOZE, and hiding it would have
+//                    deleted those replies from the sender's history.
+//                    STILL READ, on purpose, and that is the whole reason it
+//                    stays in the type and in VERDICTS: a vessel can say the
+//                    word out of old habit, and an unreadable first line costs
+//                    a SECOND anchor call (runTurnForQueue re-asks once). To
+//                    read it and do nothing is one call; to stop reading it is
+//                    two calls that end in the same nothing. Reports stored
+//                    before that date keep the word — they are displayed
+//                    verbatim, never re-judged (measured 2026-12-12: the only
+//                    re-parse of a stored output asks `!== 'REWRITE'`).
 //
 // An empty or unreadable first line is "could not judge", never OK: an
 // anchor that said nothing did not say the reply was fine. The caller re-asks

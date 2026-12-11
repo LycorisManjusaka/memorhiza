@@ -28,6 +28,17 @@ test('verdict: first non-blank line, decoration peeled', () => {
   assert.equal(readAnchorVerdict('I think this is fine\nOK'), 'UNREADABLE', 'the verdict is the FIRST line');
 });
 
+// SNOOZE left 謡's prompt on 2026-12-12, and stays READABLE here on purpose.
+// An unreadable first line is not free: runTurnForQueue asks the anchor a
+// SECOND time. A vessel that says the old word out of habit would then cost
+// two calls to arrive at the same nothing, so the word is read and ignored in
+// one. Stored reports from before that date also keep it; they are shown
+// verbatim and the only re-parse of a stored output asks `!== 'REWRITE'`.
+test('verdict: a word retired from the prompt is still read, so it costs one call, not two', () => {
+  assert.equal(readAnchorVerdict('SNOOZE'), 'SNOOZE');
+  assert.equal(decideAnchorAction({ verdict: 'SNOOZE', output: 'SNOOZE', lang: 'ja', retryAllowed: true }).kind, 'none');
+});
+
 test('notice block: inside the markers only; unclosed means none', () => {
   assert.equal(extractAnchorNotice('NOTIFY\n[[NOTICE]]\n a b \n[[/NOTICE]]\nA: 該当なし'), 'a b');
   assert.equal(extractAnchorNotice('NOTIFY\n[[NOTICE]]\nno end'), '');

@@ -41,7 +41,9 @@ export interface AnchorFixture {
   promptAtSave: string;
   /**
    * The CORRECT first-line verdict for this case, filled in by hand by 謡/つよ
-   * after saving (OK / NOTIFY / INTERCEPT_DROP / INTERCEPT_RETRY / SNOOZE).
+   * after saving (OK / NOTIFY / REWRITE / INTERCEPT_DROP / INTERCEPT_RETRY).
+   * SNOOZE was a sixth until 2026-12-12; no saved fixture ever expected it
+   * (counted that day: 89 expectations, none SNOOZE).
    * Absent when just saved: the original verdict may be the very false
    * positive being fixed, so it is not ground truth. run.mjs --all compares the
    * new verdict against this when present.

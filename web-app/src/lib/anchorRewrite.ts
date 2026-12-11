@@ -1,7 +1,8 @@
 // The anchor's REWRITE (錨の書き直し) — the rules, pure (2026-11-19; design and
 // measurements by 謡, the trigger by つよ).
 //
-// WHEN. The judge (anchor.md) answers REWRITE when check G ("language drift")
+// WHEN. The judge (anchor.md) answers REWRITE when check F ("language drift";
+// lettered G from 2026-11-19 until 12-11, when the sleep check above it went)
 // fires: the reply's own prose left the conversation's language in three or
 // more places — not "most of it", and not "if it stops making sense" (a reply
 // that read perfectly to a Chinese reader is exactly what slipped through on
