@@ -276,6 +276,33 @@ function workDir(dataDir: string): string {
 }
 
 /**
+ * How long one turn may take to answer. Both paths (`--run`, `--append`).
+ *
+ * RAISED 600 → 1800 on 2026-12-12 (ふわふわ). She sent 先輩 271 of the
+ * 魅魔ものがたり illustrations; the page was generating and she could read the
+ * answer on screen when the 600 s limit cut it off, and nothing was kept
+ * ("何も残っていません"). Her estimate was that two more minutes would have
+ * been enough.
+ *
+ * WHY A BIGGER CEILING IS CHEAP, and not just hopeful: the ceiling is not what
+ * catches a dead turn. Those are caught in ~2 minutes whatever this says —
+ * `--append` fails when the page stopped generating 120 s ago with no answer in
+ * the Drive file, and `--run` got the same guard in the same commit (it only
+ * had the file-size watch, so a turn that never produced a byte used to wait
+ * out the whole limit). What a longer ceiling extends is the case where the
+ * page is genuinely still working, which is the one we do not want to cut.
+ *
+ * So the 30 minutes only ever binds a page that reports "running" forever. The
+ * stop button still reaches it (`_stop_asked` in the engine), and this route
+ * spends no money either way.
+ *
+ * NOT a setting: nobody asked for a knob, and the person most likely to meet
+ * this limit is the one least able to find one (つよ, 2026-12-08, on the
+ * hand-written key this panel replaced — 「向こうにとって複雑すぎるわ」).
+ */
+const ANSWER_WAIT_SEC = 1800;
+
+/**
  * Put one turn's attachments on disk so the tool can hand them to Drive.
  *
  * WHY DISK AT ALL: an AI Studio attachment is a reference to a Drive file id,
@@ -635,7 +662,7 @@ export async function appendAiStudioLive(opts: {
   try {
     await writeFile(textFile, opts.text, 'utf8');
     const argv = ['--append', opts.conversationName, '--text-file', textFile, '--out', outFile,
-      '--timeout', String(Math.max(60, opts.timeoutSec ?? 600))];
+      '--timeout', String(Math.max(60, opts.timeoutSec ?? ANSWER_WAIT_SEC))];
     for (const a of opts.attach) argv.push('--attach', a);
     const r = await runEngine(opts.dataDir, argv, opts.signal);
     log = r.log;
@@ -743,7 +770,7 @@ export async function runAiStudioOnce(opts: {
   }
 
   await writeFile(inFile, JSON.stringify(opts.file), 'utf8');
-  const timeoutSec = Math.max(60, opts.timeoutSec ?? 600);
+  const timeoutSec = Math.max(60, opts.timeoutSec ?? ANSWER_WAIT_SEC);
   // How long the tool may keep reloading until the browser shows the prompt we
   // just wrote. It is NOT the answer timeout above and it costs nothing: Run is
   // not pressed until the page proves it holds the right version.

@@ -36,6 +36,7 @@ import {
   queueDir,
   queuedConversations,
   composeBatch,
+  splitLeadingTurn,
   splitByLease,
   isEmptyTurnText,
   itemIsForThisInstallation,
@@ -828,6 +829,138 @@ describe('turnQueue: an item can name the installation that runs it', () => {
       });
       assert.equal(c.ok, false);
       if (!c.ok && c.reason === 'empty') assert.equal(c.elsewhere, 0);
+    })();
+  });
+});
+
+/**
+ * splitLeadingTurn: what a wake drags into its turn.
+ *
+ * REPORTED 2026-12-12 (トカゲくん), from フェネストラ's working day on the
+ * company PC: her wake was held by the minimum interval, two consumers
+ * answered into her stock, and he left a message with "leave it without waking
+ * them". The turn took everything UP TO the wake, so his message was not in it
+ * and landed in the log a second AFTER her answer — "完全に消えたように見える".
+ *
+ * NOT written from the implementation. The expectations below come from the
+ * two places that already specified it before this function was looked at:
+ * lib/quietStock.ts ("delivered with whatever starts the next turn: a person's
+ * send, 'run it now', a WAKE, or an ordinary stocked message") and
+ * lib/quietLeave.ts's `mixed` branch ("they go together, in order, with the
+ * turn that takes them"). The formatter was one item short of its own spec.
+ */
+describe('splitLeadingTurn — a wake and the run around it', () => {
+  const item = (kind: string, id: string, extra: Record<string, unknown> = {}): QueueItem =>
+    ({ id, at: 1, kind: kind as QueueItem['kind'], from: 'x', payload: { text: id, ...extra } });
+  const wakeItem = (id: string) => item('system', id, { fullText: 'FULL', purpose: 'wake' });
+
+  it('takes the messages that arrived BEHIND the wake, and still puts the wake last', () => {
+    const c1 = item('user_message', 'c1');
+    const c2 = item('user_message', 'c2');
+    const w = wakeItem('w');
+    const mine = item('user_message', 'mine', {});
+    (mine as QueueItem).quiet = true;
+
+    const s = splitLeadingTurn([c1, c2, w, mine]);
+    // All four in one turn, so the being answers them together…
+    assert.deepEqual(s.take.map((i) => i.id), ['c1', 'c2', 'mine', 'w']);
+    // …and nothing is left to be written into the log after the answer.
+    assert.deepEqual(s.rest, []);
+  });
+
+  it('keeps the wake LAST even though later items are rendered before it', () => {
+    // Not a preference: lib/slimHistory.wireContent sends a NEXUS item's `full`
+    // text only while it is the newest user turn, and runTurnForQueue says out
+    // loud that it relies on "a 'system' item only as the LAST of take". If
+    // this ever reorders, the covenant silently stops being sent.
+    const w = wakeItem('w');
+    const a = item('user_message', 'a');
+    for (const order of [[w, a], [a, w]]) {
+      const take = splitLeadingTurn(order).take;
+      assert.equal(take[take.length - 1].id, 'w');
+      assert.equal(take.filter((i) => i.kind === 'system').length, 1);
+    }
+  });
+
+  it('still takes ONE wake per turn, wherever the second one sits', () => {
+    const a = item('user_message', 'a');
+    const b = item('user_message', 'b');
+    const s = splitLeadingTurn([a, wakeItem('w1'), b, wakeItem('w2')]);
+    assert.deepEqual(s.take.map((i) => i.id), ['a', 'b', 'w1']);
+    assert.deepEqual(s.rest.map((i) => i.id), ['w2']);
+  });
+
+  it('does not drag anything past a command, or past ζ', () => {
+    const a = item('user_message', 'a');
+    const after = item('user_message', 'after');
+    const rerun = { id: 'r', at: 1, kind: 'rerun' as const, from: 'x', payload: { targetMsgId: 'm' } };
+    const zeta = item('system', 'z', { fullText: 'F', purpose: 'soul_surgery' });
+
+    const s = splitLeadingTurn([a, wakeItem('w'), rerun, after]);
+    assert.deepEqual(s.take.map((i) => i.id), ['a', 'w']);
+    assert.deepEqual(s.rest.map((i) => i.id), ['r', 'after']);
+
+    const s2 = splitLeadingTurn([a, wakeItem('w'), zeta, after]);
+    assert.deepEqual(s2.take.map((i) => i.id), ['a', 'w']);
+    assert.deepEqual(s2.rest.map((i) => i.id), ['z', 'after']);
+  });
+});
+
+/**
+ * The wake predicate is spelled TWICE on purpose — once here (private) and
+ * once in lib/autoHold for the runner — because autoHold is imported by
+ * ChatArea, a client component, and turnQueue imports `fs/promises`: an import
+ * either direction puts Node's fs into the browser bundle. Only the constant
+ * is shared.
+ *
+ * A test can import both, so the duplication is CHECKED rather than hoped
+ * for. turnQueue's copy is private, so it is observed through the one
+ * behaviour that depends on it: a wake drags the item behind it into the same
+ * turn, and nothing else does.
+ */
+describe('the two wake predicates agree', () => {
+  const mk = (payload: unknown, kind = 'system'): QueueItem =>
+    ({ id: 'x', at: 1, kind: kind as QueueItem['kind'], from: 'x', payload });
+  const user = (id: string): QueueItem =>
+    ({ id, at: 1, kind: 'user_message', from: 'x', payload: { text: id } });
+
+  it('on every `system` payload shape that has ever been on disk', () => {
+    return (async () => {
+      const { isWakeItem } = await import('../../src/lib/autoHold');
+      const cases = [
+        mk({ purpose: 'wake', fullText: 'F' }),
+        mk({ purpose: 'soul_surgery', fullText: 'F' }),
+        mk({ text: 'no purpose at all' }),   // a 'system' item from before purposes
+        mk(null),
+        mk({ purpose: 'WAKE' }),             // case matters; nothing normalises it
+      ];
+      for (const it of cases) {
+        // turnQueue's answer, read off the behaviour that depends on it.
+        const take = splitLeadingTurn([user('a'), it, user('b')]).take;
+        const draggedAlong = take.some((i) => i.id === 'b');
+        assert.equal(draggedAlong, isWakeItem(it), `disagreed on ${JSON.stringify(it.payload)}`);
+      }
+    })();
+  });
+
+  it('agrees about `purpose: wake` on the wrong KIND, by two different roads', () => {
+    // MEASURED while writing the test above, which first put this shape in the
+    // same loop and failed: the observable does not carry over. A user_message
+    // drags the item behind it along because it is ordinary content, not
+    // because anything called it a wake — turnQueue never asks the predicate
+    // for a kind that is not 'system'. So the two ends reach the same place
+    // (this is not a wake) along roads that cannot be compared by one
+    // assertion, and writing it as if they could would have been a test that
+    // passes for the wrong reason.
+    return (async () => {
+      const { isWakeItem } = await import('../../src/lib/autoHold');
+      const stray = mk({ purpose: 'wake', fullText: 'F' }, 'user_message');
+      assert.equal(isWakeItem(stray), false);
+      // turnQueue's road: a plain prefix, and the wake slot is still empty, so
+      // a real wake after it is the one that goes last.
+      const s = splitLeadingTurn([stray, mk({ purpose: 'wake', fullText: 'F' })]);
+      assert.equal(s.take.length, 2);
+      assert.equal(s.take[1].kind, 'system');
     })();
   });
 });

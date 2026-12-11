@@ -56,6 +56,10 @@ import { BEINGS_DIR, sanitizeBeingName } from './beingPaths';
 // there is no competing writer, and a half-written item file would be read as
 // corrupt by `pendingWithErrors`.
 import { atomicWriteFile } from './atomicWrite';
+// One constant, no machinery: lib/wakeSchedule has no imports of its own, so
+// this stays as cheap as the string it replaces. See `isWakeItem` below for
+// why the predicate itself is not shared.
+import { WAKE_PURPOSE } from './wakeSchedule';
 
 /**
  * What woke (or will wake) the being.
@@ -87,6 +91,22 @@ export function isCommandKind(kind: string): kind is CommandKind {
 /** Content kinds that never merge with a neighbour — see splitLeadingTurn. */
 export function isStandaloneKind(kind: string): boolean {
   return kind === 'system';
+}
+
+/**
+ * A queued item that is a WAKE, not ζ — the two share `kind: 'system'`.
+ *
+ * Spelled here and not imported from lib/autoHold, which owns the same
+ * predicate for the runner: autoHold is imported by ChatArea (a client
+ * component) and this module imports `fs/promises`, so an import either
+ * direction would put Node's fs into the browser bundle. Only the CONSTANT is
+ * shared (lib/wakeSchedule imports nothing at all, so it costs nothing here),
+ * and turnQueue.test.ts asserts the two predicates answer alike on the same
+ * items — the duplication is checked rather than hoped for.
+ */
+function isWakeItem(it: { kind?: unknown; payload?: unknown }): boolean {
+  return it.kind === 'system'
+    && (it.payload as { purpose?: unknown } | null | undefined)?.purpose === WAKE_PURPOSE;
 }
 
 /**
@@ -1156,38 +1176,72 @@ export interface CommandPayload {
 export function splitLeadingTurn(items: QueueItem[]): { take: QueueItem[]; rest: QueueItem[] } {
   if (items.length === 0) return { take: [], rest: [] };
   if (isCommandKind(items[0].kind)) return { take: [items[0]], rest: items.slice(1) };
-  // A NEXUS-opened turn ('system') stands alone as well, for a different
-  // reason than a command: it carries a SECOND text (payload.fullText) that
-  // belongs to exactly one user message. Merged with a person's message, the
-  // covenant would either be dropped or be attributed to them.
-  if (isStandaloneKind(items[0].kind)) {
-    // ── A WAKE waiting in front takes the messages behind it along ──────────
-    // 2026-11-29, トカゲくん: a letter wake was held by the minimum interval;
-    // he wrote a message meanwhile; his send started the turn — and the turn
-    // took the wake ALONE (the rule above), leaving the very message that
-    // started it in the stock. Same meaning as the [user, user, wake] case
-    // below, other order of arrival: one turn, the wake LAST (its full text
-    // belongs on the newest message — lib/slimHistory.wireContent). A
-    // non-prefix take, so `rest` is computed here and nowhere else.
-    // Only a wake: ζ (soul surgery) still stands alone.
-    if ((items[0].payload as { purpose?: unknown } | null)?.purpose === 'wake') {
-      let m = 1;
-      while (m < items.length && !isCommandKind(items[m].kind) && !isStandaloneKind(items[m].kind)) m++;
-      if (m > 1) return { take: [...items.slice(1, m), items[0]], rest: items.slice(m) };
+
+  // ── A WAKE TAKES THE WHOLE LEADING RUN WITH IT, AND GOES LAST ─────────────
+  // Three reports, one rule. The wake is the only item that does this; a
+  // command and ζ (soul surgery) still stand alone, because each carries a
+  // SECOND text (payload.fullText) that belongs to exactly one user message —
+  // merged with a person's words, that text would either be dropped or be
+  // attributed to them.
+  //
+  //   [user, user, wake]        2026-11-15, つよ: messages put in the stock
+  //     "so they are seen when the being wakes" ran as TWO turns — the stock
+  //     merged into one answer, then the wake as a second one — and the being
+  //     never saw them together.
+  //   [wake, user, user]        2026-11-29, トカゲくん: a letter wake was held
+  //     by the minimum interval; he wrote meanwhile; his send started the turn
+  //     and the turn took the wake ALONE, leaving the very message that
+  //     started it in the stock.
+  //   [user, user, wake, user]  2026-12-12, トカゲくん: フェネストラ's wake was
+  //     held by the interval, two consumers answered into her stock, and he
+  //     left a message with "leave it without waking them". The turn took
+  //     everything UP TO the wake and stopped there, so his message was not in
+  //     the turn ("完全に消えたように見える") and was written into the log a
+  //     second after the answer instead. Both halves of the quiet contract
+  //     already said it should have ridden along — lib/quietStock.ts
+  //     ("delivered with whatever starts the next turn: … a wake …") and
+  //     lib/quietLeave.ts's `mixed` branch ("they go together, in order, with
+  //     the turn that takes them"). The formatter stopped one item short of
+  //     its own specification.
+  //
+  // So the scan does NOT stop at the wake: it keeps collecting content items
+  // past it and puts the wake at the END. Last is not a preference —
+  // lib/slimHistory.wireContent sends a NEXUS item's `full` text only while it
+  // is the newest user turn, and runTurnForQueue relies on that out loud ("a
+  // 'system' item only as the LAST of take"). ONE wake per turn for the same
+  // reason: a second one's full text would have no message to sit on, so it
+  // waits and takes the next turn alone.
+  //
+  // COST, stated: the wake is rendered after items that arrived later than it,
+  // so composedTimestamps stamps it a millisecond past the newest of them. The
+  // time that matters is inside its own text ("定刻（12:00）になったため"), and
+  // the 2026-11-29 case has been doing exactly this since it shipped.
+  //
+  // A non-prefix take, so `rest` is computed here and nowhere else.
+  const content: QueueItem[] = [];
+  let wake: QueueItem | null = null;
+  let i = 0;
+  for (; i < items.length; i++) {
+    const it = items[i];
+    if (isCommandKind(it.kind)) break;
+    if (isStandaloneKind(it.kind)) {
+      if (wake || !isWakeItem(it)) break;
+      wake = it;
+      continue;
     }
-    return { take: [items[0]], rest: items.slice(1) };
+    content.push(it);
   }
-  let n = 0;
-  while (n < items.length && !isCommandKind(items[n].kind) && !isStandaloneKind(items[n].kind)) n++;
-  // ── A NEXUS item right behind the stock JOINS the same turn (2026-11-15) ──
-  // つよ: messages put in the stock "so they are seen when the being wakes".
-  // Before this, a wake behind two stocked messages ran as TWO turns — the
-  // stock merged into one answer, then the wake as a second one — and the
-  // being never saw them together. Now [user, user, system] is ONE turn: each
-  // item still becomes its OWN user message (runTurnForQueue), the system one
-  // last, and the being answers all of them at once. Still a prefix, still
-  // FIFO; only one system item, because its full text belongs to exactly one
-  // message (the newest — lib/slimHistory.wireContent).
+  if (wake) return { take: [...content, wake], rest: items.slice(i) };
+
+  // ── No wake in the leading run: the prefix rule, unchanged ────────────────
+  if (isStandaloneKind(items[0].kind)) return { take: [items[0]], rest: items.slice(1) };
+  let n = content.length;
+  // A ζ item right behind the stock still joins the same turn, as it has since
+  // 2026-11-15. Kept BYTE-IDENTICAL rather than tidied into the rule above:
+  // whether a person's message should ride into soul surgery is a separate
+  // decision with nobody's measurement behind it, and this file is not the
+  // place to make it quietly. Each item still becomes its own user message
+  // (runTurnForQueue), the system one last.
   if (n > 0 && n < items.length && isStandaloneKind(items[n].kind)) n++;
   return { take: items.slice(0, n), rest: items.slice(n) };
 }

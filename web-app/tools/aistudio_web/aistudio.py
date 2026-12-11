@@ -1842,6 +1842,7 @@ def cmd_run(args):
         deadline = time.time() + args.timeout
         last_size = size_before
         quiet_since = None
+        dead_since = None
         n_now = n_before
         while time.time() < deadline:
             time.sleep(2)
@@ -1859,7 +1860,38 @@ def cmd_run(args):
                 quiet_since = None
                 continue
             if size == size_before:
+                # The file has not moved ONE byte since Ctrl+Enter. If the page
+                # is not generating either, there is nothing on the way and
+                # waiting out the whole limit tells nobody anything. Added
+                # 2026-12-12 with the limit itself: --append has had this guard
+                # since it shipped, and the limit is only safe to raise where a
+                # dead turn is bounded by something other than the limit.
+                #
+                # Narrow on purpose — it can never fire once a single byte has
+                # arrived, because then `size != size_before` and the settle
+                # logic below owns the case. So a slow Drive sync after a
+                # finished answer is not this branch.
+                if _page_running(page):
+                    dead_since = None
+                elif dead_since is None:
+                    dead_since = time.time()
+                elif time.time() - dead_since > 120:
+                    # Reported like the timeout below, NOT raised: cmd_run has no
+                    # handler of its own (only --append does), so a RuntimeError
+                    # here would reach __main__, which answers KeyboardInterrupt
+                    # and SystemExit and nothing else — the caller would get a
+                    # traceback and "wrote no result" instead of this sentence.
+                    out("[x] the page is not generating and the file has not moved.")
+                    _result_write(args, {
+                        "ok": False,
+                        "error": "the page is not generating and the Drive file has not "
+                                 "changed since the turn was sent",
+                        "sizeBefore": size_before, "sizeAfter": last_size,
+                        "chunksBefore": n_before, "fresh": [],
+                        "attachFailed": att_failed})
+                    return
                 continue
+            dead_since = None
             # size stopped changing — give it a moment, then check the chunks
             if quiet_since is None:
                 quiet_since = time.time()
