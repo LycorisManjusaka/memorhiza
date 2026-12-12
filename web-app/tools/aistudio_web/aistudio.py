@@ -968,12 +968,44 @@ def cmd_ready(args):
         "driveDir": d,
         "drive": drive_ok,
         "profile": os.path.isdir(PROFILE),
-        "template": TEMPLATE_NAME in convos,
+        # "there is something to copy from" — `_template` when it exists, else
+        # any conversation in the folder (clone_source, 2026-12-12).
+        "template": clone_source(convos) is not None,
+        "templateSource": clone_source(convos),
         "conversations": convos,
     }
     payload["ok"] = bool(payload["drive"] and payload["profile"] and payload["template"])
     _result_write(args, payload)
     out(json.dumps(payload, ensure_ascii=False))
+
+
+def clone_source(convos):
+    """Which conversation a being's file is copied from, or None.
+
+    `_template` when it exists; otherwise the first conversation in the folder.
+    Until 2026-12-12 only `_template` counted, so a new account needed two hand
+    steps: start a conversation, then rename it. The rename bought nothing —
+    the copy is rewritten whole on its first turn (--run --file), so what the
+    source holds never reaches a model. Now one hand step is left: a
+    conversation has to exist.
+
+    That last step is NOT removable from here, as far as anyone has measured
+    (2026-12-03): a file we write lands as octet-stream and will not open, and
+    /prompts/new_chat -> Run -> "Save prompt" left no file in this folder after
+    300s, reason unknown. Only "Make a copy" of an existing one worked.
+
+    ⚠ Not measured: cloning from a source other than `_template`. It is the
+    same menu item on the same kind of file, and cmd_clone still refuses a
+    source whose MIME is not an AI Studio conversation — but the first real
+    run of this path will be on a machine that is not the developer's.
+
+    ⚠ A side effect to know: the copy briefly holds the source's content under
+    the being's name. If that first turn fails before the rewrite, it stays.
+    Same Google account, never sent to a model by us — but it is there.
+    """
+    if TEMPLATE_NAME in convos:
+        return TEMPLATE_NAME
+    return convos[0] if convos else None
 
 
 def cmd_ensure(args):
@@ -1001,13 +1033,21 @@ def cmd_ensure(args):
         _result_write(args, payload)
         out(json.dumps(payload, ensure_ascii=False))
         return
-    if not os.path.isfile(os.path.join(d, TEMPLATE_NAME)):
+    try:
+        convos = [f for f in sorted(os.listdir(d))
+                  if os.path.isfile(os.path.join(d, f)) and not os.path.splitext(f)[1]]
+    except OSError:
+        convos = []
+    source = clone_source(convos)
+    if source is None:
         payload = {"ok": False, "created": False,
-                   "error": f"no conversation named {name!r} and no {TEMPLATE_NAME!r} to clone from"}
+                   "error": f"no conversation named {name!r} and nothing in {d} to copy from. "
+                            f"Start one conversation in AI Studio by hand (send it anything) — "
+                            f"once, per Google account."}
         _result_write(args, payload)
         out(json.dumps(payload, ensure_ascii=False))
         return
-    args.clone = TEMPLATE_NAME
+    args.clone = source
     args.as_name = name
     try:
         cmd_clone(args)

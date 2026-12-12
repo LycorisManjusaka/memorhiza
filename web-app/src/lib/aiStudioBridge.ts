@@ -101,6 +101,22 @@ export const AISTUDIO_CATALOG: readonly AiStudioModel[] = [
   { id: 'gemini-4-argon', label: 'Gemini 4 Argon', maxOutput: 65536 },
   { id: 'gemini-4-neon', label: 'Gemini 4 Neon', maxOutput: 65536 },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', maxOutput: 65536 },
+  // 2026-12-12 — the six below, each measured with one real Run on the chat
+  // page (clone `_template`, --set model, "Reply with the single word: pong"):
+  // six answered `pong` with finishReason STOP in 35-41s. The same probe on
+  // gemini-4-carbon ended with no answer, so the probe can say no.
+  // Why they are here: AI Studio's daily limit is PER MODEL (official forum
+  // notice), so a being that hits "You've reached your rate limit" on one id
+  // can be moved to another. What was NOT measured: that the page answered
+  // with the model the file names (only that it accepted the id), images or
+  // tools on these ids, and any id's real output ceiling — 65536 is what the
+  // file itself showed after --set, not a limit anyone hit.
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', maxOutput: 65536 },
+  { id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash', maxOutput: 65536 },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', maxOutput: 65536 },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', maxOutput: 65536 },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', maxOutput: 65536 },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', maxOutput: 65536 },
   { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro Preview', maxOutput: 65536 },
 ];
 

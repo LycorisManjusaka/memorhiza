@@ -31,8 +31,11 @@ The person still has to do three things outside Memorhiza:
 1. Install **Google Drive for desktop**, signed in to the **same Google
    account**, with My Drive mounted. The engine finds the AI Studio folder
    through Drive's local metadata database; there is no path to configure.
-2. In AI Studio, create one conversation and rename it **`_template`**. Each
-   being's conversation file is made as a copy of it. (A file written from
+2. In AI Studio, create one conversation (send it anything). Each being's
+   conversation file is made as a copy of an existing one: `_template` if a
+   conversation has that name, otherwise the first in the folder (since
+   2026-12-12; the rename used to be required and bought nothing). Copying
+   from anything other than `_template` has not been run for real yet. (A file written from
    outside gets the MIME type `application/octet-stream` and AI Studio refuses
    to open it; only a copy of a file AI Studio made itself works.)
 3. Decide whether the account is acceptable for what will be sent — see below.

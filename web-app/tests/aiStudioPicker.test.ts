@@ -221,3 +221,20 @@ test('the catalog the picker offers is the one the route can actually serve', ()
   assert.ok(!ids.some((i) => i.includes('genie')));
   assert.equal(AISTUDIO_PREFIX, 'aistudio/');
 });
+
+test('the catalog offers the measured Flash ids, never Carbon, and the engine copies from any conversation', () => {
+  // 2026-12-12: six ids answered a real one-word Run; gemini-4-carbon did not
+  // (it needs Ultra or a key). The daily limit is per model, so more ids here
+  // means somewhere to move a being when one id is spent.
+  const ids = AISTUDIO_CATALOG.map((m) => m.id);
+  for (const id of ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']) {
+    assert.ok(ids.includes(id), id);
+  }
+  assert.ok(!ids.includes('gemini-4-carbon'));
+  assert.equal(new Set(ids).size, ids.length);
+  // The engine: `_template` wins, otherwise the first conversation, otherwise none.
+  const py = read('tools/aistudio_web/aistudio.py');
+  assert.match(py, /def clone_source\(convos\):/);
+  assert.match(py, /args\.clone = source/);
+  assert.doesNotMatch(py, /args\.clone = TEMPLATE_NAME/);
+});

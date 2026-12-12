@@ -7593,8 +7593,8 @@ export async function POST(req: Request) {
               }
               if (env.created) {
                 enqueue({ type: 'notice', content: noticeJa
-                  ? `Google AI Studio に ${folderName} の会話ファイルを作りました（雛形 _template の複製）。`
-                  : `Created a Google AI Studio conversation file for ${folderName} (a copy of the _template).` });
+                  ? `Google AI Studio に ${folderName} の会話ファイルを作りました（既に在る会話の複製）。`
+                  : `Created a Google AI Studio conversation file for ${folderName} (a copy of an existing conversation).` });
               }
 
               // A live session needs a browser that outlives this turn, so the
