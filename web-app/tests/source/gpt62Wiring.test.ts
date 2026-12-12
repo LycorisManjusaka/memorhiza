@@ -18,7 +18,7 @@ import fs from 'fs';
 import path from 'path';
 import { resolvePrice } from '@/lib/modelPricing';
 import { VISION_CAPABLE_MODELS } from '@/lib/modelVision';
-import { openAiCannotUseTools, openAiOffEffort } from '@/lib/openaiEffort';
+import { openAiCannotUseTools, openAiNeedsResponsesRoute, openAiOffEffort } from '@/lib/openaiEffort';
 
 const read = (...p: string[]) => fs.readFileSync(path.join(process.cwd(), 'src', ...p), 'utf-8');
 const picker = read('components', 'FamilyModelPicker.tsx');
@@ -45,6 +45,30 @@ describe('GPT-6.2 wiring', () => {
     assert.equal(openAiCannotUseTools('gpt-6.1-terra'), false);
     assert.equal(openAiCannotUseTools('gpt-6-sol'), false);
     assert.equal(openAiOffEffort('gpt-6-luna'), 'none');
+  });
+
+  it('4. the responses route is decided by the tools on the wire, not by the workspace switch', () => {
+    // 2026-12-12: gpt-6.2-sol with letters/search tools but the workspace
+    // switch OFF stayed on chat-completions and was sent the refused 'none'.
+    assert.equal(openAiNeedsResponsesRoute('gpt-6.2-sol', 1), true);
+    assert.equal(openAiNeedsResponsesRoute('gpt-6.2-sol', 0), false);
+    assert.equal(openAiNeedsResponsesRoute('gpt-6.1-terra', 5), false);
+    const route = read('app', 'api', 'chat', 'route.ts');
+    assert.match(route, /openAiNeedsResponsesRoute\(specificModel \|\| '', localTools\.length\)/);
+    assert.ok(
+      route.indexOf('const useOpenAiResponses') > route.indexOf('const localTools: any[] = []'),
+      'the decision must come after the tool list exists',
+    );
+  });
+
+  it('5. gpt-6.3-astra (2026-12-12) is wired like the 6.2 pair', () => {
+    const p = resolvePrice('gpt-6.3-astra');
+    assert.ok(p);
+    assert.deepEqual([p!.input, p!.cachedInput, p!.output], [8, 0.4, 40]);
+    assert.equal(openAiOffEffort('gpt-6.3-astra'), 'low');
+    assert.equal(openAiCannotUseTools('gpt-6.3-astra'), true);
+    assert.ok(VISION_CAPABLE_MODELS.has('gpt-6.3-astra'));
+    assert.ok(picker.includes('<option value="gpt-6.3-astra">'));
   });
 
   it('3. both see images natively and are offered in the picker', () => {

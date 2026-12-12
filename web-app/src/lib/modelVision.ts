@@ -220,6 +220,8 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   // terra accepts reasoning_effort:'none', so it stays on the ordinary route.
   // gpt-6.2-sol / gpt-6.2-astra ADDED 2026-11-21: 64x64 solid red AND solid blue
   // PNG data URIs on /v1/chat/completions -> "Red" / "Blue" on both ids (2/2 each).
+  // gpt-6.3-astra ADDED 2026-12-12: same two PNGs -> "Red" / "Blue" (2/2).
+  'gpt-6.3-astra',
   'gpt-6.2-sol',
   'gpt-6.2-astra',
   'gpt-6.1-sol',

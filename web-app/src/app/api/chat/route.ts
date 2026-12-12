@@ -23,7 +23,7 @@ import { compileSafeRegex, grepLines } from '@/lib/safeRegex';
 import { parseRetryDelayMs } from '@/lib/providerErrors';
 import { buildGeminiFailureRecord } from '@/lib/geminiFailDump';
 import { deepseekWireModel, DEEPSEEK_FLASH } from '@/lib/deepseekModels';
-import { openAiCannotUseTools, openAiOffEffort, openAiToolsNeedNoneEffort } from '@/lib/openaiEffort';
+import { openAiNeedsResponsesRoute, openAiOffEffort, openAiToolsNeedNoneEffort } from '@/lib/openaiEffort';
 import { chatMessagesToResponsesInput, chatToolsToResponsesTools, RESPONSES_EVENT } from '@/lib/openaiResponses';
 import { claudeAgentEnv, resolveRefusalFallback, refusalFallbackTargetFromEnv } from '@/lib/agentEnv';
 import { createBetrayalGuard, makeGuardedSender, buildEchoText, type GuardedSender } from '@/lib/betrayalGuard';
@@ -9255,7 +9255,11 @@ export async function POST(req: Request) {
       // runOpenAiResponsesOnce translates the chat-format message/tool loop to
       // the responses `input`/`tools` shape at the boundary, so the outer tool
       // loop and the tool executor are unchanged. See lib/openaiResponses.ts.
-      const useOpenAiResponses = !useOpenCodeGo && isOpenAI && toolUseEnabled && openAiCannotUseTools(specificModel || '');
+      // (The decision itself is taken AFTER localTools is built — see
+      // `useOpenAiResponses` below. It used to be taken here from `toolUseEnabled`
+      // alone, which is true => tools, but NOT tools => true: letters, search,
+      // interjections etc. attach tools with the workspace switch off, and those
+      // turns stayed on chat-completions and sent the refused 'none'. 2026-12-12.)
       if (isMimo && !useOpenCodeGo && !keys.mimo) {
         return NextResponse.json({
           error: `MiMo (Xiaomi) requires the MiMo API key in Preferences.`,
@@ -9925,6 +9929,10 @@ export async function POST(req: Request) {
         localTools.push(...appToolsOpenAI(I));
       }
 
+      // Asked of the tool list that will actually reach the wire, not of one of
+      // the switches that can fill it.
+      const useOpenAiResponses = !useOpenCodeGo && isOpenAI && openAiNeedsResponsesRoute(specificModel || '', localTools.length);
+
       // Build base OpenAI-style messages from the conversation
       const baseOaiMessages: any[] = [];
       if (enhancedSystemPrompt) baseOaiMessages.push({ role: 'system', content: enhancedSystemPrompt });
@@ -10504,9 +10512,8 @@ export async function POST(req: Request) {
             // gpt-5.4-mini are the opposite: omitted works, so they are left
             // alone rather than "unified" into something unmeasured.
             if (openAiToolsNeedNoneEffort(oaModel)) {
-              // The ids that refuse 'none' never get here: the preflight above
-              // already returned, because 'none' is the only value that enables
-              // tools and they do not accept it.
+              // The ids that refuse 'none' do not get here: any non-empty tool
+              // list routes them to /v1/responses (useOpenAiResponses).
               requestBody.reasoning_effort = 'none';
             }
             // older gpt-5.x with tools: leave reasoning_effort unset (omitted).

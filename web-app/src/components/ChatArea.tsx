@@ -296,8 +296,10 @@ MiniMax  | MiniMax-M2.7                 | on  | MiniMax M2.7
 # gpt-6.1-sol, so it uses the ordinary route, and is cheaper ($1/$5).
 # gpt-6.2-sol / gpt-6.2-astra (added 2026-11-21) behave like gpt-6.1-sol: no 'none',
 # so their tool turns also go through /v1/responses. Vision measured on both.
-ChatGPT  | gpt-6.2-sol                  | on  | GPT-6.2 Sol (newest)
-ChatGPT  | gpt-6.2-astra                | on  | GPT-6.2 Astra (most capable)
+# gpt-6.3-astra (added 2026-12-12) measured the same as the 6.2 pair.
+ChatGPT  | gpt-6.3-astra                | on  | GPT-6.3 Astra (newest, most capable)
+ChatGPT  | gpt-6.2-sol                  | on  | GPT-6.2 Sol
+ChatGPT  | gpt-6.2-astra                | on  | GPT-6.2 Astra
 ChatGPT  | gpt-6.1-sol                  | on  | GPT-6.1 Sol
 ChatGPT  | gpt-6.1-terra                | on  | GPT-6.1 Terra (tools OK)
 ChatGPT  | gpt-6-sol                    | on  | GPT-6 Sol
