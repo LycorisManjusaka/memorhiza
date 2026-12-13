@@ -369,8 +369,16 @@ test('the turn names a blank answer instead of blaming the instrument', () => {
 test('engine: a blank tail asks the screen whether a call is still waiting', () => {
   const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
   const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
-  assert.match(body, /pending = len\(_usable_fn_boxes\(page\)\)/);
+  // The count comes from the screen, not from the file. Written against the
+  // scraper rather than one spelling of the call: 2026-12-13 this same line
+  // was `len(_usable_fn_boxes(page))`, and pinning that text made the test
+  // fail the moment the scrape started returning the card text too — the
+  // behaviour was intact, only the wording had moved.
+  assert.match(body, /page_calls = _page_pending_calls\(page\)/);
+  assert.match(body, /pending = len\(page_calls\)/);
   assert.match(body, /"pendingCalls": pending/);
+  assert.match(py, /def _page_pending_calls\(page\):/);
+  assert.match(py, /for b in _usable_fn_boxes\(page\)/);
   // One definition of "waiting", used both to pair results on the way in and
   // to read the screen on the way out — not two drifting copies.
   assert.match(py, /def _usable_fn_boxes\(page\):/);

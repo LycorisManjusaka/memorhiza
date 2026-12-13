@@ -788,6 +788,14 @@ def _stop_asked():
         return False
 
 
+def _launch_ctx(pw, headless):
+    os.makedirs(PROFILE, exist_ok=True)
+    return pw.chromium.launch_persistent_context(
+        PROFILE, headless=headless, viewport={"width": 1400, "height": 950},
+        args=["--disable-blink-features=AutomationControlled"],
+    )
+
+
 def browser(headless=False, keep_for=None):
     """(pw, ctx, page). `keep_for` names the envelope whose tab should survive
     this command; it only means something inside --serve."""
@@ -799,17 +807,33 @@ def browser(headless=False, keep_for=None):
             if old is not None and not old["page"].is_closed():
                 page = old["page"]          # same tab, about to be re-navigated
         if page is None:
-            page = ctx.new_page()
+            # MEASURED 2026-12-13 17:06 (謡's turn, server.log): the browser this
+            # server was holding was already gone — every window of it closed —
+            # and new_page raised TargetClosedError. There was no way back: the
+            # server stayed alive holding a dead context, so EVERY command after
+            # that failed the same way until the 60 s idle timer retired it. A
+            # person closing the last window is enough to cause it, and that is
+            # not a reason to lose the turn. Re-launch into the same profile
+            # (its lock is free once the old browser is gone) and keep serving.
+            # Kept tabs do not survive a dead browser, so the register is
+            # cleared: a live session resumes as a fresh tab, not a stale ref.
+            try:
+                page = ctx.new_page()
+            except Exception:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+                ctx = _launch_ctx(_SERVE.get("pw"), bool(_SERVE.get("headless")))
+                _SERVE["ctx"], _SERVE["pages"] = ctx, {}
+                out("[serve] the browser was gone — relaunched it")
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
         if keep_for:
             _SERVE["pages"][keep_for] = {"page": page}
         return _NoStop(), _TabCtx(ctx, page, bool(keep_for)), page
     from playwright.sync_api import sync_playwright
     pw = sync_playwright().start()
-    os.makedirs(PROFILE, exist_ok=True)
-    ctx = pw.chromium.launch_persistent_context(
-        PROFILE, headless=headless, viewport={"width": 1400, "height": 950},
-        args=["--disable-blink-features=AutomationControlled"],
-    )
+    ctx = _launch_ctx(pw, headless)
     page = ctx.pages[0] if ctx.pages else ctx.new_page()
     return pw, ctx, page
 
@@ -2411,6 +2435,37 @@ def _usable_fn_boxes(page):
     return found
 
 
+def _page_pending_calls(page):
+    """The text around each box the page is still waiting on.
+
+    Written 2026-12-13 as an INSTRUMENT, not a fix. Four blank tails that day
+    (14:50, 16:08, 16:32, 17:31) all had the same shape: the Drive file froze
+    on `role=model text=0c` while the screen was holding a finished call —
+    つよ's 16:09 screenshot showed a `Bash` card with its arguments, and the
+    file never moved again. So the answer exists; only the save died, and the
+    way out is to read the call off the screen instead of waiting for Drive.
+    What is NOT known is the DOM shape of that card, so this does not guess a
+    selector: it walks up from the box and returns the widest text it finds,
+    for a person to read in the notice and in server.log. Once a real round
+    shows what comes back, the parsing can be written against that.
+    """
+    found = []
+    for b in _usable_fn_boxes(page):
+        best = ""
+        for up in range(1, 8):
+            try:
+                node = b.locator("xpath=" + "/".join([".."] * up))
+                t = (node.inner_text() or "").strip()
+            except Exception:
+                break
+            if len(t) > len(best):
+                best = t
+            if "{" in best and "}" in best and len(best) > 40:
+                break
+        found.append(best[:1500])
+    return found
+
+
 def _fn_send_button(page):
     """The button that submits a typed function response, or None.
 
@@ -2545,6 +2600,7 @@ def cmd_fnreply(args):
         started = False
         blank_since = None
         blank = False
+        page_calls = []
         pending = 0
         while time.time() < deadline:
             time.sleep(0.3)
@@ -2617,9 +2673,12 @@ def cmd_fnreply(args):
                         # So "blank" is not always an empty answer — sometimes
                         # the answer exists and only the save died. A waiting
                         # box is the one piece of that the engine can see.
-                        pending = len(_usable_fn_boxes(page))
+                        page_calls = _page_pending_calls(page)
+                        pending = len(page_calls)
                         out("[fnreply] the Drive file ended with an empty chunk; "
                             f"the page is waiting on {pending} function response(s)")
+                        for one in page_calls:
+                            out("[fnreply] screen holds: " + one.replace("\n", " ⏎ ")[:400])
                         fresh = cs[n_before:]
                         blank = True
                         break
@@ -2668,7 +2727,7 @@ def cmd_fnreply(args):
                              "chunksAfter": n_before + len(fresh),
                              "fresh": fresh, "attachFailed": [], "kept": True,
                              "mismatch": mismatch, "blank": blank,
-                             "pendingCalls": pending})
+                             "pendingCalls": pending, "pageCalls": page_calls})
         out(f"[ok] function response answered; chunks {n_before} -> {n_before + len(fresh)} "
             f"({time.time() - t_send:.1f}s after Send)")
     except Exception as e:
@@ -2721,7 +2780,9 @@ def cmd_serve(args):
                 pass
     pw, ctx, first = browser(headless=False)
     current = {"id": None}
-    _SERVE = {"ctx": ctx, "pages": {}, "log": None,
+    # `pw` and `headless` are here only so browser() can re-launch the context
+    # if the browser dies under us — see the TargetClosedError note there.
+    _SERVE = {"ctx": ctx, "pages": {}, "log": None, "pw": pw, "headless": bool(getattr(args, "headless", False)),
               "stop": lambda: bool(current["id"]) and os.path.exists(os.path.join(d, "stop_" + current["id"]))}
     info = os.path.join(d, "server.json")
     with open(info + ".tmp", "w", encoding="utf-8") as fh:

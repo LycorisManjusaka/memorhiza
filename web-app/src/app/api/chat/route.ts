@@ -7734,6 +7734,7 @@ export async function POST(req: Request) {
               // rebuilds from this house's own log, which has every result.
               let aiStudioBlankAnswer = false;
               let aiStudioPendingCalls = 0;
+              let aiStudioPageCalls: string[] = [];
               if (fnDecls.length && res.ok && keep) {
                 const declaredNames = new Set(fnDecls.map((d) => String((d as any)?.name || '')));
                 const fnRepeatGuard = makeRepeatGuard();
@@ -8006,6 +8007,7 @@ export async function POST(req: Request) {
                   if (back.blank) {
                     aiStudioBlankAnswer = true;
                     aiStudioPendingCalls = Number(back.pendingCalls || 0);
+                    aiStudioPageCalls = Array.isArray(back.pageCalls) ? back.pageCalls : [];
                   }
                   // Only the first result has to land — it is the only one the
                   // page records, and the rest are the "not run" lines this
@@ -8140,6 +8142,18 @@ export async function POST(req: Request) {
                 enqueue({ type: 'notice', content: noticeJa
                   ? `Google AI Studio は答えを返しませんでした: ${why}`
                   : `Google AI Studio returned no answer: ${why}` });
+                // The scrape, verbatim, for whoever is reading this notice.
+                // It is here to be LOOKED at once: the way out of this death
+                // is to take the call off the screen instead of waiting for a
+                // save that never comes, and nobody has seen the shape of that
+                // card yet. When a real sample has been read, this goes away
+                // and the parsing takes its place.
+                for (const one of aiStudioPageCalls) {
+                  if (!one.trim()) continue;
+                  enqueue({ type: 'notice', content: noticeJa
+                    ? `画面が持っていたもの（そのまま）: ${one}`
+                    : `What the screen was holding (verbatim): ${one}` });
+                }
               }
               // NO usage frame on purpose. This route is free while no API key
               // is selected, and the file carries only Google's count of the
