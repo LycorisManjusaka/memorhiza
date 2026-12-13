@@ -8112,8 +8112,8 @@ export async function POST(req: Request) {
               if (!res.ok || said || (!answer.visibleText && !answer.reasoningText)) {
                 const why = said || res.error || (aiStudioBlankAnswer
                   ? (noticeJa
-                    ? 'ページが空のまま答えを終えました（1回やり直しても同じ）。道具の結果は記録されています。'
-                    : 'the page ended the answer empty (same after one retry); the tool results were recorded')
+                    ? 'ページが空のまま答えを終えました。道具の結果は記録されていて、履歴に残っています。'
+                    : 'the page ended the answer empty; the tool results were recorded and are in the history')
                   : 'no answer and no error message');
                 console.warn(`[aistudio] empty turn — ${why}`);
                 enqueue({ type: 'notice', content: noticeJa

@@ -316,9 +316,12 @@ test('engine: a blank model chunk ends the wait instead of running it out', () =
   // It has to hold still first — a chunk can be visible before the rest syncs.
   assert.match(body, /blank_since/);
   assert.match(body, /time\.time\(\) - blank_since > 20/);
-  // Then Run once. No tool runs again: the results are already in the boxes.
-  assert.match(body, /pressing Run once \(no tool runs again\)/);
-  assert.match(body, /blank_retried/);
+  // NO retry: measured 2026-12-13 — on exactly this state the Run button is
+  // aria-disabled and the click times out, and the prompt box is empty, so
+  // there is nothing to re-ask with. Typing something in to force one would put
+  // words in the conversation that nobody said.
+  assert.match(body, /aria-disabled/);
+  assert.ok(!body.includes('rb.click('), 'pressing Run on a blank answer was measured not to work');
   // And the turn is told, so the notice can name a blank answer rather than
   // reporting that the instrument found nothing.
   assert.match(body, /"blank": blank/);

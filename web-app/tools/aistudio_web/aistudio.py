@@ -2528,7 +2528,6 @@ def cmd_fnreply(args):
         idle_since = None
         started = False
         blank_since = None
-        blank_retried = False
         blank = False
         while time.time() < deadline:
             time.sleep(0.3)
@@ -2564,38 +2563,33 @@ def cmd_fnreply(args):
                 # DID have the answer; the answer was blank.
                 #
                 # 20 s, not instant: a chunk can be visible before the rest of
-                # it syncs (the Drive hop was 10.6-11.7 s when measured on
-                # 2026-12-08), so a blank tail has to hold still before it
-                # counts as the answer.
+                # it syncs. Timed on 2026-12-13 with the same envelope and
+                # vessel — the page went quiet 2.7 s after Send, the blank chunk
+                # appeared at 9.7 s, and the Drive hop itself was 10.6-11.7 s
+                # when measured on 2026-12-08. So ~12 s is "generated but not
+                # yet readable", and 20 s of stillness is about twice that.
                 #
-                # Then Run once. Pressing Run re-asks the model with the
-                # function responses already in place — it does NOT re-run any
-                # tool, because the results are in the boxes on the page. Whether
-                # the second ask answers is UNMEASURED: it has never been seen to
-                # happen, since the condition itself was only found today.
+                # It is still only MOSTLY decidable: of four blanks seen (つよ's
+                # 14:46 and 14:50, and two retests), three stayed blank for
+                # minutes or hours and one filled in with a 52-char answer at an
+                # unknown moment. The shape `role=model text=0c` cannot tell the
+                # two apart; only time can.
+                #
+                # There is NO retry here, and that is a measurement, not a
+                # choice: the house pressed Run on exactly this state and the
+                # page would not take it — the Run button sits there with
+                # aria-disabled="true" and the click times out after 30 s. With
+                # the prompt box empty there is nothing to re-ask with. Writing
+                # something into it to force a re-ask would put words in the
+                # conversation that no one said. So this reports a blank answer
+                # and stops, in 20 s instead of 120.
                 if (tail.get("role") == "model" and not tail.get("isThought")
                         and not (tail.get("resolvedFunctionCall") or {}).get("functionCall")
                         and not str(tail.get("text") or "").strip()):
                     if blank_since is None:
                         blank_since = time.time()
                     elif time.time() - blank_since > 20:
-                        if not blank_retried:
-                            blank_retried = True
-                            blank_since = None
-                            rb = run_button(page)
-                            if rb is not None:
-                                out("[fnreply] the page left an empty answer — "
-                                    "pressing Run once (no tool runs again)")
-                                try:
-                                    rb.click(timeout=act_limit(args))
-                                    continue
-                                except Exception as e:
-                                    out(f"[fnreply] could not press Run: {e}")
-                            else:
-                                out("[fnreply] the page left an empty answer and "
-                                    "no Run button was found")
-                        out("[fnreply] the answer is an empty chunk"
-                            + (" after one retry" if blank_retried else ""))
+                        out("[fnreply] the page ended the answer with an empty chunk")
                         fresh = cs[n_before:]
                         blank = True
                         break

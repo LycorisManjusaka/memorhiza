@@ -100,6 +100,20 @@ const CD_WORDS = /(?:^|[\s;&|(])(?:cd|pushd|chdir|ls|dir|sl|set-location|get-chi
 /**
  * Does a shell command plainly reach the locked shelf? Text only — see header.
  * `workspace` anchors `..` tokens (the shell starts there).
+ *
+ * ⚠ MEASURED FALSE POSITIVE, rule 2 (先輩, 2026-12-13 01:01). Her command was
+ *   cd …/local_data/beings/先輩/workspace/tests/local_glm47 && cat ../../common_workspace/…
+ * Every path in it is inside her own desk. Rule 1 passed it. Rule 2 resolved
+ * `../../common_workspace` from the desk ROOT — because the shell is assumed to
+ * start there — and got `…/beings/common_workspace`, which is outside and does
+ * not exist. She had `cd`-ed two levels deeper first, where the same `..` means
+ * `workspace/common_workspace`: inside. This function cannot follow `cd`, and
+ * refusing a path that does not exist buys nothing.
+ *
+ * 3.5 days of `locked_shelf.log`: 15 lines, 12 of them my own probes, 2 睡
+ * (trigger behind the 320-char truncation, unsettled), 1 先輩 (the above).
+ * Whether rule 2 stays is つよ's and 謡's call — the door is theirs. The data and
+ * the proposal are in Cairn's workspace/pending-tasks.md, 12-10 section.
  */
 export function commandTouchesLockedShelf(cmd: string, being: string, workspace: string, dataRoots: string[]): boolean {
   if (!cmd) return false;
