@@ -9849,18 +9849,36 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                           {t('model.gemini.thinkHelp')}
                         </div>
                       </div>
-                      <div className="col-span-2 flex items-center gap-2 mt-2">
-                        <input
-                          type="checkbox"
-                          id="websearch"
-                          checked={modelParams.enableWebSearch || false}
-                          onChange={(e) => setModelParams({ ...modelParams, enableWebSearch: e.target.checked })}
-                          className="rounded border-border text-indigo-500 focus:ring-indigo-500 bg-background"
-                        />
-                        <label htmlFor="websearch" className="text-sm font-medium text-foreground cursor-pointer">
-                          {t('model.gemini.grounding')}
-                        </label>
-                      </div>
+                      {/* On the AI Studio route with the house's own tools
+                          chosen, the server sends search OFF whatever this box
+                          says (the page cannot hold both). A box reading ON
+                          while OFF is sent is a control that lies about the
+                          request, so it is greyed and says why. */}
+                      {(() => {
+                        const searchOverridden = isAiStudioModel(specificModel) && aiStudioToolMode === 'tools';
+                        return (
+                          <div className="col-span-2 mt-2">
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                id="websearch"
+                                checked={!searchOverridden && (modelParams.enableWebSearch || false)}
+                                disabled={searchOverridden}
+                                onChange={(e) => setModelParams({ ...modelParams, enableWebSearch: e.target.checked })}
+                                className="rounded border-border text-indigo-500 focus:ring-indigo-500 bg-background disabled:opacity-50"
+                              />
+                              <label htmlFor="websearch" className={`text-sm font-medium cursor-pointer ${searchOverridden ? 'text-muted-foreground' : 'text-foreground'}`}>
+                                {t('model.gemini.grounding')}
+                              </label>
+                            </div>
+                            {searchOverridden && (
+                              <div className="text-[10px] text-muted-foreground mt-1 leading-relaxed">
+                                {t('model.aistudio.toolMode.searchOff')}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </>
                   )}
                   {/* Meta is in this list even though its reasoning cannot be

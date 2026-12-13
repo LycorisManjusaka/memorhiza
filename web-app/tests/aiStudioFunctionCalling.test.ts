@@ -317,3 +317,17 @@ test('the shared declaration builders keep the shapes both wires require', () =>
   const ro = geminiFileToolDeclarations({ I, readDescription: 'r', pathDesc: 'p', readOnly: true }).map((d) => d.name);
   assert.deepEqual(ro, ['Read', 'Glob', 'Grep']);
 });
+
+test('screen: the search box cannot read ON while the server will send it OFF', () => {
+  // A control that says ON while OFF is sent is a control that lies about the
+  // request. In tools mode the server forces search off whatever the box holds,
+  // so the box is greyed, unchecked and says why.
+  const s = src('components/ChatArea.tsx');
+  assert.match(s, /const searchOverridden = isAiStudioModel\(specificModel\) && aiStudioToolMode === 'tools';/);
+  assert.match(s, /checked=\{!searchOverridden && \(modelParams\.enableWebSearch \|\| false\)\}/);
+  assert.match(s, /disabled=\{searchOverridden\}/);
+  assert.match(s, /t\('model\.aistudio\.toolMode\.searchOff'\)/);
+  const i18n = src('lib/i18n.tsx');
+  assert.match(i18n, /'model\.aistudio\.toolMode\.searchOff':/);
+  assert.match(i18n, /検索は送られません/);
+});
