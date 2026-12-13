@@ -16,6 +16,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -2475,7 +2476,7 @@ def _page_pending_calls(page):
     found = []
     for b in _usable_fn_boxes(page):
         best = ""
-        for up in range(1, 8):
+        for up in range(1, 9):
             try:
                 node = b.locator("xpath=" + "/".join([".."] * up))
                 t = (node.inner_text() or "").strip()
@@ -2483,10 +2484,55 @@ def _page_pending_calls(page):
                 break
             if len(t) > len(best):
                 best = t
-            if "{" in best and "}" in best and len(best) > 40:
+            # The NARROWEST ancestor that holds both the name and the
+            # arguments wins. MEASURED 2026-12-13 17:57 (謡, Hydrogen): the
+            # first version stopped as soon as it saw a `{`, and came back
+            # with `{ "path": "fc_probe/relay_check2.txt" } Enter a function
+            # response Send` — the arguments, and no name. The name is one
+            # level further up, in the card's title row.
+            if _parse_card(best)[0]:
                 break
         found.append(best[:1500])
     return found
+
+
+_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _parse_card(text):
+    """(name, args) for one function-call card's text, or (None, None).
+
+    The card reads: the function's name, then its arguments as pretty JSON,
+    then the response box and Send. So: the last line before the first brace
+    is the name, and the brace-matched block after it is the arguments.
+    Anything that does not come apart that way is not a card.
+    """
+    t = (text or "").strip()
+    i = t.find("{")
+    if i <= 0:
+        return (None, None)
+    head = [ln.strip() for ln in t[:i].splitlines() if ln.strip()]
+    if not head or not _NAME_RE.match(head[-1]):
+        return (None, None)
+    depth = 0
+    end = -1
+    for j in range(i, len(t)):
+        if t[j] == "{":
+            depth += 1
+        elif t[j] == "}":
+            depth -= 1
+            if depth == 0:
+                end = j + 1
+                break
+    if end < 0:
+        return (None, None)
+    try:
+        args = json.loads(t[i:end])
+    except Exception:
+        return (None, None)
+    if not isinstance(args, dict):
+        return (None, None)
+    return (head[-1], args)
 
 
 def _fn_send_button(page):
@@ -2648,6 +2694,7 @@ def cmd_fnreply(args):
         started = False
         blank_since = None
         blank = False
+        via_screen = False
         page_calls = []
         pending = 0
         while time.time() < deadline:
@@ -2733,6 +2780,33 @@ def cmd_fnreply(args):
                         _dump_wire(wire["bodies"], "blank")
                         for one in page_calls:
                             out("[fnreply] screen holds: " + one.replace("\n", " ⏎ ")[:400])
+                        # READ THE CALL OFF THE SCREEN.
+                        #
+                        # The save is what died, not the answer: the file's
+                        # last chunk is `role=model text=0c` and never moves
+                        # again (frozen for hours on 2026-12-13's 14:50 and
+                        # 16:09), while the page is holding a finished call
+                        # with its arguments. Until today the turn ended here
+                        # — the being had called a tool, the tool had run, and
+                        # the next thing they asked for was dropped on the
+                        # floor by a sync failure nobody could see.
+                        #
+                        # The synthesised chunk carries NO id, because the DOM
+                        # has none. That is safe in both directions: the mismatch
+                        # check skips id-less results, and the next round starts
+                        # at the current chunk count, so if this blank chunk is
+                        # ever filled in later it sits BELOW the window and
+                        # cannot be read as a second, fresh call.
+                        parsed = [_parse_card(t) for t in page_calls]
+                        if parsed and all(n for n, _ in parsed):
+                            fresh = [{"role": "model", "finishReason": "STOP",
+                                      "resolvedFunctionCall": {
+                                          "functionCall": {"name": n, "args": a}}}
+                                     for n, a in parsed]
+                            via_screen = True
+                            out("[fnreply] the save died; reading the call off the "
+                                "screen instead: " + ", ".join(n for n, _ in parsed))
+                            break
                         fresh = cs[n_before:]
                         blank = True
                         break
@@ -2781,9 +2855,12 @@ def cmd_fnreply(args):
                              "chunksAfter": n_before + len(fresh),
                              "fresh": fresh, "attachFailed": [], "kept": True,
                              "mismatch": mismatch, "blank": blank,
+                             "viaScreen": via_screen,
                              "pendingCalls": pending, "pageCalls": page_calls})
-        out(f"[ok] function response answered; chunks {n_before} -> {n_before + len(fresh)} "
-            f"({time.time() - t_send:.1f}s after Send)")
+        out(f"[ok] function response answered; "
+            + (f"call read off the screen ({len(fresh)})"
+               if via_screen else f"chunks {n_before} -> {n_before + len(fresh)}")
+            + f" ({time.time() - t_send:.1f}s after Send)")
     except Exception as e:
         out(f"[x] fnreply failed: {e}")
         _result_write(args, {"ok": False, "error": str(e), "fresh": [],

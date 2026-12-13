@@ -8009,6 +8009,15 @@ export async function POST(req: Request) {
                     aiStudioPendingCalls = Number(back.pendingCalls || 0);
                     aiStudioPageCalls = Array.isArray(back.pageCalls) ? back.pageCalls : [];
                   }
+                  if (back.viaScreen) {
+                    // Said out loud because the call this round continues on
+                    // came from the screen, not the file: the id is missing,
+                    // and the conversation Google keeps will not contain it.
+                    // Everything Memorhiza saves does.
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? '向こう側の保存が止まったので、次の呼び出しは画面から読み取って続けました。道具の結果はこのターンの履歴に残っています。'
+                      : 'The save on the far side stopped, so the next call was read off the screen and the round carried on. The tool results are in this turn\'s history.' });
+                  }
                   // Only the first result has to land — it is the only one the
                   // page records, and the rest are the "not run" lines this
                   // round deliberately filled the spare boxes with. Reporting

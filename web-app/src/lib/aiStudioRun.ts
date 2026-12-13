@@ -709,7 +709,7 @@ export async function replyAiStudioFunctions(opts: {
   results: readonly { name: string; id: string | null; text: string }[];
   timeoutSec?: number;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[] }> {
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; viaScreen?: boolean }> {
   if (!(await aiStudioServer(opts.dataDir))) {
     return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
   }
@@ -747,12 +747,15 @@ export async function replyAiStudioFunctions(opts: {
       // that happened. Non-zero means the screen holds an answer the save
       // never delivered — measured once, 2026-12-13 16:09.
       pendingCalls: Number.isFinite(parsed.pendingCalls) ? Number(parsed.pendingCalls) : 0,
-      // The text the engine scraped from around each waiting box. An
-      // INSTRUMENT, not a fix: nobody has seen the DOM of a function-call
-      // card yet, so this carries back whatever was there for a person to
-      // read, and the parsing gets written against a real sample instead of
-      // a guessed selector.
+      // The text the engine scraped from around each waiting box. Sampled
+      // first as an instrument on 2026-12-13 17:57, which is how the card's
+      // shape (name, then pretty-printed arguments) got measured instead of
+      // guessed; `viaScreen` below says that shape came apart cleanly.
       pageCalls: Array.isArray(parsed.pageCalls) ? parsed.pageCalls.map((s: unknown) => String(s)) : [],
+      // The save died and the call was read off the screen instead. `fresh`
+      // then holds a synthesised chunk with NO provider id — the DOM has
+      // none — and the round carries on as usual.
+      viaScreen: parsed.viaScreen === true,
       log,
     };
   } catch (e: any) {

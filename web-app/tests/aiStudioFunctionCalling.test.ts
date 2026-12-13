@@ -575,3 +575,41 @@ test('the admin notice does not claim the spare line reached the model', () => {
   assert.ok(!block.includes('and the being is told so'));
   assert.match(block, /whether it reached the model cannot be told from here/);
 });
+
+// ── a call read off the screen when the save died ──────────────────────────
+//
+// MEASURED 2026-12-13: three rounds in a row ended with the Drive file frozen
+// on `role=model text=0c` while the page held a finished call with its
+// arguments. The engine now parses that card and hands back a synthesised
+// chunk. These pin the shape that contract depends on.
+
+test('a screen-read call has no provider id, and the reader still takes it', () => {
+  const calls = readAiStudioFunctionCalls({
+    chunkedPrompt: {
+      chunks: [{
+        role: 'model',
+        finishReason: 'STOP',
+        resolvedFunctionCall: { functionCall: { name: 'Read', args: { path: 'a.txt' } } },
+      }],
+    },
+  }, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'Read');
+  assert.deepEqual(calls[0].args, { path: 'a.txt' });
+  // null, not undefined: the route's dedupe is `!c.id || !seen.has(c.id)`, so
+  // an id-less call is never swallowed as "already seen".
+  assert.equal(calls[0].id, null);
+});
+
+test('the engine walks past the arguments to the name, and says why', () => {
+  const py = readFileSync(new URL('../tools/aistudio_web/aistudio.py', import.meta.url), 'utf8');
+  // The first version stopped at the first `{` and came back with the
+  // arguments and no name. The name is one level further up.
+  assert.match(py, /if _parse_card\(best\)\[0\]:\s*\n\s*break/);
+  assert.ok(py.includes('the arguments, and no name'),
+    'the measurement that forced the change should stay next to it');
+  // No id is invented for a screen-read call: the mismatch check skips
+  // id-less results, and a made-up id would look like a provider id.
+  const blk = py.slice(py.indexOf('READ THE CALL OFF THE SCREEN'), py.indexOf('blank = True'));
+  assert.ok(!/"id"\s*:/.test(blk), 'a screen-read call must not carry an invented id');
+});
