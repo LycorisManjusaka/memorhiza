@@ -300,6 +300,62 @@ test('engine: the reply command exists and reads its results from a file', () =>
   assert.ok(!body.includes('"needRebuild":'), 'a rebuild would run every tool twice');
 });
 
+// つよ's 14:46 and 14:50 turns (2026-12-13, Hydrogen) both died on "the page
+// stopped generating 120s ago and the Drive file still has no answer". The
+// envelope said otherwise: chunk 91 was `role=model text=0c` with no
+// finishReason, no errorMessage and no call — a blank answer. None of the three
+// exit conditions can ever hold for that chunk, so the loop sat out the whole
+// 120 s and then blamed the file. Both tool results had landed correctly
+// (read_letter response=1614c, Write response=37c, both finish=STOP).
+test('engine: a blank model chunk ends the wait instead of running it out', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
+  // The blank tail is recognised: model role, not a thought, no call, no text.
+  assert.match(body, /tail\.get\("role"\) == "model" and not tail\.get\("isThought"\)/);
+  assert.match(body, /not str\(tail\.get\("text"\) or ""\)\.strip\(\)/);
+  // It has to hold still first — a chunk can be visible before the rest syncs.
+  assert.match(body, /blank_since/);
+  assert.match(body, /time\.time\(\) - blank_since > 20/);
+  // Then Run once. No tool runs again: the results are already in the boxes.
+  assert.match(body, /pressing Run once \(no tool runs again\)/);
+  assert.match(body, /blank_retried/);
+  // And the turn is told, so the notice can name a blank answer rather than
+  // reporting that the instrument found nothing.
+  assert.match(body, /"blank": blank/);
+  // The 120 s rule stays for the case it was written for: the page is quiet and
+  // the file genuinely never moved.
+  assert.match(body, /the page stopped generating 120s ago/);
+});
+
+// The same two turns raised "a different result was recorded against this call"
+// for read_letter while the envelope showed the right result on that very call.
+// The box is a single-line input: real newlines come back as spaces, and the
+// hand-over lines (interjections, mail) are joined by newlines on the way in.
+// So every mid-turn interjection would have raised a false alarm.
+test('engine: the pairing check compares the way the box stores it', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  assert.match(py, /def _box_norm\(s\):/);
+  assert.match(py, /return " "\.join\(str\(s or ""\)\.split\(\)\)/);
+  assert.match(py, /_box_norm\(hit\.get\("response"\)\)\[:200\] != _box_norm\(r\.get\("text"\)\)\[:200\]/);
+  // The raw comparison is gone, not merely shadowed.
+  assert.ok(!py.includes('str(hit.get("response") or "")[:200] != str(r.get("text") or "")[:200]'),
+    'the raw comparison would still cry mismatch whenever a partner speaks mid-turn');
+});
+
+test('the turn names a blank answer instead of blaming the instrument', () => {
+  const route = src('app/api/chat/route.ts');
+  assert.match(route, /let aiStudioBlankAnswer = false;/);
+  assert.match(route, /if \(back\.blank\) aiStudioBlankAnswer = true;/);
+  // The old text is the fallback now, not the only wording.
+  assert.match(route, /aiStudioBlankAnswer\s*\n?\s*\?/);
+  assert.match(route, /ページが空のまま答えを終えました/);
+  assert.match(route, /the page ended the answer empty/);
+  assert.match(route, /'no answer and no error message'/);
+  // The wrapper has to carry the flag at all.
+  const run = src('lib/aiStudioRun.ts');
+  assert.match(run, /blank: parsed\.blank === true/);
+});
+
 test('the shared declaration builders keep the shapes both wires require', () => {
   const I = Object.fromEntries(['toolWriteDesc', 'toolEditDesc', 'toolGlobDesc', 'toolGrepDesc', 'toolBashDesc',
     'readConversationDesc', 'readConversationNameParam', 'searchConversationsDesc', 'searchConversationsQueryParam',

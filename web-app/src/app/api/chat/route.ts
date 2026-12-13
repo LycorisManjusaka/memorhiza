@@ -7720,6 +7720,11 @@ export async function POST(req: Request) {
               // bytes — an image, a screenshot, a sound — can come back, so the
               // media branches collapse into one line that says so.
               let tabKept = res.ok && res.kept === true;
+              // The page answered a tool round with an empty chunk. Kept so the
+              // "no answer" notice below can name what happened instead of
+              // saying "no answer and no error message", which reads like the
+              // instrument failed when in fact the answer itself was blank.
+              let aiStudioBlankAnswer = false;
               if (fnDecls.length && res.ok && keep) {
                 const declaredNames = new Set(fnDecls.map((d) => String((d as any)?.name || '')));
                 const fnRepeatGuard = makeRepeatGuard();
@@ -7989,6 +7994,7 @@ export async function POST(req: Request) {
                     signal: turnAbort.signal,
                   });
                   for (const l of back.log) console.log(`[aistudio] ${l}`);
+                  if (back.blank) aiStudioBlankAnswer = true;
                   // Only the first result has to land — it is the only one the
                   // page records, and the rest are the "not run" lines this
                   // round deliberately filled the spare boxes with. Reporting
@@ -8104,7 +8110,11 @@ export async function POST(req: Request) {
                 .map((c) => (c && typeof c.errorMessage === 'string' ? c.errorMessage : ''))
                 .filter(Boolean).join(' / ');
               if (!res.ok || said || (!answer.visibleText && !answer.reasoningText)) {
-                const why = said || res.error || 'no answer and no error message';
+                const why = said || res.error || (aiStudioBlankAnswer
+                  ? (noticeJa
+                    ? 'ページが空のまま答えを終えました（1回やり直しても同じ）。道具の結果は記録されています。'
+                    : 'the page ended the answer empty (same after one retry); the tool results were recorded')
+                  : 'no answer and no error message');
                 console.warn(`[aistudio] empty turn — ${why}`);
                 enqueue({ type: 'notice', content: noticeJa
                   ? `Google AI Studio は答えを返しませんでした: ${why}`

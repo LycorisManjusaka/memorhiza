@@ -709,7 +709,7 @@ export async function replyAiStudioFunctions(opts: {
   results: readonly { name: string; id: string | null; text: string }[];
   timeoutSec?: number;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[] }> {
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean }> {
   if (!(await aiStudioServer(opts.dataDir))) {
     return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
   }
@@ -739,6 +739,10 @@ export async function replyAiStudioFunctions(opts: {
       fresh: Array.isArray(parsed.fresh) ? parsed.fresh : [],
       attachFailed: [],
       mismatch: Array.isArray(parsed.mismatch) ? parsed.mismatch : [],
+      // The page wrote a model chunk and stopped without text, finishReason or
+      // errorMessage. The engine waits 20 s, presses Run once, and reports this
+      // rather than sitting out the whole timeout (measured 2026-12-13).
+      blank: parsed.blank === true,
       log,
     };
   } catch (e: any) {

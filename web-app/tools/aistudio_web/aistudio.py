@@ -2013,6 +2013,20 @@ def _drop_kept(name):
             pass
 
 
+def _box_norm(s):
+    """Collapse whitespace the way the function-response box does.
+
+    That box is a single-line input: a real newline typed into it comes back
+    from the file as a space. Measured on つよ's 14:50 turn (2026-12-13), where
+    read_letter's result WAS recorded against its own call and the pairing check
+    still cried mismatch — the result itself matched, and the hand-over lines
+    appended under it (interjections, mail) are joined by newlines on the way in
+    and by spaces on the way out. Comparing raw strings made that a false alarm
+    every single time a partner spoke mid-turn.
+    """
+    return " ".join(str(s or "").split())
+
+
 def _page_running(page):
     try:
         rb = run_button(page)
@@ -2513,6 +2527,9 @@ def cmd_fnreply(args):
         fresh = None
         idle_since = None
         started = False
+        blank_since = None
+        blank_retried = False
+        blank = False
         while time.time() < deadline:
             time.sleep(0.3)
             if _stop_asked():
@@ -2537,6 +2554,55 @@ def cmd_fnreply(args):
                         or (rfc.get("functionCall") and not rfc.get("response"))):
                     fresh = cs[n_before:]
                     break
+                # An EMPTY model chunk: the page started a turn, wrote the
+                # placeholder, and stopped without text, finishReason or
+                # errorMessage. Measured twice on 2026-12-13 (つよ's 14:46 and
+                # 14:50 turns, Hydrogen, chunk 91: `role=model text=0c`, nothing
+                # else) — and because none of the three conditions above can
+                # ever hold for it, the old loop sat here for the full 120 s and
+                # then reported "the Drive file still has no answer". The file
+                # DID have the answer; the answer was blank.
+                #
+                # 20 s, not instant: a chunk can be visible before the rest of
+                # it syncs (the Drive hop was 10.6-11.7 s when measured on
+                # 2026-12-08), so a blank tail has to hold still before it
+                # counts as the answer.
+                #
+                # Then Run once. Pressing Run re-asks the model with the
+                # function responses already in place — it does NOT re-run any
+                # tool, because the results are in the boxes on the page. Whether
+                # the second ask answers is UNMEASURED: it has never been seen to
+                # happen, since the condition itself was only found today.
+                if (tail.get("role") == "model" and not tail.get("isThought")
+                        and not (tail.get("resolvedFunctionCall") or {}).get("functionCall")
+                        and not str(tail.get("text") or "").strip()):
+                    if blank_since is None:
+                        blank_since = time.time()
+                    elif time.time() - blank_since > 20:
+                        if not blank_retried:
+                            blank_retried = True
+                            blank_since = None
+                            rb = run_button(page)
+                            if rb is not None:
+                                out("[fnreply] the page left an empty answer — "
+                                    "pressing Run once (no tool runs again)")
+                                try:
+                                    rb.click(timeout=act_limit(args))
+                                    continue
+                                except Exception as e:
+                                    out(f"[fnreply] could not press Run: {e}")
+                            else:
+                                out("[fnreply] the page left an empty answer and "
+                                    "no Run button was found")
+                        out("[fnreply] the answer is an empty chunk"
+                            + (" after one retry" if blank_retried else ""))
+                        fresh = cs[n_before:]
+                        blank = True
+                        break
+                else:
+                    blank_since = None
+            else:
+                blank_since = None
             if running:
                 idle_since = None
             elif idle_since is None:
@@ -2567,7 +2633,7 @@ def cmd_fnreply(args):
             hit = next((a for a in answered if a["id"] == rid), None)
             if hit is None:
                 mismatch.append({"id": rid, "name": r.get("name"), "why": "no response recorded"})
-            elif str(hit.get("response") or "")[:200] != str(r.get("text") or "")[:200]:
+            elif _box_norm(hit.get("response"))[:200] != _box_norm(r.get("text"))[:200]:
                 mismatch.append({"id": rid, "name": r.get("name"),
                                  "why": "a different result was recorded against this call"})
         if mismatch:
@@ -2577,7 +2643,7 @@ def cmd_fnreply(args):
         _result_write(args, {"ok": True, "chunksBefore": n_before,
                              "chunksAfter": n_before + len(fresh),
                              "fresh": fresh, "attachFailed": [], "kept": True,
-                             "mismatch": mismatch})
+                             "mismatch": mismatch, "blank": blank})
         out(f"[ok] function response answered; chunks {n_before} -> {n_before + len(fresh)} "
             f"({time.time() - t_send:.1f}s after Send)")
     except Exception as e:
