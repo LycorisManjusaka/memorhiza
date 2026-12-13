@@ -2408,6 +2408,29 @@ def cmd_append(args):
             pass
 
 
+def _dump_wire(bodies, why):
+    """Write the round's raw GenerateContent bodies next to the profile.
+
+    Written 2026-12-13 to measure, not to keep: wire_answer() returns None for
+    anything it has not seen, and a function call is one of those things, so
+    the shape has to come off a real round before a parser can be written
+    against it. Named with the reason and the clock so two dumps never collide.
+    """
+    if not bodies:
+        return
+    try:
+        d = os.path.join(_state_dir(), "wire_dumps")
+        os.makedirs(d, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        for i, b in enumerate(bodies):
+            fp = os.path.join(d, f"{stamp}_{why}_{i}.json")
+            with open(fp, "wb") as fh:
+                fh.write(b if isinstance(b, (bytes, bytearray)) else str(b).encode("utf-8"))
+            out(f"[wire] raw body saved: {fp} ({len(b)} bytes)")
+    except Exception as e:
+        out(f"[wire] could not save the raw body: {e}")
+
+
 FN_BOX = '[aria-label="Enter a function response"]'
 
 
@@ -2546,8 +2569,33 @@ def cmd_fnreply(args):
         _drop_kept(name)
         return fail(f"the tab does not answer ({type(e).__name__})")
 
+    # The page's own GenerateContent responses for THIS round.
+    #
+    # MEASURED 2026-12-13 (謡's turns, Hydrogen): three rounds in a row ended
+    # with the Drive file frozen on `role=model text=0c` while the screen held
+    # a finished call with its arguments. The save died; the answer existed.
+    # cmd_append has read answers off this same wire since 2026-12-08 (1.4-3.0 s
+    # vs 9-12 s for the file), but --fnreply never listened at all — so the one
+    # round that dies had no second source. Bodies are kept raw here because
+    # wire_answer() does not know the shape of a function call yet; dumping
+    # them is how that shape gets measured instead of guessed.
+    wire = {"n": 0, "bodies": []}
+
+    def on_finished(r):
+        if WIRE_RPC not in (r.url or ""):
+            return
+        wire["n"] += 1
+        try:
+            resp = r.response()
+            if resp and resp.status == 200:
+                wire["bodies"].append(resp.body())
+        except Exception:
+            pass
+
     ok = False
     try:
+        if not getattr(args, "no_wire", False):
+            page.context.on("requestfinished", on_finished)
         # The previous turn may have been read off the wire; the file follows.
         await_n = ent.get("await_n")
         if await_n is not None:
@@ -2625,6 +2673,11 @@ def cmd_fnreply(args):
                 if (tail.get("finishReason") or tail.get("errorMessage")
                         or (rfc.get("functionCall") and not rfc.get("response"))):
                     fresh = cs[n_before:]
+                    # A round that DID reach the file, dumped for the same
+                    # reason: the shape of a call on the wire is easiest to
+                    # read next to the chunk it became.
+                    if rfc.get("functionCall"):
+                        _dump_wire(wire["bodies"], "call")
                     break
                 # An EMPTY model chunk: the page started a turn, wrote the
                 # placeholder, and stopped without text, finishReason or
@@ -2677,6 +2730,7 @@ def cmd_fnreply(args):
                         pending = len(page_calls)
                         out("[fnreply] the Drive file ended with an empty chunk; "
                             f"the page is waiting on {pending} function response(s)")
+                        _dump_wire(wire["bodies"], "blank")
                         for one in page_calls:
                             out("[fnreply] screen holds: " + one.replace("\n", " ⏎ ")[:400])
                         fresh = cs[n_before:]
@@ -2734,9 +2788,15 @@ def cmd_fnreply(args):
         out(f"[x] fnreply failed: {e}")
         _result_write(args, {"ok": False, "error": str(e), "fresh": [],
                              "attachFailed": [], "mismatch": []})
+        _dump_wire(wire["bodies"], "fail")
     finally:
         if not ok:
             _drop_kept(name)
+        # The listener never outlives the command (the context does).
+        try:
+            page.context.remove_listener("requestfinished", on_finished)
+        except Exception:
+            pass
 
 
 def cmd_end(args):
