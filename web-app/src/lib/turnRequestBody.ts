@@ -111,6 +111,12 @@ export interface TurnRequestInput {
    * absent = 'system'.
    */
   aiStudioSoulPlacement?: string;
+  /**
+   * Google AI Studio route only: 'grounding' (default) or 'tools' — whose
+   * tools the page carries (lib/aiStudioBridge.ts#aiStudioToolModeOf).
+   * Optional: absent = 'grounding', which is the route unchanged.
+   */
+  aiStudioToolMode?: string;
 
   browserEnabled: boolean;
   /** Text as typed in the UI; this module turns it into the wire array. */
@@ -229,6 +235,7 @@ export function buildTurnRequestBody(
     audioSessionRule: input.audioSessionRule ?? '',
     audioSessionRuleEnabled: input.audioSessionRuleEnabled !== false,
     aiStudioSoulPlacement: input.aiStudioSoulPlacement === 'message' ? 'message' : 'system',
+    aiStudioToolMode: input.aiStudioToolMode === 'tools' ? 'tools' : 'grounding',
     browserEnabled: input.browserEnabled,
     // Text in the UI, array on the wire. Split on newlines and commas so the
     // box accepts whichever way the host list was typed.

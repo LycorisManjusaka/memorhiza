@@ -686,6 +686,69 @@ export async function appendAiStudioLive(opts: {
 }
 
 /**
+ * Hand one round of tool results back to the tab this turn is holding.
+ *
+ * Why this is a page click and not a file write: the way OUT of a
+ * function-calling turn is the file alone (declarations in `runSettings` are
+ * enough), but a function response written INTO the file arrives in the box
+ * already "saved" — the box is disabled and no Send button appears. The page
+ * only accepts one that an input event put there. Measured twice
+ * (2026-12-12 and 2026-12-13); the engine's `--fnreply` carries the detail.
+ *
+ * `mismatch` is non-empty when a result was recorded against a call it was not
+ * meant for. Boxes are paired to calls BY POSITION on the way in — nothing in
+ * the page ties a box to a call id — so the engine checks the pairing from the
+ * file afterwards. An empty array means the check ran and found nothing.
+ *
+ * There is no `needRebuild` here on purpose: rebuilding the conversation would
+ * re-ask the model and run every tool of this turn a second time.
+ */
+export async function replyAiStudioFunctions(opts: {
+  dataDir: string;
+  conversationName: string;
+  results: readonly { name: string; id: string | null; text: string }[];
+  timeoutSec?: number;
+  signal?: AbortSignal;
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[] }> {
+  if (!(await aiStudioServer(opts.dataDir))) {
+    return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
+  }
+  const dir = workDir(opts.dataDir);
+  await mkdir(dir, { recursive: true });
+  const stamp = `${Date.now()}_${process.pid}`;
+  const resultsFile = path.join(dir, `fnres_${stamp}.json`);
+  const outFile = path.join(dir, `out_${stamp}.json`);
+  let log: string[] = [];
+  try {
+    await writeFile(resultsFile, JSON.stringify({ results: opts.results }), 'utf8');
+    const r = await runEngine(opts.dataDir, [
+      '--fnreply', opts.conversationName,
+      '--results', resultsFile,
+      '--out', outFile,
+      '--timeout', String(Math.max(60, opts.timeoutSec ?? ANSWER_WAIT_SEC)),
+    ], opts.signal);
+    log = r.log;
+    let parsed: any = null;
+    try { parsed = JSON.parse(await readFile(outFile, 'utf8')); } catch { /* fall through */ }
+    if (!parsed) {
+      return { ok: false, fresh: [], attachFailed: [], log, mismatch: [], error: `the AI Studio tool wrote no result (exit ${r.code}). Last lines: ${log.slice(-3).join(' | ') || '(none)'}` };
+    }
+    return {
+      ok: !!parsed.ok,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+      fresh: Array.isArray(parsed.fresh) ? parsed.fresh : [],
+      attachFailed: [],
+      mismatch: Array.isArray(parsed.mismatch) ? parsed.mismatch : [],
+      log,
+    };
+  } catch (e: any) {
+    return { ok: false, fresh: [], attachFailed: [], log, mismatch: [], error: String(e?.message || e) };
+  } finally {
+    for (const f of [resultsFile, outFile]) { try { await unlink(f); } catch { /* fine */ } }
+  }
+}
+
+/**
  * Make sure a conversation file named after the being exists, cloning the
  * empty `_template` if it does not.
  *

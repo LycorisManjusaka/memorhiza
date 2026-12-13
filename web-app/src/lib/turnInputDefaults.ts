@@ -138,6 +138,9 @@ export const SUPPLIED_BY_CALLER = [
   // AI Studio soul placement (2026-12-08): same shape — optional on the wire,
   // read from the log, clamped to 'system' when absent.
   'aiStudioSoulPlacement',
+  // AI Studio tool surface (2026-12-13): optional on the wire, read from the
+  // log, clamped to 'grounding' when absent.
+  'aiStudioToolMode',
 ] as const;
 
 export const TURN_INPUT_DEFAULTS: TurnInputDefaults = {

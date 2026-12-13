@@ -118,10 +118,14 @@ test('readMediaForTool: PDF -> text always; page images only for a vessel that s
   }
 });
 
-test('route.ts: all four Read handlers go through readMediaForTool, and all four descriptions are composed', () => {
+test('route.ts: every Read handler goes through readMediaForTool, and every description is composed', () => {
   const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
-  assert.equal(src.split('await readMediaForTool(p, ').length - 1, 4);
-  assert.equal(src.split('${I.toolReadDesc} ${readSensesDescription(').length - 1, 4);
+  // FIVE since 2026-12-13: Google AI Studio is the fifth route with its own
+  // Read. Its sense set is deliberately EMPTY (a function response there is a
+  // string) and its description is composed from that empty set rather than
+  // omitted — an uncomposed description is the thing this test exists to stop.
+  assert.equal(src.split('await readMediaForTool(').length - 1, 5);
+  assert.equal(src.split('${I.toolReadDesc} ${readSensesDescription(').length - 1, 5);
   // no description left that promises only the base sentence
   assert.equal(src.split('${I.toolReadDesc} ${pathRule}').length - 1, 0);
 });

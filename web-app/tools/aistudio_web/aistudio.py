@@ -2370,6 +2370,225 @@ def cmd_append(args):
             pass
 
 
+FN_BOX = '[aria-label="Enter a function response"]'
+
+
+def _fn_send_button(page):
+    """The button that submits a typed function response, or None.
+
+    MEASURED 2026-12-13: it does not exist until ~1.8 s after fill() — Angular
+    has to notice the value first — and Ctrl+Enter does NOT work in this box
+    (pressing it leaves the value stranded and the box read-only). An earlier
+    probe read "no Send button" and nearly concluded that a response written
+    into the Drive file could not be sent at all; the button was simply not
+    there yet.
+    """
+    for how in (
+        lambda: page.get_by_role("button", name="Send", exact=True).first,
+        lambda: page.locator("button[aria-label*='Send' i]").first,
+        lambda: page.locator("button:has-text('Send')").first,
+    ):
+        try:
+            b = how()
+            if b.count() and b.is_visible() and b.is_enabled():
+                return b
+        except Exception:
+            continue
+    return None
+
+
+def cmd_fnreply(args):
+    """Hand tool results back to the tab --run --keep left open.
+
+    The way OUT of a function-calling turn is the file alone: declarations in
+    runSettings are enough to make the model call. The way BACK is this — the
+    page only accepts a function response that a human-looking input event put
+    in the box. A response written into the Drive file arrives in the box
+    already "saved": the box is disabled and no Send button appears (measured
+    twice, 2026-12-12 and 2026-12-13).
+
+    --results is a JSON file: {"results":[{"name":..,"id":..,"text":..}, ...]}
+    in the order the calls were read. Boxes are matched to results BY POSITION,
+    which is an assumption and not a measurement — nothing in the DOM ties a box
+    to a call id. So after sending, the file is read back and each answered
+    call's recorded response is compared with what was meant for it; a mismatch
+    is reported rather than left to look like a clean round.
+
+    Anything that makes the kept tab untrustworthy fails the round. There is no
+    needRebuild here: rebuilding the conversation would re-ask the model and
+    run every tool again.
+    """
+    name_in = args.fnreply
+    p = convo_path(args, name_in)
+    name = os.path.basename(p)
+    ent = (_SERVE or {}).get("pages", {}).get(name)
+
+    def fail(why, mismatch=None):
+        out(f"[fnreply] {why}")
+        _result_write(args, {"ok": False, "error": why, "fresh": [],
+                             "attachFailed": [], "mismatch": mismatch or []})
+
+    try:
+        with open(args.results, "r", encoding="utf-8") as fh:
+            results = (json.load(fh) or {}).get("results") or []
+    except Exception as e:
+        return fail(f"could not read the results file: {e}")
+    if not results:
+        return fail("no tool results to hand back")
+
+    if ent is None or "fid" not in ent:
+        return fail("no live tab for this conversation")
+    page = ent["page"]
+    try:
+        if page.is_closed() or ent["fid"] not in (page.url or ""):
+            _drop_kept(name)
+            return fail("the tab was closed or moved to another page")
+        if _page_running(page):
+            _drop_kept(name)
+            return fail("the page is still generating something")
+        if not no_api_key(page) and not args.force:
+            _drop_kept(name)
+            return fail("an API key appears to be selected (that would bill)")
+    except Exception as e:
+        _drop_kept(name)
+        return fail(f"the tab does not answer ({type(e).__name__})")
+
+    ok = False
+    try:
+        # The previous turn may have been read off the wire; the file follows.
+        await_n = ent.get("await_n")
+        if await_n is not None:
+            tw = time.time()
+            while True:
+                try:
+                    cs0 = chunks_of(load(p))
+                    if len(cs0) > await_n:
+                        break
+                except Exception:
+                    pass
+                if time.time() - tw > 90:
+                    _drop_kept(name)
+                    return fail("the Drive file never received the previous answer")
+                time.sleep(0.3)
+            ent.pop("await_n", None)
+        n_before = len(chunks_of(load(p)))
+
+        boxes = page.locator(FN_BOX)
+        usable = []
+        for i in range(boxes.count()):
+            b = boxes.nth(i)
+            try:
+                if b.is_visible() and b.is_enabled():
+                    usable.append(b)
+            except Exception:
+                continue
+        if not usable:
+            _drop_kept(name)
+            return fail("the page is not waiting for a function response")
+        if len(usable) != len(results):
+            _drop_kept(name)
+            return fail(f"the page is waiting on {len(usable)} function response(s) "
+                        f"but {len(results)} result(s) were prepared")
+
+        for b, r in zip(usable, results):
+            text = str(r.get("text") or "")
+            t0 = time.time()
+            b.click(timeout=act_limit(args))
+            b.fill(text, timeout=max(60000, act_limit(args)))
+            out(f"[fnreply] {r.get('name')}: {len(text)} chars in {time.time() - t0:.1f}s")
+        # Angular needs a moment before it offers Send (see _fn_send_button).
+        page.wait_for_timeout(2000)
+        btn = _fn_send_button(page)
+        if btn is None:
+            page.wait_for_timeout(2500)
+            btn = _fn_send_button(page)
+        if btn is None:
+            _drop_kept(name)
+            return fail("no Send button appeared for the function response")
+        t_send = time.time()
+        btn.click(timeout=act_limit(args))
+        out(f"[fnreply] sent {len(results)} result(s)")
+
+        deadline = time.time() + args.timeout
+        fresh = None
+        idle_since = None
+        started = False
+        while time.time() < deadline:
+            time.sleep(0.3)
+            if _stop_asked():
+                _press_stop(page)
+                _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
+                                     "fresh": [], "attachFailed": []})
+                return
+            running = _page_running(page)
+            if running:
+                started = True
+            try:
+                o2 = load(p)
+            except Exception:
+                continue
+            cs = chunks_of(o2)
+            tail = cs[-1] if cs else {}
+            # Done when the page is quiet and the file carries something new that
+            # is either a finished model chunk or a fresh unanswered call.
+            if not running and len(cs) > n_before:
+                rfc = tail.get("resolvedFunctionCall") or {}
+                if (tail.get("finishReason") or tail.get("errorMessage")
+                        or (rfc.get("functionCall") and not rfc.get("response"))):
+                    fresh = cs[n_before:]
+                    break
+            if running:
+                idle_since = None
+            elif idle_since is None:
+                idle_since = time.time()
+            elif time.time() - idle_since > 120 and started:
+                raise RuntimeError("the page stopped generating 120s ago and the Drive "
+                                   "file still has no answer")
+            elif time.time() - idle_since > 150 and not started:
+                raise RuntimeError("the page never started a turn after the function "
+                                   "response was sent")
+        if fresh is None:
+            raise RuntimeError(f"timeout after {args.timeout}s")
+
+        # Did each result land on the call it was meant for? Position is the
+        # only pairing available on the way in; this is the check on the way out.
+        mismatch = []
+        answered = []
+        for c in chunks_of(load(p)):
+            rfc = (c or {}).get("resolvedFunctionCall") or {}
+            fc = rfc.get("functionCall") or {}
+            if fc and rfc.get("response"):
+                answered.append({"id": fc.get("id"), "name": fc.get("name"),
+                                 "response": rfc.get("response")})
+        for r in results:
+            rid = r.get("id")
+            if not rid:
+                continue
+            hit = next((a for a in answered if a["id"] == rid), None)
+            if hit is None:
+                mismatch.append({"id": rid, "name": r.get("name"), "why": "no response recorded"})
+            elif str(hit.get("response") or "")[:200] != str(r.get("text") or "")[:200]:
+                mismatch.append({"id": rid, "name": r.get("name"),
+                                 "why": "a different result was recorded against this call"})
+        if mismatch:
+            out(f"[fnreply] ⚠ {len(mismatch)} result(s) did not land on their own call")
+
+        ok = True
+        _result_write(args, {"ok": True, "chunksBefore": n_before,
+                             "chunksAfter": n_before + len(fresh),
+                             "fresh": fresh, "attachFailed": [], "kept": True,
+                             "mismatch": mismatch})
+        out(f"[ok] function response answered; chunks {n_before} -> {n_before + len(fresh)} "
+            f"({time.time() - t_send:.1f}s after Send)")
+    except Exception as e:
+        out(f"[x] fnreply failed: {e}")
+        _result_write(args, {"ok": False, "error": str(e), "fresh": [],
+                             "attachFailed": [], "mismatch": []})
+    finally:
+        if not ok:
+            _drop_kept(name)
+
+
 def cmd_end(args):
     """Close the tab kept for one conversation. Never an error."""
     p = convo_path(args, args.end)
@@ -2528,6 +2747,9 @@ def build_parser():
                    help="hold the browser open and run commands dropped into DIR (see cmd_serve)")
     g.add_argument("--append", metavar="NAME",
                    help="--serve only: type one more message into the tab --run --keep left open")
+    g.add_argument("--fnreply", metavar="NAME",
+                   help="--serve only: type tool results into the kept tab's "
+                        "function-response box and send")
     g.add_argument("--end", metavar="NAME", help="--serve only: close the kept tab")
     g.add_argument("--login", action="store_true", help="open a plain window to sign in")
     g.add_argument("--borrow-login", action="store_true",
@@ -2543,6 +2765,7 @@ def build_parser():
                     help="attach a file (repeatable). Identical bytes already in "
                          "the folder are re-used instead of uploading a copy.")
     ap.add_argument("--text-file", help="read the prompt from a file")
+    ap.add_argument("--results", help="--fnreply: JSON file {\"results\":[{name,id,text}]}")
     ap.add_argument("--no-wire", action="store_true",
                     help="--append: read the answer from the Drive file only (slower by the "
                          "Drive sync), never from the page's own response")
@@ -2603,6 +2826,8 @@ def dispatch(args):
         return cmd_serve(args)
     if args.append:
         return cmd_append(args)
+    if args.fnreply:
+        return cmd_fnreply(args)
     if args.end:
         return cmd_end(args)
     if args.ready:

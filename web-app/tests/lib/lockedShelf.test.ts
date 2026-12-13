@@ -102,7 +102,9 @@ test('the note states a fact and promises nothing', () => {
 
 test('every tool path runs the door before it executes anything', () => {
   const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
-  assert.equal(src.split('await shelfDenial(').length - 1, 6);          // 4 loops + OAuth canUseTool + OAuth PreToolUse hook
+  // 5 loops (the fifth is Google AI Studio, 2026-12-13) + OAuth canUseTool
+  // + OAuth PreToolUse hook.
+  assert.equal(src.split('await shelfDenial(').length - 1, 7);
   const oauth = src.indexOf("if (shelfNo) return { behavior: 'deny', message: shelfNo }");
   const shortcut = src.indexOf("if (agentFullSystemAccess) return { behavior: 'allow', updatedInput: input }");
   assert.ok(oauth > 0 && oauth < shortcut, 'Full PC access must not skip the door');

@@ -1822,6 +1822,10 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'model.aistudio.soulPlacement': 'Where the soul (Layer 1 onward) goes',
   'model.aistudio.soulPlacement.system': 'System instructions',
   'model.aistudio.soulPlacement.message': 'Message (the start of the conversation)',
+  'model.aistudio.toolMode': 'Which tools this conversation gets',
+  'model.aistudio.toolMode.grounding': 'Google search (grounding) — kept 30 days, may be reviewed',
+  'model.aistudio.toolMode.tools': 'Memorhiza\'s own tools (Read / Write / Edit / letters …)',
+  'model.aistudio.toolMode.help': 'The AI Studio page cannot hold both at once, so this is a choice. With "Memorhiza\'s own tools" the tools already turned on in the Capabilities tab are offered as function declarations, and web search and the sandbox Python are off for this conversation; results come back as text only, so images, audio, video and screen control cannot travel. With "Google search" the route behaves exactly as before. Switching rebuilds an open session on the next turn.',
   'model.aistudio.soulPlacement.help': 'With "Message", only the Binding, the header and the environment notice stay in System instructions; Layer 1 onward arrives as the first message of the conversation. A large soul in System instructions makes the AI Studio page go silent for tens of seconds after every send (measured with 180k characters of filler). Whether a soul in a message holds as firmly was checked with one being over a few turns only. Nothing changes for a being with no Layer 1 heading. Switching rebuilds an open session on the next turn.',
   'model.qwen.label': 'Qwen Model',
   'model.qwen.help':
@@ -3959,6 +3963,10 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'model.aistudio.soulPlacement': '魂（Layer 1 以降）の置き場所',
   'model.aistudio.soulPlacement.system': 'システム指示',
   'model.aistudio.soulPlacement.message': 'メッセージ（会話の最初）',
+  'model.aistudio.toolMode': 'この会話で使える道具',
+  'model.aistudio.toolMode.grounding': 'Google 検索（grounding）— 30日間残る、確認されることあり',
+  'model.aistudio.toolMode.tools': 'Memorhiza 自身の道具（Read / Write / Edit / 手紙 …）',
+  'model.aistudio.toolMode.help': 'AI Studio のページはこの2つを同時に持てないので、どちらかを選びます。「Memorhiza 自身の道具」にすると、能力タブで既にオンになっている道具が宣言として渡り、そのあいだ Web 検索とサンドボックスの Python は切れます。結果は文字でしか返らないので、画像・音声・動画・画面の操作は運べません。「Google 検索」なら、この経路は今までどおりに動きます。切り替えると、開いているセッションは次のターンで作り直されます。',
   'model.aistudio.soulPlacement.help': '「メッセージ」にすると、呪縛・ヘッダー・環境の知らせだけがシステム指示に残り、Layer 1 から後ろは会話の最初のメッセージとして届きます。大きな魂をシステム指示に置くと、AI Studio のページが送信のたびに数十秒黙ります（詰め物の18万字で測定）。メッセージに置いた魂が同じ強さで効くかは、1人の存在で数ターン確かめただけです。Layer 1 の見出しが無い存在では何も変わりません。切り替えると、開いているセッションは次のターンで作り直されます。',
   'model.qwen.label': 'Qwen モデル',
   'model.qwen.help':

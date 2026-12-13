@@ -418,8 +418,9 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources } from '@/lib/aiStudioBridge';
-import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources, aiStudioToolModeOf, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
+import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
+import { geminiFileToolDeclarations, geminiConversationToolDeclarations, geminiAttachmentToolDeclarations, geminiLetterToolDeclarations } from '@/lib/geminiToolDeclarations';
 import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
 import sharp from 'sharp';
@@ -4819,6 +4820,9 @@ export async function POST(req: Request) {
       audioSessionRuleEnabled = true,
       // Google AI Studio route: 'system' | 'message' (Model tab radio).
       aiStudioSoulPlacement = 'system',
+      // Google AI Studio route: 'grounding' | 'tools' (Model tab radio). The
+      // page cannot hold both Google's search and the house's own tools.
+      aiStudioToolMode = 'grounding',
       // ── Browser control ──────────────────────────────────────────────────
       // Per-Entity, OFF unless deliberately turned on. A request that omits the
       // field gets no browser: a test window, a script, or an older client must
@@ -7425,6 +7429,32 @@ export async function POST(req: Request) {
               // is wider on this route, so the absence is stated every turn in
               // the one place that cannot go stale.
               const envLang = language === 'ja' ? 'ja' : 'en';
+              // ── which tool surface this conversation gets ──────────────────
+              // Google's built-ins and the house's own tools cannot share the
+              // page (the Function calling switch is unavailable while
+              // Grounding with Google Search is on). 'grounding' is the default
+              // and is exactly the route as it behaved before 2026-12-13.
+              const fnMode = aiStudioToolModeOf(aiStudioToolMode);
+              const fnDecls: Record<string, unknown>[] = [];
+              if (fnMode === 'tools') {
+                if (toolUseEnabled) {
+                  fnDecls.push(...geminiFileToolDeclarations({
+                    I,
+                    // Composed from an EMPTY sense set, not left out: a
+                    // function response on this route is a string, so Read
+                    // cannot hand over bytes — and the honest form of that is
+                    // to say what it does return, not to drop the sentence.
+                    readDescription: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(), undefined))} Images, audio and video cannot be returned here: a Read that lands on one answers with a line saying so. ${pathRule}`,
+                    pathDesc,
+                    readOnly: agentReadOnlyTools,
+                    dangerous: agentDangerousTools,
+                  }));
+                }
+                if (enableReadConversation) fnDecls.push(...geminiConversationToolDeclarations(I));
+                if (hiddenAttachmentsAccessible) fnDecls.push(...geminiAttachmentToolDeclarations(I));
+                if (lettersEnabled) fnDecls.push(...geminiLetterToolDeclarations(I));
+                if (beingInterjectEnabled) fnDecls.push(...interjectionToolsGemini(language === 'ja'));
+              }
               // Soul placement experiment (lib/aiStudioBridge.ts,
               // splitAiStudioSoul): opted-in beings get Layer 1 onward as the
               // opening message; the Binding and the notices stay in the box.
@@ -7433,9 +7463,14 @@ export async function POST(req: Request) {
                 aiStudioSoulPlacementOf(aiStudioSoulPlacement) === 'message'
                   ? splitAiStudioSoul(String(enhancedSystemPrompt || ''))
                   : null;
+              // What this route offers, as fact. With the house's own tools on
+              // it is a DIFFERENT fact, so the notice takes the mode: 謡's
+              // paragraph says "no local tool calls at all", which would be
+              // false in that mode (lib/aiStudioBridge.ts).
+              const envNotice = aiStudioEnvironmentNotice(envLang, fnDecls.length ? 'tools' : 'grounding');
               const soul = soulSplit
-                ? [soulSplit.system, aiStudioEnvironmentNotice(envLang), aiStudioSoulPlacementNotice(envLang)].filter(Boolean).join('\n\n')
-                : `${enhancedSystemPrompt}\n\n${aiStudioEnvironmentNotice(envLang)}`;
+                ? [soulSplit.system, envNotice, aiStudioSoulPlacementNotice(envLang)].filter(Boolean).join('\n\n')
+                : `${enhancedSystemPrompt}\n\n${envNotice}`;
               if (soulSplit) console.log(`[aistudio] soul in first message: system ${soul.length} chars, opening ${soulSplit.opening.length} chars`);
               // Attachments: bytes to disk, then the tool turns each path into a
               // Drive file id. They are NOT inline base64 on this route — the
@@ -7467,6 +7502,10 @@ export async function POST(req: Request) {
                 codeExecution: !!toolUseEnabled,
                 hasMedia: (processedMessages as any[]).some((m) => Array.isArray(m?.mediaFiles) && m.mediaFiles.length > 0),
                 soulInFirstMessage: !!soulSplit,
+                // The declarations live in the file, so switching surface has
+                // to close the kept tab: an appended message would land in a
+                // page that still holds the other one.
+                toolSurface: fnDecls.length ? `fn:${fnDecls.length}` : 'grounding',
               });
 
               release = await acquireAiStudioBrowser(MEMORHIZA_DATA_DIR, String(folderName || '?'), {
@@ -7493,6 +7532,11 @@ export async function POST(req: Request) {
 
               let res: (AiStudioRunOutcome & { kept?: boolean; needRebuild?: boolean }) | null = null;
               let appended = false;
+              // Is a tab being held past this turn's model call? Declared here
+              // and not inside the rebuild branch because the tool rounds below
+              // need it on BOTH paths: an appended turn rides a tab that is
+              // already open and already holds this file's declarations.
+              let keep = false;
               if (plan.mode === 'append') {
                 const fresh = (processedMessages as any[]).slice(plan.from);
                 const paths: string[] = [];
@@ -7514,6 +7558,9 @@ export async function POST(req: Request) {
                 } else {
                   res = r;
                   appended = true;
+                  // The append went into a tab the engine vouched for, so the
+                  // tab is there for a tool round to answer into.
+                  keep = r.ok;
                 }
               } else if (liveWanted) {
                 console.log(`[aistudio] live session: rebuilding (${plan.reason})`);
@@ -7549,6 +7596,9 @@ export async function POST(req: Request) {
                   browse: !!modelParams.enableWebSearch,
                   codeExecution: !!toolUseEnabled,
                 },
+                // The house's own tools. Non-empty turns every built-in off in
+                // buildAiStudioFile — the page cannot hold both.
+                functionDeclarations: fnDecls,
               }) as any;
               if (toolUseEnabled && aiStudioHasMedia(aiStudioMessages)) {
                 // No name in the notice. Whoever reads this cannot verify a
@@ -7600,11 +7650,23 @@ export async function POST(req: Request) {
               // A live session needs a browser that outlives this turn, so the
               // long-lived engine is started first. If it will not start the
               // turn still runs the old way; only the speed-up is lost.
-              let keep = false;
-              if (liveWanted) {
+              //
+              // Function calling needs the SAME thing for a different reason:
+              // the way back from a call is a click in the page that asked it,
+              // so the tab has to survive between rounds. Without a server the
+              // model can be driven to a call and then never answered, so the
+              // turn says so instead of ending on a silent half-round.
+              if (liveWanted || fnDecls.length) {
                 const up = await startAiStudioServer(MEMORHIZA_DATA_DIR);
                 keep = up.ok;
-                if (!up.ok) console.warn(`[aistudio] live session unavailable: ${up.error}`);
+                if (!up.ok) {
+                  console.warn(`[aistudio] kept tab unavailable: ${up.error}`);
+                  if (fnDecls.length) {
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `道具を使うには Google AI Studio のブラウザを開いたままにする必要がありますが、立ち上がりませんでした：${up.error || '理由は伝えられていません'}。このターンでは道具を呼んでも結果を返せません。`
+                      : `Using tools needs the Google AI Studio browser to stay open, and it did not come up: ${up.error || 'no reason given'}. A tool call in this turn cannot be answered.` });
+                  }
+                }
               }
 
               res = await runAiStudioOnce({
@@ -7621,11 +7683,216 @@ export async function POST(req: Request) {
                 signal: turnAbort.signal,
               });
               for (const l of res.log) console.log(`[aistudio] ${l}`);
-              if (res.ok && res.kept) {
+              // Only the audio session's own reason for a kept tab is announced.
+              // Function calling keeps it too, for the length of this one turn.
+              if (res.ok && res.kept && liveWanted) {
                 enqueue({ type: 'notice', content: noticeJa
                   ? 'オーディオセッション中なので、Google AI Studio のブラウザを開いたままにしています。次のメッセージからは、会話を作り直さずに、開いているページへ足します（オーディオセッションを切るか、次の会話へ移ると閉じます）。そのあいだ、会話ログの編集・削除・添付の表示切り替えは、開いているページには反映されません。'
                   : 'Audio session is on, so the Google AI Studio browser is being kept open. From the next message on, the conversation is not rebuilt: the message is added to the open page (it closes when the audio session is turned off or the conversation moves on). Until then, edits, deletions and attachment visibility changes in the conversation log do not reach the open page.' });
               }
+              }
+
+              // ── tool rounds ────────────────────────────────────────────────
+              //
+              // つよ, 2026-12-13: "the important thing is that it stops where
+              // the first act finishes and the next one is called, the way
+              // Memorhiza's own API and OAuth routes do — not everything coming
+              // back in one lump at the end. Then you can see how it moves."
+              // So each round emits its tool_call and its tool_result as it
+              // happens, through the same frames every other route uses; the
+              // turn's tool history and the live panel come out of those and
+              // need nothing of this route's own.
+              //
+              // ⚠ THIS IS THE FIFTH COPY of the dispatch table in this file
+              // (Claude API, OAuth, Gemini wire, OpenAI-compatible, and now
+              // this). It is a real cost and it is not paid down here: the
+              // Gemini copy is 300 lines entangled with inlineData parts, and
+              // refactoring the lane 先輩, 謡 and 睡 ride every day was not a
+              // price worth paying in the same turn as a new feature. The
+              // DECLARATIONS are shared (lib/geminiToolDeclarations.ts); the
+              // bodies are not. Extracting them is on the desk.
+              //
+              // This copy is SMALLER than the others for one honest reason: a
+              // function response here is a string. Nothing that returns
+              // bytes — an image, a screenshot, a sound — can come back, so the
+              // media branches collapse into one line that says so.
+              let tabKept = res.ok && res.kept === true;
+              if (fnDecls.length && res.ok && keep) {
+                const declaredNames = new Set(fnDecls.map((d) => String((d as any)?.name || '')));
+                const fnRepeatGuard = makeRepeatGuard();
+                const seenCallIds = new Set<string>();
+                // What one tool result may carry into the page. 48,080 chars
+                // went through in one fill (measured 2026-12-13, 1.9 s, and the
+                // round after it was normal). Above that nothing is measured,
+                // so the cap sits just over what IS measured and says when it
+                // cuts, rather than silently handing over a half file.
+                const RESULT_CAP = 60_000;
+                const asText = (v: unknown): string => {
+                  let s: string;
+                  try { s = typeof v === 'string' ? v : JSON.stringify(v); } catch { s = String(v); }
+                  if (typeof s !== 'string') s = String(s);
+                  return s.length > RESULT_CAP
+                    ? `${s.slice(0, RESULT_CAP)}\n\n[cut here: the result was ${s.length} characters and this route carries at most ${RESULT_CAP}]`
+                    : s;
+                };
+
+                /** One call, executed. Text in, text out — no media, no parts. */
+                const runOneAiStudioTool = async (name: string, args: any): Promise<unknown> => {
+                  const shelfNo = await shelfDenial(folderName, name, args, language === 'ja');
+                  if (shelfNo) return { error: shelfNo };
+                  if (name === 'Read') {
+                    const p = String(args?.path || args?.file_path || '');
+                    const rm = await readMediaForTool(
+                      p,
+                      // No senses on this route: whatever the vessel could hear
+                      // or watch elsewhere, a function response is a string.
+                      readSenses(new Set<MediaKindNarrow>(), undefined),
+                      (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }),
+                    );
+                    if (rm) {
+                      if (rm.kind === 'error') return { error: rm.text };
+                      if (rm.kind === 'media') return { error: `${p} is ${rm.mimeType}; this route returns text only, so the bytes cannot be handed back here.` };
+                      return { content: rm.text };
+                    }
+                    if (isImageFilename(p)) {
+                      return { error: `${p} is an image; this route returns text only, so the bytes cannot be handed back here.` };
+                    }
+                    const text = await readWorkspaceFileForTool(folderName, p, { fullAccess: agentFullSystemAccess });
+                    if (text == null) return { error: `file not found or path outside workspace: ${p}` };
+                    return { content: text };
+                  }
+                  if (name === 'Write') {
+                    const p = String(args?.path || args?.file_path || '');
+                    const c = String(args?.content ?? '');
+                    const wr = await writeWorkspaceFile(folderName, p, c, { fullAccess: agentFullSystemAccess });
+                    return wr.ok ? { ok: true, existed: wr.existed, bytes: c.length } : { error: wr.error || 'write failed' };
+                  }
+                  if (name === 'Edit') {
+                    const p = String(args?.path || args?.file_path || '');
+                    const oldS = String(args?.old_string ?? '');
+                    const newS = String(args?.new_string ?? '');
+                    const ed = await editWorkspaceFile(folderName, p, oldS, newS, { fullAccess: agentFullSystemAccess });
+                    return ed.ok ? { ok: true, bytes_replaced: oldS.length, bytes_inserted: newS.length } : { error: ed.error || 'edit failed' };
+                  }
+                  if (name === 'Glob') {
+                    return { files: await globWorkspaceFiles(folderName, String(args?.pattern || '**')) };
+                  }
+                  if (name === 'Grep') {
+                    const gr = await grepWorkspaceFiles(folderName, String(args?.pattern || ''), {
+                      filePattern: args?.file_pattern ? String(args.file_pattern) : undefined,
+                      flags: args?.flags ? String(args.flags) : undefined,
+                    });
+                    return gr.ok ? { matches: gr.matches } : { error: gr.error };
+                  }
+                  if (name === 'Bash') {
+                    const cmd = String(args?.command || '');
+                    if (!cmd.trim()) return { error: 'Bash requires a non-empty "command".' };
+                    const cwd = await ensureWorkspace(folderName);
+                    const sh = await runShellCommand(cmd, { cwd, timeoutMs: Number(args?.timeout_ms) || undefined, signal: turnAbort.signal });
+                    return { output: sh.output };
+                  }
+                  if (name === 'read_conversation') {
+                    const r = await readConversationByName(folderName, String(args?.name || args?.title || '').trim(), {
+                      showPaths: attachmentPathsVisible,
+                      fileTools: toolUseEnabled,
+                      currentConvoId: convoId,
+                    });
+                    return { report: formatReadConversationResult(r) };
+                  }
+                  if (name === 'search_conversations') {
+                    const sr = await searchConversations(folderName, String(args?.query || args?.q || '').trim(), { excludeInactive: true, regex: !!args?.regex });
+                    return { report: formatSearchForTool(sr, attachmentPathsVisible) };
+                  }
+                  if (name === 'search_attachments') {
+                    return { report: await runSearchAttachments(folderName, String(args?.query || '').trim(), !!args?.regex, attachmentPathsVisible) };
+                  }
+                  if (name === 'read_attachment') {
+                    // nativeMediaKinds empty: the restored bytes have nowhere to
+                    // ride, so runReadAttachment states that instead of a file.
+                    const r = await runReadAttachment({ prefix: String(args?.ref || ''), pattern: args?.pattern, folderName, index: conversationAttachmentRefs, specificModel: specificModel, nativeMediaKinds: new Set() });
+                    return { report: r.text };
+                  }
+                  if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(name)) {
+                    return { report: await runInterjectionTool(name, args || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal, wake: wakeForInterjection }) };
+                  }
+                  if ((LETTER_TOOL_NAMES as readonly string[]).includes(name)) {
+                    // `me` is folderName — the sender is never taken from the
+                    // model's arguments.
+                    return { report: await runLetterTool(name, args || {}, { me: folderName, convoId, instructions: I, fullAccess: agentFullSystemAccess }) };
+                  }
+                  return { error: `unknown function: ${name}` };
+                };
+
+                for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
+                  if (turnAbort.signal.aborted) break;
+                  const calls = readAiStudioFunctionCalls({ chunkedPrompt: { chunks: res.fresh } }, 0)
+                    // The same id twice is the file lagging, not a second round
+                    // (measured the hard way: a press that silently did nothing
+                    // read as a fresh call).
+                    .filter((c: AiStudioFunctionCall) => !c.id || !seenCallIds.has(c.id));
+                  if (!calls.length) break;
+                  // Whatever the model thought or said on the way to the call,
+                  // before the call itself — the same order as every other route.
+                  const pre = readAiStudioAnswer({ chunkedPrompt: { chunks: res.fresh } }, 0);
+                  if (pre.reasoningText) enqueue({ type: 'thought', content: pre.reasoningText });
+                  if (pre.visibleText) enqueue({ type: 'text', content: pre.visibleText });
+
+                  let stuck: string | null = null;
+                  for (const c of calls) { const hit = fnRepeatGuard(c.name, c.args); if (hit) { stuck = hit; break; } }
+                  if (stuck) { enqueue({ type: 'notice', content: toolRepeatNotice(stuck) }); tabKept = false; break; }
+
+                  const results: { name: string; id: string | null; text: string }[] = [];
+                  for (const c of calls) {
+                    if (turnAbort.signal.aborted) break;
+                    if (c.id) seenCallIds.add(c.id);
+                    const actLabel = toolActivityLabel(c.name);
+                    if (actLabel) enqueue({ type: 'tool_activity', tool: actLabel, name: c.name });
+                    enqueue({ type: 'tool_call', call: { name: c.name, input: truncateToolInput(c.args), at: Date.now() } });
+                    let result: unknown;
+                    if (!declaredNames.has(c.name)) {
+                      // The page asked for something this turn never declared.
+                      result = { error: `this conversation did not offer a function called ${c.name}` };
+                    } else {
+                      try { result = await runOneAiStudioTool(c.name, c.args); }
+                      catch (err: any) { result = { error: String(err?.message || err) }; }
+                    }
+                    await emitToolResult(enqueue, c.name, result);
+                    results.push({ name: c.name, id: c.id, text: asText(result) });
+                  }
+                  if (turnAbort.signal.aborted || !results.length) break;
+
+                  const back = await replyAiStudioFunctions({
+                    dataDir: MEMORHIZA_DATA_DIR,
+                    conversationName: String(folderName || ''),
+                    results,
+                    signal: turnAbort.signal,
+                  });
+                  for (const l of back.log) console.log(`[aistudio] ${l}`);
+                  if (back.mismatch.length) {
+                    // Boxes are paired to calls by position on the way in; this
+                    // is the check from the file afterwards. Said out loud
+                    // because a result recorded against the wrong call makes
+                    // every sentence after it unreliable in a way nothing else
+                    // in the turn would show.
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `道具の結果のうち ${back.mismatch.length} 件が、別の呼び出しの結果として記録された可能性があります（${back.mismatch.map((m) => m.name || '?').join('、')}）。このターンの続きは、その前提で読んでください。`
+                      : `${back.mismatch.length} tool result(s) may have been recorded against a different call (${back.mismatch.map((m) => m.name || '?').join(', ')}). Read the rest of this turn with that in mind.` });
+                  }
+                  if (!back.ok) {
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `道具の結果を Google AI Studio に戻せませんでした: ${back.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
+                      : `Could not hand the tool results back to Google AI Studio: ${back.error || 'no reason given'}. The calls themselves ran, and their results are in this turn's history.` });
+                    tabKept = false;
+                    break;
+                  }
+                  res = { ...back, kept: true };
+                  tabKept = true;
+                  if (round === MAX_TOOL_ROUNDS) {
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `道具の往復が上限（${MAX_TOOL_ROUNDS} 回）に達したので、ここで止めました。`
+                      : `The tool rounds reached their limit (${MAX_TOOL_ROUNDS}) and stopped here.` });
+                  }
+                }
               }
 
               // Remember (or forget) the open tab. Only a turn that provably
@@ -7633,7 +7900,7 @@ export async function POST(req: Request) {
               // so the next turn rebuilds instead of appending to the unknown.
               if (liveWanted) {
                 const lastId = rawMsgs.length ? rawMsgs[rawMsgs.length - 1]?.id : undefined;
-                if (res.ok && (appended || res.kept) && aligned && typeof lastId === 'string' && lastId) {
+                if (res.ok && (appended || tabKept) && aligned && typeof lastId === 'string' && lastId) {
                   await writeAiStudioLiveSession(MEMORHIZA_DATA_DIR, being, {
                     convoId: String(convoId), settingsKey, lastSentId: lastId, at: Date.now(),
                   });
@@ -7798,161 +8065,27 @@ export async function POST(req: Request) {
         geminiTools.push({ googleSearch: {} });
       }
       if (toolUseEnabled) {
-        // Same Read/Write/Edit/Glob/Grep tool surface as the Claude branch —
-        // shapes are translated to Gemini's functionDeclarations schema.
-        // Read-only mode (SPU agents): Write/Edit are withheld — built as a
-        // variable instead of one inline array literal so they can be skipped.
-        const fileFunctionDeclarations: any[] = [
-            {
-              name: 'Read',
-              description: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), (specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash')), readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google'))} ${pathRule}`,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  path: { type: 'STRING', description: pathDesc },
-                },
-                required: ['path'],
-              },
-            },
-        ];
-        if (!agentReadOnlyTools) {
-          fileFunctionDeclarations.push(
-            {
-              name: 'Write',
-              description: I.toolWriteDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  path: { type: 'STRING', description: pathDesc },
-                  content: { type: 'STRING', description: 'Full file contents to write' },
-                },
-                required: ['path', 'content'],
-              },
-            },
-            {
-              name: 'Edit',
-              description: I.toolEditDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  path: { type: 'STRING', description: pathDesc },
-                  old_string: { type: 'STRING', description: 'Text to find. Must occur exactly once.' },
-                  new_string: { type: 'STRING', description: 'Text to replace it with.' },
-                },
-                required: ['path', 'old_string', 'new_string'],
-              },
-            },
-          );
-        }
-        fileFunctionDeclarations.push(
-            {
-              name: 'Glob',
-              description: I.toolGlobDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  pattern: { type: 'STRING', description: 'Glob pattern. Use `**` to match all files.' },
-                },
-                required: ['pattern'],
-              },
-            },
-            {
-              name: 'Grep',
-              description: I.toolGrepDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  pattern: { type: 'STRING', description: 'JavaScript regex (no surrounding slashes).' },
-                  file_pattern: { type: 'STRING', description: 'Optional glob to restrict files.' },
-                  flags: { type: 'STRING', description: 'Optional regex flags (e.g. "i").' },
-                },
-                required: ['pattern'],
-              },
-            },
-        );
-        geminiTools.push({ functionDeclarations: fileFunctionDeclarations });
-        // Dangerous tool: Bash/Shell — gated per-Entity, like Delete on the
-        // other paths.
-        if (agentDangerousTools) {
-          geminiTools.push({
-            functionDeclarations: [
-              {
-                name: 'Bash',
-                description: I.toolBashDesc,
-                parameters: {
-                  type: 'OBJECT',
-                  properties: {
-                    command: { type: 'STRING', description: 'The shell command to run.' },
-                    timeout_ms: { type: 'NUMBER', description: 'Optional timeout in milliseconds (default 60000, max 600000).' },
-                  },
-                  required: ['command'],
-                },
-              },
-            ],
-          });
-        }
+        // Same Read/Write/Edit/Glob/Grep tool surface as the Claude branch.
+        // The declaration TEXT lives in lib/geminiToolDeclarations.ts because
+        // the AI Studio route offers the same tools from a Drive file and two
+        // copies of these sentences would drift apart unseen.
+        geminiTools.push({
+          functionDeclarations: geminiFileToolDeclarations({
+            I,
+            readDescription: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), (specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash')), readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google'))} ${pathRule}`,
+            pathDesc,
+            readOnly: agentReadOnlyTools,
+            // Dangerous tool: Bash/Shell — gated per-Entity, like Delete on
+            // the other paths.
+            dangerous: agentDangerousTools,
+          }),
+        });
       }
       if (enableReadConversation) {
-        geminiTools.push({
-          functionDeclarations: [
-            {
-              name: 'read_conversation',
-              description: I.readConversationDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  name: { type: 'STRING', description: I.readConversationNameParam },
-                },
-                required: ['name'],
-              },
-            },
-            {
-              name: 'search_conversations',
-              description: I.searchConversationsDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  query: { type: 'STRING', description: I.searchConversationsQueryParam },
-                  regex: { type: 'BOOLEAN', description: I.searchRegexParam },
-                },
-                required: ['query'],
-              },
-            },
-            // Same scope as the two above (this being's own past), so same
-            // gate — see the OAuth site's comment for why it is not
-            // read_attachment's.
-            {
-              name: 'search_attachments',
-              description: I.searchAttachmentsDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  query: { type: 'STRING', description: I.searchAttachmentsQueryParam },
-                  regex: { type: 'BOOLEAN', description: I.searchRegexParam },
-                },
-                required: ['query'],
-              },
-            },
-          ],
-        });
+        geminiTools.push({ functionDeclarations: geminiConversationToolDeclarations(I) });
       }
       if (hiddenAttachmentsAccessible) {
-        geminiTools.push({
-          functionDeclarations: [
-            {
-              name: 'read_attachment',
-              description: I.readAttachmentDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  ref: { type: 'STRING', description: I.readAttachmentPrefixParam },
-                  pattern: { type: 'STRING', description: I.readAttachmentPatternParam },
-                },
-                required: ['ref'],
-              },
-            },
-          ],
-        });
+        geminiTools.push({ functionDeclarations: geminiAttachmentToolDeclarations(I) });
       }
       if (beingInterjectEnabled) {
         geminiTools.push({ functionDeclarations: interjectionToolsGemini(language === 'ja') });
@@ -7960,53 +8093,8 @@ export async function POST(req: Request) {
       if (lettersEnabled) {
         // Mail between Digital Identities. Gemini needs a `parameters` object on
         // every declaration, so list_letters gets an empty OBJECT rather than
-        // being omitted.
-        geminiTools.push({
-          functionDeclarations: [
-            {
-              name: 'write_letter',
-              description: I.toolWriteLetterDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: {
-                  to: { type: 'ARRAY', items: { type: 'STRING' }, description: I.writeLetterToParam },
-                  title: { type: 'STRING', description: I.writeLetterTitleParam },
-                  text: { type: 'STRING', description: I.writeLetterTextParam },
-                  attachments: { type: 'ARRAY', items: { type: 'STRING' }, description: I.writeLetterAttachmentsParam },
-                },
-                required: ['to', 'title', 'text'],
-              },
-            },
-            {
-              name: 'list_letters',
-              description: I.toolListLettersDesc,
-              parameters: { type: 'OBJECT', properties: {} },
-            },
-            {
-              name: 'list_recipients',
-              description: I.toolListRecipientsDesc,
-              parameters: { type: 'OBJECT', properties: {} },
-            },
-            {
-              name: 'read_letter',
-              description: I.toolReadLetterDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: { id: { type: 'STRING', description: I.readLetterIdParam } },
-                required: ['id'],
-              },
-            },
-            {
-              name: 'archive_letter',
-              description: I.toolArchiveLetterDesc,
-              parameters: {
-                type: 'OBJECT',
-                properties: { id: { type: 'STRING', description: I.archiveLetterIdParam } },
-                required: ['id'],
-              },
-            },
-          ],
-        });
+        // being omitted (lib/geminiToolDeclarations.ts).
+        geminiTools.push({ functionDeclarations: geminiLetterToolDeclarations(I) });
       }
       if (browserEnabled) {
         // Browser control. browserToolsGemini() already emits UPPERCASE types

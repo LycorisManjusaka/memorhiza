@@ -99,6 +99,14 @@ export function aiStudioSettingsKey(s: {
   hasMedia?: boolean;
   /** Where the layers ride. A change of placement is a different file. */
   soulInFirstMessage?: boolean;
+  /**
+   * Which tool surface the file carries: 'grounding', or `fn:<count>` when the
+   * house's own declarations are in `runSettings.functionDeclarations`. The
+   * declarations live in the FILE, so a page that was opened on one surface is
+   * still holding it; appending a message there would run the turn with the
+   * wrong tools (2026-12-13).
+   */
+  toolSurface?: string;
 }): string {
   return JSON.stringify([
     String(s.model || ''),
@@ -107,6 +115,7 @@ export function aiStudioSettingsKey(s: {
     !!s.search,
     !!s.codeExecution && !s.hasMedia,
     !!s.soulInFirstMessage,
+    String(s.toolSurface ?? 'grounding'),
   ]);
 }
 

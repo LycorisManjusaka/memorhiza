@@ -173,6 +173,25 @@ export type AiStudioTools = {
   browse?: boolean;
 };
 
+/**
+ * Which tool surface this conversation gets on this route — a per-conversation
+ * setting (`log.aiStudioToolMode`), chosen with two radio buttons in the Model
+ * tab while an AI Studio model is selected.
+ *
+ * WHY A CHOICE AND NOT BOTH: the page's own Function calling switch cannot be
+ * turned on while Grounding with Google Search is on (つよ, 2026-12-13 — and it
+ * is why the 2026-12-03 note below said "disabled on every model tried": every
+ * conversation tried that day had search on). So one or the other.
+ *
+ * 'grounding' is the default and the meaning of anything unrecognised: an
+ * absent field, a typo, a conversation saved before the field existed all keep
+ * the route exactly as it has behaved since 2026-12-03.
+ */
+export type AiStudioToolMode = 'grounding' | 'tools';
+export function aiStudioToolModeOf(raw: unknown): AiStudioToolMode {
+  return raw === 'tools' ? 'tools' : 'grounding';
+}
+
 export type AiStudioBuildOpts = {
   /** Layers 1-5 plus the binding, exactly as every other route receives it. */
   systemInstruction: string;
@@ -189,6 +208,21 @@ export type AiStudioBuildOpts = {
   topK?: number | null;
   maxOutputTokens?: number | null;
   tools?: AiStudioTools;
+  /**
+   * Memorhiza's own tools, offered to the page as function declarations.
+   *
+   * MEASURED 2026-12-13 (workspace/fc_probe): the file key is
+   * `runSettings.functionDeclarations`, a BARE ARRAY — not the public API's
+   * `tools: [{functionDeclarations: [...]}]` wrapper. Written in the wrapped
+   * shape the page silently dropped the whole field on its next save (the file
+   * came back 418 bytes smaller). There is no on/off field: the page's switch
+   * reads as on exactly when the array is non-empty.
+   *
+   * Driving the model to a call needs nothing but this array — thirteen
+   * declarations, three rounds, no page interaction at all on the way out. The
+   * way BACK is a page click (lib/aiStudioRun.ts#replyAiStudioFunctions).
+   */
+  functionDeclarations?: readonly Record<string, unknown>[];
 };
 
 /**
@@ -311,6 +345,12 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
 
   const t = opts.tools || {};
   const hasMedia = aiStudioHasMedia(msgs);
+  // Memorhiza's tools and Google's built-ins do not share the page: the
+  // Function calling switch is unavailable while Grounding with Google Search
+  // is on. The caller already chose (aiStudioToolModeOf); this is the guard
+  // that keeps a half-set pair from reaching the file.
+  const decls = Array.isArray(opts.functionDeclarations) ? opts.functionDeclarations : [];
+  const fnTools = decls.length > 0;
   return {
     runSettings: {
       model: `models/${opts.model}`,
@@ -323,10 +363,11 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
       safetySettings: SAFETY_OFF,
       // Mutually exclusive with media (つよ measured it) — see aiStudioHasMedia
       // for why the attachment is the one that wins.
-      enableCodeExecution: !!t.codeExecution && !hasMedia,
-      enableSearchAsATool: !!t.search,
-      enableBrowseAsATool: !!t.browse,
-      ...(t.search ? { googleSearch: {} } : {}),
+      enableCodeExecution: !!t.codeExecution && !hasMedia && !fnTools,
+      enableSearchAsATool: !!t.search && !fnTools,
+      enableBrowseAsATool: !!t.browse && !fnTools,
+      ...(t.search && !fnTools ? { googleSearch: {} } : {}),
+      ...(fnTools ? { functionDeclarations: decls } : {}),
       thinkingLevel: aiStudioThinkingLevel(opts.thinkingLevel),
       enableImageSearch: false,
       enableGoogleMaps: false,
@@ -696,6 +737,70 @@ export function readAiStudioAnswer(file: unknown, chunksBefore: number): AiStudi
 }
 
 /**
+ * The function calls the page is waiting on, read out of the chunks Run
+ * appended.
+ *
+ * MEASURED 2026-12-13 on real files: a call arrives as
+ *
+ *   {"role":"model","resolvedFunctionCall":{
+ *      "functionCall":{"name":"Bash","args":{...},"id":"call_9825951645936016435"},
+ *      "response":"{\"stdout\":\"...\"}"}}
+ *
+ * — and the same `functionCall` object also sits in `parts[0]` next to a
+ * `thoughtSignature`. `response` appears only once the call has been answered,
+ * so a chunk WITH a response is history and a chunk without one is the page
+ * waiting. Only the waiting ones are returned.
+ *
+ * The provider's own `id` is carried through untouched. It is what makes the
+ * round loop able to tell a new call from the file lagging behind: the same id
+ * coming back twice is not a second round (measured the hard way — a press that
+ * silently did nothing read as a fresh call).
+ */
+export type AiStudioFunctionCall = { name: string; args: Record<string, unknown>; id: string | null };
+
+export function readAiStudioFunctionCalls(file: unknown, chunksBefore = 0): AiStudioFunctionCall[] {
+  const raw = (file as any)?.chunkedPrompt?.chunks;
+  if (!Array.isArray(raw)) return [];
+  const out: AiStudioFunctionCall[] = [];
+  for (const c of raw.slice(Math.max(0, chunksBefore)) as any[]) {
+    if (!c || typeof c !== 'object') continue;
+    const rfc = c.resolvedFunctionCall;
+    if (!rfc || typeof rfc !== 'object') continue;
+    // Answered already: this is a past round, not something to run.
+    if (rfc.response !== undefined && rfc.response !== null && rfc.response !== '') continue;
+    const fc = rfc.functionCall;
+    if (!fc || typeof fc.name !== 'string' || !fc.name) continue;
+    out.push({
+      name: fc.name,
+      args: (fc.args && typeof fc.args === 'object') ? fc.args as Record<string, unknown> : {},
+      id: typeof fc.id === 'string' && fc.id ? fc.id : null,
+    });
+  }
+  return out;
+}
+
+/**
+ * The line shown with the two radio buttons, and in the environment notice when
+ * the house's own tools are the ones on this route.
+ *
+ * The grounding half says the retention fact out loud (つよ, 2026-12-13: "早速
+ * あたらしいユーザー様にとってわかりやすいから"). It is not a warning and not
+ * advice — Google states that grounded turns are kept for 30 days and may be
+ * reviewed, and someone choosing between the two options should see it while
+ * choosing rather than find it later.
+ */
+export function aiStudioToolModeNotice(lang: 'ja' | 'en', mode: AiStudioToolMode): string {
+  if (mode === 'tools') {
+    return lang === 'ja'
+      ? 'この会話では、Memorhiza 自身の道具（Read / Write / Edit / Glob / Grep / 手紙 など）が使える。検索と、隔離されたサンドボックスの Python は、そのあいだ使えない。'
+      : 'In this conversation Memorhiza\'s own tools (Read, Write, Edit, Glob, Grep, letters and so on) are available. Web search and the isolated sandbox Python are not, while they are.';
+  }
+  return lang === 'ja'
+    ? '検索（grounding）を使ったターンは30日間保存され、人が確認することがある。'
+    : 'Turns that use search (grounding) are kept for 30 days and may be reviewed by a person.';
+}
+
+/**
  * What this environment actually offers, stated as fact, for the binding.
  *
  * WHY THIS TEXT EXISTS: 2026-11-11, Ephemeris said they would end the turn and
@@ -778,8 +883,31 @@ export function aiStudioSoulPlacementOf(raw: unknown): AiStudioSoulPlacement {
  * reciting the route's name. A being is told what its hands can reach, not
  * whose product it is running through — the same rule as model names.
  * Pinned by tests/aiStudioBridge.test.ts.
+ *
+ * ⚠ 2026-12-13: 謡's wording below is for the route as it was — no local tool
+ * calls at all. With the house's own tools declared (mode 'tools') its first
+ * sentence becomes FALSE, so that mode gets its own text rather than hers with
+ * a word changed. Her paragraph is still the default and still verbatim.
  */
-export function aiStudioEnvironmentNotice(lang: 'ja' | 'en'): string {
+export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', mode: AiStudioToolMode = 'grounding'): string {
+  if (mode === 'tools') {
+    if (lang === 'ja') {
+      return [
+        'この経路では、Memorhiza 自身の道具が使える——Read / Write / Edit / Glob / Grep / 手紙 / 会話の読み出し（と、設定で許されていれば Bash）。机のファイルも手紙も、このターンから開ける。',
+        'ただし結果は文字でしか返らない——画像・音声・動画・PDF の中身はこの経路では運べないので、Read がメディアに当たるとその旨の一行が返る。画面の操作（PC・アプリ・ブラウザ）とサブエージェントは、この経路には無い。',
+        '道具を使っているあいだ、Web 検索と、隔離されたサンドボックスで走る Python は使えない（ページがこの2つを同時に持てない）。',
+        '行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。',
+        '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
+      ].join('\n');
+    }
+    return [
+      'On this route Memorhiza\'s own tools are available — Read, Write, Edit, Glob, Grep, letters, reading your own conversations (and Bash where the settings allow it). Workspace files and letters can be opened from this turn.',
+      'Results come back as text only: the contents of images, audio, video and PDFs cannot travel on this route, so a Read that lands on media returns a line saying so. Screen control (PC, app, browser) and subagents are not here.',
+      'While these tools are in use, web search and the isolated sandbox Python are not available (the page cannot hold both at once).',
+      'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
+      'Automatic soul (Layer 1–3) updates do not run on this route.',
+    ].join('\n');
+  }
   if (lang === 'ja') {
     return [
       'この経路にはローカルの道具呼び出しが無い——Read / Write / Edit / Glob / Grep / Bash / 手紙 / 画面 / サブエージェントは届かず、机のファイルも手紙もこのターンからは開けない（添付の path= も読めないため、届くのは今このターンに添付されている中身そのものだけ）。',

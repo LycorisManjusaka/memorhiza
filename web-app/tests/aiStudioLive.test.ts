@@ -125,9 +125,14 @@ test('the route only keeps a tab for an audio session, and forgets it on anythin
   // Off (or not an audio session) closes whatever is held for this being.
   assert.match(src, /else if \(!liveWanted\) \{[\s\S]{0,400}?await endAiStudioLive\(MEMORHIZA_DATA_DIR, being\);/);
   // A refused append falls through to the rebuild; it is never resent blind.
-  assert.match(src, /if \(r\.needRebuild\) \{[\s\S]{0,200}?\} else \{\s*res = r;/);
-  // Recorded only when the turn provably left a good tab behind.
-  assert.match(src, /if \(res\.ok && \(appended \|\| res\.kept\) && aligned && typeof lastId === 'string' && lastId\) \{\s*await writeAiStudioLiveSession\(/);
+  assert.match(src, /if \(r\.needRebuild\) \{[\s\S]{0,300}?\} else \{\s*res = r;/);
+  // Recorded only when the turn provably left a good tab behind. `tabKept`
+  // rather than `res.kept` since 2026-12-13: a tool round replaces `res` with
+  // the reply outcome, and a FAILED round has already closed the tab.
+  assert.match(src, /if \(res\.ok && \(appended \|\| tabKept\) && aligned && typeof lastId === 'string' && lastId\) \{\s*await writeAiStudioLiveSession\(/);
+  // The audio session is the only reason announced to the conversation; the
+  // tool rounds keep the tab for the length of one turn and say nothing.
+  assert.match(src, /if \(res\.ok && res\.kept && liveWanted\) \{/);
   assert.match(src, /\} else \{\s*await endAiStudioLive\(MEMORHIZA_DATA_DIR, being\);\s*\}/);
 });
 

@@ -187,9 +187,10 @@ test('all five provider paths define the tools behind the capability flag', () =
   assert.equal((route.match(/if \(beingInterjectEnabled\) \{/g) || []).length, 5);
 });
 
-test('all four hand-driven loops run the tools, with the turn\'s Stop signal', () => {
+test('every hand-driven loop runs the tools, with the turn\'s Stop signal', () => {
   const runs = route.match(/await runInterjectionTool\([^\n]*signal: turnAbort\.signal, wake: wakeForInterjection \}\)/g) || [];
-  assert.equal(runs.length, 4);
+  // FIVE since 2026-12-13: Google AI Studio drives its own tool rounds now.
+  assert.equal(runs.length, 5);
   // OAuth: the SDK drives the loop; the handler context carries the same signal.
   assert.match(route, /const biCtx = \{ me: folderName, ja: language === 'ja', signal: turnAbort\.signal, wake: wakeForInterjection \};/);
 });

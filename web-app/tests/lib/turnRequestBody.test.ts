@@ -116,6 +116,7 @@ const WIRE_KEYS = [
   'continueFromMessage', 'maxToolIterations', 'betrayalDefense',
   'audioSession', 'audioSessionRule', 'audioSessionRuleEnabled',
   'aiStudioSoulPlacement',
+  'aiStudioToolMode',
 ];
 
 describe('buildTurnRequestBody — the exact key set', () => {
