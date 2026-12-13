@@ -613,3 +613,16 @@ test('the engine walks past the arguments to the name, and says why', () => {
   const blk = py.slice(py.indexOf('READ THE CALL OFF THE SCREEN'), py.indexOf('blank = True'));
   assert.ok(!/"id"\s*:/.test(blk), 'a screen-read call must not carry an invented id');
 });
+
+test('the card name is not an icon ligature', () => {
+  const py = readFileSync(new URL('../tools/aistudio_web/aistudio.py', import.meta.url), 'utf8');
+  // MEASURED 2026-12-13 18:03: the card's head is
+  //   function / Read / download / content_copy / expand_less
+  // so "the last line before the brace" named the collapse icon, the round
+  // ran it, and the model got `unknown function: expand_less` back.
+  assert.match(py, /_ICONS = \{/);
+  assert.ok(py.includes('expand_less'), 'the icon that was mistaken for a name should stay listed');
+  assert.match(py, /if "function" in head:/);
+  assert.ok(py.includes('unknown function: expand_less'),
+    'the measurement that forced the rule should stay next to it');
+});

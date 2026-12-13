@@ -2498,6 +2498,11 @@ def _page_pending_calls(page):
 
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+# Material icon ligatures the card renders as their own words. Seen on
+# 2026-12-13; anything new simply falls through to the `function` rule above.
+_ICONS = {"function", "download", "content_copy", "expand_less", "expand_more",
+          "more_vert", "close", "edit", "refresh"}
+
 
 def _parse_card(text):
     """(name, args) for one function-call card's text, or (None, None).
@@ -2512,8 +2517,22 @@ def _parse_card(text):
     if i <= 0:
         return (None, None)
     head = [ln.strip() for ln in t[:i].splitlines() if ln.strip()]
-    if not head or not _NAME_RE.match(head[-1]):
+    # MEASURED 2026-12-13 18:03 (謡, Hydrogen) — the head is NOT just the name:
+    #   function / Read / download / content_copy / expand_less
+    # The first and last three are Material icon ligatures, rendered as their
+    # own words. "The last line before the brace" picked `expand_less`, the
+    # round ran it, and the model got `unknown function: expand_less` back.
+    # The name is the line right after the card's leading `function` icon.
+    name = None
+    if "function" in head:
+        k = head.index("function") + 1
+        if k < len(head):
+            name = head[k]
+    if name is None:
+        name = next((h for h in head if h not in _ICONS), None)
+    if not name or name in _ICONS or not _NAME_RE.match(name):
         return (None, None)
+    head = [name]
     depth = 0
     end = -1
     for j in range(i, len(t)):
