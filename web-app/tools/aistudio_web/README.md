@@ -59,7 +59,8 @@ them yourself; terms change.
 
 ## Limits
 
-- No function calling. Only Google's own search, URL reading and Python run.
+- Function calling works and is drivable from the file, but nothing here uses
+  it yet; see below. Google's own search, URL reading and Python run also work.
 - Code execution and attachments cannot be used in the same turn.
 - One browser, one page: turns queue.
 - A visible window is required. Headless loads everything and then fails the
@@ -128,3 +129,42 @@ Measured on a small conversation, one machine: 2-5 s per turn off the wire,
   takes longer than Drive, so this is normally zero.
 - `--no-wire` forces the file path.
 - Not changed: `--run` (the rebuild) still reads the file.
+
+## Function calling, measured 2026-12-13
+
+Asked by Tsuyo. The older note here said "no function calling"; that was
+wrong. It rests on a 2026-12-03 reading of the screen, where the switch looked
+disabled on three vessels. On a conversation with the three built-in tools off,
+the switch is live, and the whole round trip works.
+
+Nothing in Memorhiza uses any of this. The route's own description still says
+there are no local tool calls, and that stays true: these are declarations
+Memorhiza would have to execute itself.
+
+Where it lives in the file:
+
+```
+runSettings.functionDeclarations = [ {name, description, parameters}, ... ]
+```
+
+A plain array of declarations — NOT the API's `tools: [{functionDeclarations: ...}]`
+wrapper. Writing that wrapper (or a top-level `tools` key) is dropped silently
+by the page on its next save. There is no separate on/off field: the switch
+shows as on exactly when the array is present.
+
+Measured end to end, Gemini 4 Argon, free allowance, built-in tools off:
+
+| step | by | result |
+|---|---|---|
+| declarations written into the file, then `--run` | file only, no page work | model answered with a call |
+| the call comes back | file | `chunks[-1].resolvedFunctionCall.functionCall` = `{name, args, id}`, and the same under `parts[0]` with a `thoughtSignature` |
+| the result typed into the page's "Enter function response" box and sent | page | model gave the final answer using a value it could not know |
+| the result written into the file instead (`resolvedFunctionCall.response`, a string) | file | the page LOADS it into the box, but no Send button appears and Ctrl+Enter does not continue |
+
+So the outward half is fully drivable from the file; the return half is not,
+as of this measurement. Typing it into the box works, and the live-session
+code already types into the page. Not measured: whether touching the box makes
+Send appear, parallel calls, more than one declaration, other vessels.
+
+`--run` also refuses a turn whose last chunk is a function call ("pendingInputs
+is empty"); that check is ours, not the page's.
