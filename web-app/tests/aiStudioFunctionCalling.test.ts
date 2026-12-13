@@ -22,6 +22,7 @@ import {
 } from '../src/lib/geminiToolDeclarations';
 import { aiStudioSettingsKey } from '../src/lib/aiStudioLive';
 import { aiStudioMediaCarrier, type AiStudioCarryKind } from '../src/lib/aiStudioMediaHandoff';
+import { mergeAiStudioRoundResults } from '../src/lib/aiStudioRoundResults';
 import { turnInputFromLog } from '../src/lib/turnInputFromLog';
 import { buildTurnRequestBody } from '../src/lib/turnRequestBody';
 
@@ -534,23 +535,79 @@ test('the grounding label names both built-ins, and dates only what is dated', (
 // live in-house check had already done it for real — Write landed,
 // list_recipients did not, and the model asked for it again a round later.
 //
-// Running them all was therefore a hazard: every call executed, one answer
-// could land, and the model re-asked the unanswered one. A Write in second
-// position would have run twice for one request, with nothing in the turn to
-// show it.
-test('only the first call of a round runs; the rest are told they did not', () => {
+// The first shape ran only the first call and answered the rest with "not
+// run", on the reasoning that the model would ask again one at a time. It did
+// not: 2026-12-13 21:56, Навигатор's first turn on this route called Glob and
+// list_letters together, and the turn STOPPED on the "not run" line.
+//
+// So every call runs and the results are merged into the one response the page
+// keeps. A re-ask is now the unlikely path, not the designed one.
+test('every call of a round runs, and the results are merged into one response', () => {
   const r = src('app/api/chat/route.ts');
   const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
-  assert.match(block, /ONLY THE FIRST CALL OF A ROUND IS RUN/);
   assert.match(block, /for \(let ci = 0; ci < calls\.length; ci\+\+\)/);
-  // ci > 0 returns a line, and never reaches the executor.
-  const spare = block.slice(block.indexOf('if (ci > 0) {'), block.indexOf('const actLabel = toolActivityLabel'));
-  assert.ok(spare.length > 100);
-  assert.match(spare, /not run: this route can carry only one function response per round/);
-  assert.ok(!spare.includes('runOneAiStudioTool'), 'a spare call must not execute');
+  // No arm that skips the executor for a later call.
+  assert.ok(!block.includes('if (ci > 0) {'), 'later calls must not be skipped');
+  assert.ok(!block.includes('not run: this route can carry'), 'the "not run" line is gone');
+  assert.match(block, /mergeAiStudioRoundResults\(\{ results, cap: RESULT_CAP/);
+  // Spare boxes are still filled — the engine pairs by position and refuses a
+  // round whose counts differ — but with the pointer line, not a result.
+  assert.match(block, /for \(let i = 1; i < results\.length; i\+\+\) results\[i\]\.text = merge\.spare;/);
   // Seen either way: a re-ask arrives with a new provider id, so this only
   // stops a lagging file being read as a fresh round.
   assert.match(block, /if \(c\.id\) seenCallIds\.add\(c\.id\);/);
+});
+
+test('merging keeps the first result whole and names what did not fit', () => {
+  const two = mergeAiStudioRoundResults({
+    results: [{ name: 'Glob', text: '{"files":["a"]}' }, { name: 'list_letters', text: '{"letters":[]}' }],
+    cap: 60_000, ja: false,
+  });
+  assert.ok(two.first.startsWith('{"files":["a"]}'), 'the first result stays verbatim at the top');
+  assert.match(two.first, /2 calls arrived in this round\. All of them ran\./);
+  assert.match(two.first, /── list_letters ──\n\{"letters":\[\]\}/);
+  assert.match(two.spare, /carried in the first response/);
+
+  // A single call is untouched — no headline, no merge.
+  const one = mergeAiStudioRoundResults({ results: [{ name: 'Read', text: 'hello' }], cap: 60_000, ja: false });
+  assert.equal(one.first, 'hello');
+
+  // Under a tight cap the headline and the "did not fit" list are what
+  // survive: a model that never learns a second call ran is the failure this
+  // whole merge exists to prevent.
+  const tight = mergeAiStudioRoundResults({
+    results: [{ name: 'Read', text: 'x'.repeat(900) }, { name: 'Bash', text: 'y'.repeat(900) }],
+    cap: 1_000, ja: false,
+  });
+  assert.ok(tight.first.startsWith('x'.repeat(200)), 'the first result still leads');
+  assert.match(tight.first, /All of them ran/);
+  assert.match(tight.first, /── did not fit ──\nBash\./);
+  assert.ok(!tight.first.includes('y'.repeat(50)), 'a result that does not fit is not half-pasted');
+  assert.ok(tight.first.length <= 1_000, 'the cap holds');
+
+  // Japanese says the same thing.
+  const ja = mergeAiStudioRoundResults({
+    results: [{ name: 'Glob', text: 'a' }, { name: 'Read', text: 'b' }],
+    cap: 60_000, ja: true,
+  });
+  assert.match(ja.first, /どれも実行したうえで/);
+});
+
+test('on a media hand-over the merged results ride the carrier message', () => {
+  // Shape (C) sends no function response at all, so results[0] goes nowhere —
+  // the same loss a partner's interjection would have had there.
+  const carrier = aiStudioMediaCarrier({
+    path: 'camera/Idle.jpg', kind: 'image', ja: false,
+    boundaryParts: ['[PARTNER] hi'], toolResults: '{"ok":true}\n\n── Bash ──\n33',
+  });
+  assert.ok(carrier.indexOf('[PARTNER] hi') < carrier.indexOf('The tool results of this round'),
+    "a partner's words come before the tool output");
+  assert.match(carrier, /── Bash ──\n33/);
+  // Without the field nothing is added.
+  assert.ok(!aiStudioMediaCarrier({ path: 'a.png', ja: false }).includes('tool results of this round'));
+
+  const r = src('app/api/chat/route.ts');
+  assert.match(r, /toolResults: roundHadManyCalls \? results\[0\]\.text : ''/);
 });
 
 test('the boundary note rides the one box the page actually records', () => {
@@ -576,14 +633,15 @@ test('the mismatch notice is about the box that must land, and says which accide
     'the old wording named the wrong accident');
 });
 
-test('the admin notice does not claim the spare line reached the model', () => {
+test('the admin notice claims only what the box the page keeps can carry', () => {
   const r = src('app/api/chat/route.ts');
   const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
-  // Measured: the page records NO response for the spare boxes, so "the being
-  // is told so" is a claim this route cannot support. What IS true is that the
-  // line is in the saved history.
+  // The merged results ride results[0], which IS recorded (measured), so
+  // "handed back together" is supportable. What the notice must never do is
+  // make a claim about the spare boxes, whose contents the page discards.
+  assert.match(block, /All of them ran, and because this route carries only one function response per round/);
   assert.ok(!block.includes('and the being is told so'));
-  assert.match(block, /whether it reached the model cannot be told from here/);
+  assert.ok(!block.includes('the rest were not run'), 'the old claim is gone with the old shape');
 });
 
 // ── a call read off the screen when the save died ──────────────────────────

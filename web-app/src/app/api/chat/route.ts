@@ -420,6 +420,7 @@ import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources, aiStudioToolModeOf, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
+import { mergeAiStudioRoundResults } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { geminiFileToolDeclarations, geminiConversationToolDeclarations, geminiAttachmentToolDeclarations, geminiLetterToolDeclarations } from '@/lib/geminiToolDeclarations';
 import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
@@ -7981,49 +7982,26 @@ export async function POST(req: Request) {
                   for (const c of calls) { const hit = fnRepeatGuard(c.name, c.args); if (hit) { stuck = hit; break; } }
                   if (stuck) { enqueue({ type: 'notice', content: toolRepeatNotice(stuck) }); tabKept = false; break; }
 
-                  // ⚠ ONLY THE FIRST CALL OF A ROUND IS RUN. The page takes at
-                  // most ONE function response per Send.
+                  // ⚠ THE PAGE RECORDS ONLY ONE FUNCTION RESPONSE PER SEND —
+                  // so every call of a round runs, and the results are merged
+                  // into that one response. See src/lib/aiStudioRoundResults.ts
+                  // for the measurement, the hazard this traded away, and the
+                  // field failure (Навигатор, 2026-12-13 21:56, Glob +
+                  // list_letters: the second got "not run" and the turn simply
+                  // stopped) that made the trade worth making.
                   //
-                  // MEASURED 2026-12-13 (workspace/fc_probe/pair_probe.py): two
-                  // declared functions, the model called both in one round, the
-                  // page offered two usable boxes, both were filled (27 and 545
-                  // chars) and Send was pressed once — and the file came back
-                  // with a response recorded for the FIRST call only. The
-                  // second had none at all.
-                  //
-                  // The same thing had already happened for real: in the live
-                  // in-house check, Write and list_recipients arrived 6 ms
-                  // apart, Write's answer landed, list_recipients' did not, the
-                  // engine's own check said so, and the model asked for
-                  // list_recipients again a round later.
-                  //
-                  // That is why running them all was a HAZARD, not just waste.
-                  // Every call ran, only one answer could land, and the model
-                  // re-asked the unanswered one — so a Write in second position
-                  // would execute TWICE for one request. Nothing in the turn
-                  // would show it.
-                  //
-                  // So: run the first, and tell the others honestly that they
-                  // were not run. Their boxes still have to be filled — the
-                  // engine refuses a round whose box count and result count
-                  // differ — but what goes in them is a line, not a result, and
-                  // the model asks again one at a time. Marked seen either way:
-                  // a re-ask arrives with a NEW provider id, so this only stops
-                  // a lagging file from being read as a fresh round.
+                  // The spare boxes still have to be filled — the engine
+                  // refuses a round whose box count and result count differ,
+                  // since its pairing is by position — but what goes in them is
+                  // discarded by the page, so it is a line pointing at the
+                  // first response, not a result. Marked seen either way: a
+                  // re-ask arrives with a NEW provider id, so this only stops a
+                  // lagging file from being read as a fresh round.
                   const results: { name: string; id: string | null; text: string }[] = [];
                   for (let ci = 0; ci < calls.length; ci++) {
                     const c = calls[ci];
                     if (turnAbort.signal.aborted) break;
                     if (c.id) seenCallIds.add(c.id);
-                    if (ci > 0) {
-                      // Logged, because the model really did ask. The result
-                      // says what Memorhiza did about it, which was nothing.
-                      enqueue({ type: 'tool_call', call: { name: c.name, input: truncateToolInput(c.args), at: Date.now() } });
-                      const notRun = { error: 'not run: this route can carry only one function response per round, so only the first call of a round is executed. Ask for this one on its own and it will run.' };
-                      await emitToolResult(enqueue, c.name, notRun);
-                      results.push({ name: c.name, id: c.id, text: asText(notRun) });
-                      continue;
-                    }
                     const actLabel = toolActivityLabel(c.name);
                     if (actLabel) enqueue({ type: 'tool_activity', tool: actLabel, name: c.name });
                     enqueue({ type: 'tool_call', call: { name: c.name, input: truncateToolInput(c.args), at: Date.now() } });
@@ -8038,16 +8016,19 @@ export async function POST(req: Request) {
                     await emitToolResult(enqueue, c.name, result);
                     results.push({ name: c.name, id: c.id, text: asText(result) });
                   }
-                  if (calls.length > 1) {
-                    // NOT "the being is told so". The page records no response
-                    // for the spare boxes, so whether the line reaches the
-                    // model cannot be told from here — only that it is in this
-                    // turn's saved history, where the next turn reads it.
-                    enqueue({ type: 'notice', content: noticeJa
-                      ? `このラウンドでは ${calls.length} 件の呼び出しが同時に来ました。この経路は1ラウンドに1件しか結果を戻せないので、最初の1件（${calls[0].name}）だけを実行し、残りは実行していません。「実行していない」の一行はこのターンの履歴に残りますが、それがモデルに届いたかはここからは分かりません。モデルはたいてい残りをもう一度呼びます。`
-                      : `${calls.length} calls arrived in one round. This route can carry only one function response per round, so only the first (${calls[0].name}) was executed; the rest were not run. The line saying so is in this turn's history, but whether it reached the model cannot be told from here. The model usually asks for the rest again.` });
-                  }
                   if (turnAbort.signal.aborted || !results.length) break;
+                  // Every result reaches the model through the one response the
+                  // page keeps. The spare boxes are filled with a line that
+                  // points at it, because the page throws their contents away.
+                  const roundHadManyCalls = results.length > 1;
+                  if (roundHadManyCalls) {
+                    const merge = mergeAiStudioRoundResults({ results, cap: RESULT_CAP, ja: noticeJa });
+                    results[0].text = merge.first;
+                    for (let i = 1; i < results.length; i++) results[i].text = merge.spare;
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `このラウンドでは ${results.length} 件の呼び出しが同時に来ました。この経路は1ラウンドに1件しか結果を戻せないので、どれも実行したうえで、結果をひとつにまとめて渡しました（${results.map((r) => r.name).join('、')}）。`
+                      : `${results.length} calls arrived in one round. All of them ran, and because this route carries only one function response per round, their results were merged into one and handed back together (${results.map((r) => r.name).join(', ')}).` });
+                  }
 
                   // ── the partner, another being, or mail, at this boundary ──
                   //
@@ -8156,6 +8137,10 @@ export async function POST(req: Request) {
                     const carrier = aiStudioMediaCarrier({
                       path: carryNow.path, kind: carryNow.kind, text: carryNow.text,
                       files: carryNow.files.length, ja: noticeJa, boundaryParts,
+                      // Only when the round had more than one call: with a
+                      // single one the head above already says where its bytes
+                      // went, and repeating its result here would say it twice.
+                      toolResults: roundHadManyCalls ? results[0].text : '',
                     });
                     const { staged, cleanup } = await stageAiStudioMedia(
                       MEMORHIZA_DATA_DIR,
@@ -8221,8 +8206,8 @@ export async function POST(req: Request) {
                       : 'The save on the far side stopped, so the next call was read off the screen and the round carried on. The tool results are in this turn\'s history.' });
                   }
                   // Only the first result has to land — it is the only one the
-                  // page records, and the rest are the "not run" lines this
-                  // round deliberately filled the spare boxes with. Reporting
+                  // page records, and the spare boxes were deliberately filled
+                  // with a line pointing at it, not with a result. Reporting
                   // those as mismatches would raise an alarm about a state the
                   // notice above already explains, every single time.
                   //

@@ -60,6 +60,13 @@ export function aiStudioMediaCarrier(opts: {
   files?: number;
   ja: boolean;
   boundaryParts?: readonly string[];
+  /**
+   * The round's tool results, when there was more than one call. On shape (C)
+   * no function response is sent, so the merged result that the other calls
+   * were folded into would reach nobody. The same loss as results[0], and for
+   * the same reason: this hand-over does not use that box at all.
+   */
+  toolResults?: string;
 }): string {
   const kind = opts.kind || 'image';
   const n = Math.max(1, opts.files || 1);
@@ -69,9 +76,14 @@ export function aiStudioMediaCarrier(opts: {
     : `[MEMORHIZA] Read was called for ${opts.path}, which is ${NOUN_EN[kind]}. A tool result on this route is text, so the bytes cannot ride inside one. ${many ? `Its ${n} page images are` : 'The file is'} attached to this message instead.`;
   const body = typeof opts.text === 'string' && opts.text.trim() ? [opts.text.trim()] : [];
   const parts = (opts.boundaryParts || []).filter((p) => typeof p === 'string' && p.trim());
+  const tools = typeof opts.toolResults === 'string' && opts.toolResults.trim()
+    ? [(opts.ja
+      ? '[MEMORHIZA] このラウンドの道具の結果です。'
+      : "[MEMORHIZA] The tool results of this round.") + `\n\n${opts.toolResults.trim()}`]
+    : [];
   // A partner's words go BEFORE a PDF's page text, not after. The text of 40
   // pages runs to tens of thousands of characters, and an interjection placed
   // behind it is buried even though it is technically present — the same loss
   // as putting it in results[0], just slower to notice.
-  return [head, ...parts, ...body].join('\n\n');
+  return [head, ...parts, ...tools, ...body].join('\n\n');
 }

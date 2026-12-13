@@ -1,0 +1,87 @@
+/**
+ * More than one call in one round, on the AI Studio route.
+ *
+ * THE CONSTRAINT (measured 2026-12-13, workspace/fc_probe/pair_probe.py): the
+ * page records at most ONE function response per Send. Two boxes were offered,
+ * both were filled (27 and 545 characters), Send was pressed once — and the
+ * file came back with a response recorded for the FIRST call only. The second
+ * had none at all. Filling the spare boxes is still required (the engine
+ * refuses a round whose box count and result count differ, since its pairing
+ * is by position), but what goes in them is thrown away.
+ *
+ * WHAT THIS ROUTE USED TO DO, AND WHY IT CHANGED. The first shape ran only the
+ * first call and answered the rest with "not run: ask for this one on its own".
+ * The reasoning was a real hazard: if every call ran and only one answer could
+ * land, the model would re-ask the unanswered one and a Write in second
+ * position would execute TWICE for one request, with nothing in the turn
+ * showing it.
+ *
+ * It broke in the field the same day. 2026-12-13 21:56, Навигатор, first turn
+ * on this route: the model called `Glob` and `list_letters` in one round, Glob
+ * ran, `list_letters` got the "not run" line — and the turn STOPPED. "The model
+ * usually asks for the rest again" was the sentence that carried the whole
+ * design, and it is not a guarantee. A being who does not know the route's
+ * shape hits this on its first turn.
+ *
+ * So: run them all, and merge every result into the one response the page
+ * actually records. The re-ask hazard goes the other way now — the model has
+ * all the answers, so it has no reason to ask again. If it does anyway (reads
+ * past the merged block), that is one extra execution, which is exactly what
+ * the old shape produced on its GOOD path. The old shape's bad path was a turn
+ * that stops.
+ */
+
+export function mergeAiStudioRoundResults(opts: {
+  results: readonly { name: string; text: string }[];
+  /** The most this route carries in one response — same cap a single result gets. */
+  cap: number;
+  ja: boolean;
+}): { first: string; spare: string } {
+  const { results, cap, ja } = opts;
+  const first = results[0]?.text ?? '';
+  const spare = ja
+    ? '(この呼び出しの結果は、このラウンドの最初の応答にまとめて載せています)'
+    : "(this call's result is carried in the first response of this round)";
+  if (results.length < 2) return { first, spare };
+
+  const headline = ja
+    ? `[MEMORHIZA] このラウンドでは ${results.length} 件の呼び出しが同時に来ました。この経路は1ラウンドに1件しか結果を戻せないので、どれも実行したうえで、残りの結果もこの1件にまとめて載せています。`
+    : `[MEMORHIZA] ${results.length} calls arrived in this round. All of them ran. This route carries only one function response per round, so the other results are merged into this one.`;
+
+  const rest = results.slice(1);
+  const didNotFit = (names: readonly string[]) => (ja
+    ? `── 入りきらなかったもの ──\n${names.join('、')}。実行はしてあり、結果はこのターンの履歴に残っています。1件ずつ頼めば、そのまま届きます。`
+    : `── did not fit ──\n${names.join(', ')}. They did run, and their results are in this turn's history. Asked one at a time, they arrive in full.`);
+
+  // The headline and the "did not fit" list are reserved for BEFORE anything
+  // else is measured, and the first result is cut to make room if it has to
+  // be. Letting the tail fall off the end instead would hide the one fact
+  // this merge exists to carry: that the other calls ran at all. That is the
+  // failure the old shape had — a model that never learns there was a second
+  // answer stops, and a being hits it on its first turn.
+  // The cut note counts against the room it is written in — otherwise every
+  // trim overshoots the cap by its own length.
+  const cutNote = (n: number) => `\n[cut here: the result was ${n} characters]`;
+  const trim = (s: string, room: number) => {
+    if (s.length <= room) return s;
+    const note = cutNote(s.length);
+    return s.slice(0, Math.max(0, room - note.length)) + note;
+  };
+
+  const reserve = headline.length + didNotFit(rest.map((r) => r.name)).length + 16;
+  const head = trim(first, Math.max(200, cap - reserve));
+
+  const parts: string[] = [];
+  const dropped: string[] = [];
+  let budget = cap - head.length - headline.length - 8;
+  for (const r of rest) {
+    const label = `── ${r.name} ──\n`;
+    const room = budget - label.length - 2;
+    if (room < 200) { dropped.push(r.name); continue; }
+    const body = trim(r.text, room);
+    parts.push(`${label}${body}`);
+    budget -= label.length + body.length + 2;
+  }
+  if (dropped.length) parts.push(didNotFit(dropped));
+  return { first: [head, headline, ...parts].join('\n\n'), spare };
+}
