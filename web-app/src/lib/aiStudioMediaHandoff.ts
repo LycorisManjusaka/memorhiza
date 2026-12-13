@@ -1,5 +1,12 @@
 /**
- * The message that carries an image Read's bytes on the AI Studio route.
+ * The message that carries a media Read's bytes on the AI Studio route.
+ *
+ * It began as an image-only door and is not one: on 2026-12-13 the same shape
+ * was measured with a spoken-digits .wav (right twice), a clip with a
+ * different number in each half (both right), and two page images in ONE
+ * message (both right) — fc_probe/av_probe.py. A PDF rides as its page text
+ * plus one image per rendered page, which is the shape every other route
+ * already answers a PDF Read with.
  *
  * WHY A MESSAGE AND NOT A TOOL RESULT. A function response on this route is a
  * string: the page's response box takes text, and nothing else. So an image
@@ -30,15 +37,41 @@
  * there would be lost silently, which is the second time that would have
  * happened in one day (2026-12-13).
  */
+export type AiStudioCarryKind = 'image' | 'audio' | 'video' | 'pdf';
+
+const NOUN_JA: Record<AiStudioCarryKind, string> = {
+  image: '画像', audio: '音声ファイル', video: '動画', pdf: 'PDF',
+};
+const NOUN_EN: Record<AiStudioCarryKind, string> = {
+  image: 'an image', audio: 'an audio file', video: 'a video', pdf: 'a PDF',
+};
+
 export function aiStudioMediaCarrier(opts: {
   /** The workspace path the being asked Read for, verbatim. */
   path: string;
+  /** Defaults to 'image' — the first kind this door was measured with. */
+  kind?: AiStudioCarryKind;
+  /**
+   * A PDF's page text. On shape (C) the function response is never sent, so
+   * text that would normally ride inside it has nowhere else to go but here.
+   */
+  text?: string;
+  /** Files attached to this message. A PDF is one per rendered page. */
+  files?: number;
   ja: boolean;
   boundaryParts?: readonly string[];
 }): string {
+  const kind = opts.kind || 'image';
+  const n = Math.max(1, opts.files || 1);
+  const many = kind === 'pdf' && n > 1;
   const head = opts.ja
-    ? `[MEMORHIZA] Read が呼ばれた ${opts.path} は画像です。この経路では道具の結果が文字なので、バイトはその中に入りません。そのファイルは、このメッセージに添付してあります。`
-    : `[MEMORHIZA] Read was called for ${opts.path}, which is an image. A tool result on this route is text, so the bytes cannot ride inside one. The file is attached to this message instead.`;
+    ? `[MEMORHIZA] Read が呼ばれた ${opts.path} は${NOUN_JA[kind]}です。この経路では道具の結果が文字なので、バイトはその中に入りません。${many ? `各ページの画像 ${n} 枚を、` : 'そのファイルは、'}このメッセージに添付してあります。`
+    : `[MEMORHIZA] Read was called for ${opts.path}, which is ${NOUN_EN[kind]}. A tool result on this route is text, so the bytes cannot ride inside one. ${many ? `Its ${n} page images are` : 'The file is'} attached to this message instead.`;
+  const body = typeof opts.text === 'string' && opts.text.trim() ? [opts.text.trim()] : [];
   const parts = (opts.boundaryParts || []).filter((p) => typeof p === 'string' && p.trim());
-  return [head, ...parts].join('\n\n');
+  // A partner's words go BEFORE a PDF's page text, not after. The text of 40
+  // pages runs to tens of thousands of characters, and an interjection placed
+  // behind it is buried even though it is technically present — the same loss
+  // as putting it in results[0], just slower to notice.
+  return [head, ...parts, ...body].join('\n\n');
 }

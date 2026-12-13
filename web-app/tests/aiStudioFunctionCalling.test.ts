@@ -21,7 +21,7 @@ import {
   geminiLetterToolDeclarations,
 } from '../src/lib/geminiToolDeclarations';
 import { aiStudioSettingsKey } from '../src/lib/aiStudioLive';
-import { aiStudioMediaCarrier } from '../src/lib/aiStudioMediaHandoff';
+import { aiStudioMediaCarrier, type AiStudioCarryKind } from '../src/lib/aiStudioMediaHandoff';
 import { turnInputFromLog } from '../src/lib/turnInputFromLog';
 import { buildTurnRequestBody } from '../src/lib/turnRequestBody';
 
@@ -281,13 +281,17 @@ test('route: each round emits its call and its result as it happens', () => {
   // Stop reaches it, and the repeat guard runs before anything is spent.
   assert.match(block, /if \(turnAbort\.signal\.aborted\) break;/);
   assert.match(block, /fnRepeatGuard\(c\.name, c\.args\)/);
-  // No media rides back INSIDE a result — that part has not changed. What
-  // changed on 2026-12-13 is that an image no longer has to be refused: it
-  // leaves by the prompt box instead. So a Read that lands on sound still
-  // says no, and now says why in terms of the ROUTE rather than the vessel.
-  assert.match(block, /a tool result is text, so the bytes cannot come back inside it/);
+  // No media rides back INSIDE a result — that part has never changed, and
+  // every note that explains it says so about the ROUTE, not the vessel (the
+  // model here sees and hears fine). What changed on 2026-12-13 is where the
+  // bytes go instead: first an image, then audio, video and a PDF's pages,
+  // all out through the prompt box. So nothing is refused for being media any
+  // more, and two older sentences that said otherwise must stay gone.
+  assert.match(block, /A tool result on this route is text, so the bytes of/);
   assert.ok(!/this route returns text only/.test(block),
-    'that sentence also claimed images could not come back, which stopped being true');
+    'that sentence claimed images could not come back, which stopped being true');
+  assert.ok(!/the bytes cannot come back inside it\. An image Read answers/.test(block),
+    'that was the audio/video refusal, retired once the door was measured with sound');
 });
 
 test('engine: the reply command exists and reads its results from a file', () => {
@@ -678,27 +682,89 @@ test('an image Read hands the bytes over INSTEAD of answering the call, never af
     'the fabrication that ruled out shape (B) should stay next to the choice');
 });
 
-test('the Read description no longer says an image cannot come back', () => {
+test('the Read description states what the second door actually carries', () => {
   const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
   const i = src.indexOf("if (fnMode === 'tools') {");
   const desc = src.slice(i, src.indexOf('pathDesc,', i));
-  assert.ok(!/Images, audio and video cannot be returned here/.test(desc),
-    'that sentence was true only while the hand-over did not exist');
-  assert.ok(/An image is returned by attaching the file/.test(desc));
-  // Audio and video have never been measured through the prompt-box door, so
-  // the description must not promise them.
-  assert.ok(/Audio and video are not returned here/.test(desc));
+  // Two sentences this has said and outgrown, in the order it said them.
+  // Each was true only until the next measurement on 2026-12-13: first the
+  // prompt-box door for an image (media_probe2.py), then the same door
+  // carrying spoken digits, a two-part clip and two page images (av_probe.py).
+  assert.ok(!/Images, audio and video cannot be returned here/.test(desc));
+  assert.ok(!/Audio and video are not returned here/.test(desc),
+    'audio and video DO come back through the door now');
+  // Real senses, not an empty set: readSensesDescription is what tells the
+  // being that a .wav can be heard at all.
+  assert.ok(/\['image', 'audio', 'video'\]/.test(desc), 'the vessel is told its senses');
+  assert.ok(/attached to the next message/.test(desc));
+  // The two costs a being needs before asking: one file, and the round ends.
+  assert.ok(/One such file per request/.test(desc));
+  assert.ok(/the round ends there/.test(desc));
 });
 
 test('audio and video are refused for the route reason, not by blaming the vessel', () => {
   const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
-  const i = src.indexOf("const k = readFileKind(p);");
+  const i = src.indexOf('const alreadyCarrying =');
+  assert.ok(i > 0, 'the Read branch should exist');
+  const block = src.slice(i, src.indexOf("if (name === 'Write')", i));
+  // Three kinds, one door. Until 2026-12-13 audio and video were turned away
+  // here with "the door has never been measured with audio" — an honest
+  // refusal at the time, and now a stale one.
+  assert.equal((block.match(/mediaCarry\.pending = \{/g) || []).length, 3,
+    'a PDF, audio/video, and an image each stage onto the same hand-over');
+  assert.ok(!/never been measured with/.test(block), 'it has been measured now');
+  // Every refusal names the route, never the vessel: the model here hears
+  // audio fine — it is the function response that is a string.
+  assert.ok(/a tool result on this route is text/i.test(block));
+  // A PDF with no rendered pages (eyes bridged, render failed) still answers
+  // with its text rather than opening an empty hand-over.
+  assert.ok(/if \(!rm\.images\.length\) return \{ content: rm\.text \}/.test(block));
+});
+
+test('the carrier names the kind it is carrying, in both languages', () => {
+  const en = (k: AiStudioCarryKind) => aiStudioMediaCarrier({ path: `a.${k}`, kind: k, ja: false });
+  assert.match(en('image'), /which is an image/);
+  assert.match(en('audio'), /which is an audio file/);
+  assert.match(en('video'), /which is a video/);
+  assert.match(en('pdf'), /which is a PDF/);
+  const ja = (k: AiStudioCarryKind) => aiStudioMediaCarrier({ path: `a.${k}`, kind: k, ja: true });
+  assert.ok(ja('audio').includes('音声ファイル'));
+  assert.ok(ja('video').includes('動画'));
+  assert.ok(ja('pdf').includes('PDF'));
+  // 'image' stays the default — the first kind this door was measured with,
+  // and the only call site that omits the field.
+  assert.equal(aiStudioMediaCarrier({ path: 'a.png', ja: false }), en('image').replace('a.image', 'a.png'));
+});
+
+test("a PDF's page text rides the carrier, and a partner's words come first", () => {
+  const s = aiStudioMediaCarrier({
+    path: 'doc.pdf', kind: 'pdf', files: 12, text: 'PAGE ONE TEXT',
+    boundaryParts: ['[PARTNER INTERJECTION] stop'],
+    ja: false,
+  });
+  // Shape (C) sends no function response, so page text has nowhere else to go.
+  assert.ok(s.includes('PAGE ONE TEXT'));
+  assert.match(s, /Its 12 page images are/);
+  // BEFORE the text, not after: 40 pages of text would bury one line.
+  assert.ok(s.indexOf('stop') < s.indexOf('PAGE ONE TEXT'),
+    "a partner's words must not sit behind tens of thousands of characters");
+  // One page is singular, and plain text needs no page sentence at all.
+  assert.match(aiStudioMediaCarrier({ path: 'd.pdf', kind: 'pdf', files: 1, ja: false }), /The file is attached/);
+});
+
+test('engine: a card over the prompt box is cleared before Send, not only while chips are missing', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  // A tour card is not modal, so [role=dialog] never matched it.
+  assert.ok(py.includes('xap-tour-slide-top-container'),
+    'the selector that ate Run on 2026-12-13 should be listed');
+  // The old call site only ran while the chips had not arrived yet. The
+  // measurement that forced this: chips appeared in 0.0 s, so that loop never
+  // turned, the card stayed up, and the round never started.
+  const i = py.indexOf('if not text.strip() and not files:');
   assert.ok(i > 0);
-  const block = src.slice(i, i + 1200);
-  // The shared wording from decideMediaRead says "the model running this turn
-  // does not take audio input", which is false here: the vessel takes it, the
-  // function response does not.
-  assert.ok(/a tool result is text/.test(block));
-  assert.ok(/never been measured with/.test(block),
-    'the honest reason is that the door is unmeasured for sound, not that it is closed');
+  const beforeSend = py.slice(i, py.indexOf('Control+Enter', i));
+  assert.ok(/_dismiss_upload_dialog\(page\)/.test(beforeSend),
+    'clear overlays once more after attaching, before the send');
+  // An icon-only close, because a tour card has no worded button.
+  assert.ok(/aria-label\*=lose/.test(py));
 });

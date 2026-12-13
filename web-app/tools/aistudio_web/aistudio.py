@@ -2060,13 +2060,31 @@ def _page_running(page):
         return False
 
 
+#: Things the page puts over the prompt box that must be cleared before a
+#: send. A dialog is modal and obvious; a tour card is not modal, so nothing
+#: looks wrong — it simply eats the click on Run and the turn never starts.
+_OVERLAYS = "mat-dialog-container, [role=dialog], .xap-tour-slide-top-container"
+
+
 def _dismiss_upload_dialog(page):
-    """The first upload on a profile shows a copyright acknowledgement
-    (seen 2026-12-08: ふわふわ pressed OK by hand and both queued images then
-    landed). Its button text was never read, so this tries the likely ones and
-    otherwise reports the dialog's own words."""
+    """Clear whatever the page has put in front of the prompt box.
+
+    Two seen so far, both on a FIRST use rather than a broken state:
+      * copyright acknowledgement, first upload on a profile (2026-12-08:
+        ふわふわ pressed OK by hand and both queued images then landed);
+      * "Video settings — Configure agentic video understanding", first video
+        on a profile (MEASURED 2026-12-13, fc_probe/av_probe.py). The clip was
+        attached and counted at 334 tokens, and the card sat over Run: the
+        round never started, and the NEXT round could not even click the
+        prompt box ("xap-tour-slide-top-container intercepts pointer events").
+        Read as "the model cannot watch video" until the screenshot was
+        opened — a page state wearing the costume of a model limit.
+
+    Button text is not documented, so try the likely ones and otherwise report
+    the card's own words rather than guessing.
+    """
     try:
-        dlg = page.locator("mat-dialog-container, [role=dialog]").first
+        dlg = page.locator(_OVERLAYS).first
         if not dlg.count():
             return None
         for pat in ("Acknowledge", "Agree", "I agree", "OK", "Got it", "同意", "了解"):
@@ -2074,6 +2092,13 @@ def _dismiss_upload_dialog(page):
             if b.count():
                 b.click(timeout=5000)
                 out(f"[attach] a dialog was answered with {pat!r}")
+                return None
+        # A tour card's close is an icon, not a word.
+        for sel in ("button[aria-label*=lose]", "button:has-text('×')", ".close-button"):
+            b = dlg.locator(sel).first
+            if b.count():
+                b.click(timeout=5000)
+                out("[attach] a card over the prompt box was closed")
                 return None
         return (dlg.inner_text(timeout=3000) or "")[:300]
     except Exception:
@@ -2294,6 +2319,11 @@ def cmd_append(args):
 
         if not text.strip() and not files:
             raise RuntimeError("nothing to send")
+        # Again here, not only in the wait above: that loop runs while chips
+        # are still missing, and on 2026-12-13 the chip appeared in 0.0 s — so
+        # the loop never turned, the video card stayed up, and it ate Run.
+        if files:
+            _dismiss_upload_dialog(page)
         if text:
             tf = time.time()
             box.fill(text, timeout=act_limit(args))

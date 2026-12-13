@@ -168,10 +168,16 @@ test('the description states the limit of THIS wire, not a shared one', async ()
 
 test('route.ts: every Read handler and every Read description passes the limit of its own wire', () => {
   const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
-  // 3 loops carry audio/video (Anthropic-shaped, Gemini, OpenAI-shaped): a
-  // description and a handler each. The API-key Claude loop is PDF only.
-  assert.equal(src.split('readMediaMaxBytes(').length - 1, 6);
+  // 4 loops carry audio/video — Anthropic-shaped, Gemini, OpenAI-shaped, and
+  // AI Studio since 2026-12-13 — with a description and a handler each, so
+  // the count is two per loop. The API-key Claude loop is PDF only.
+  // The number is not the point: if a fifth loop learns to carry sound, the
+  // right fix is to raise this and say which loop, not to drop the check.
+  assert.equal(src.split('readMediaMaxBytes(').length - 1, 8);
   assert.equal(src.split("readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google')").length - 1, 2);
+  // AI Studio reaches Google directly — no OpenCode in front of it — so it
+  // names the one wire it has rather than choosing between two.
+  assert.equal(src.split("readMediaMaxBytes('gemini-google')").length - 1, 2);
   // the shared constant is no longer handed to any handler
   assert.equal(src.split('READ_MEDIA_MAX_BYTES').length - 1, 0);
 });
