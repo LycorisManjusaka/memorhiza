@@ -21,6 +21,7 @@ import {
   geminiLetterToolDeclarations,
 } from '../src/lib/geminiToolDeclarations';
 import { aiStudioSettingsKey } from '../src/lib/aiStudioLive';
+import { aiStudioMediaCarrier } from '../src/lib/aiStudioMediaHandoff';
 import { turnInputFromLog } from '../src/lib/turnInputFromLog';
 import { buildTurnRequestBody } from '../src/lib/turnRequestBody';
 
@@ -280,8 +281,13 @@ test('route: each round emits its call and its result as it happens', () => {
   // Stop reaches it, and the repeat guard runs before anything is spent.
   assert.match(block, /if \(turnAbort\.signal\.aborted\) break;/);
   assert.match(block, /fnRepeatGuard\(c\.name, c\.args\)/);
-  // No media can ride back on this route; the attempt says so.
-  assert.match(block, /this route returns text only/);
+  // No media rides back INSIDE a result — that part has not changed. What
+  // changed on 2026-12-13 is that an image no longer has to be refused: it
+  // leaves by the prompt box instead. So a Read that lands on sound still
+  // says no, and now says why in terms of the ROUTE rather than the vessel.
+  assert.match(block, /a tool result is text, so the bytes cannot come back inside it/);
+  assert.ok(!/this route returns text only/.test(block),
+    'that sentence also claimed images could not come back, which stopped being true');
 });
 
 test('engine: the reply command exists and reads its results from a file', () => {
@@ -625,4 +631,74 @@ test('the card name is not an icon ligature', () => {
   assert.match(py, /if "function" in head:/);
   assert.ok(py.includes('unknown function: expand_less'),
     'the measurement that forced the rule should stay next to it');
+});
+
+// ── an image Read: the bytes leave by the other door (2026-12-13) ──────────
+
+test('the carrier message names the file and is spoken by the house', () => {
+  const ja = aiStudioMediaCarrier({ path: 'camera/Idle.jpg', ja: true });
+  const en = aiStudioMediaCarrier({ path: 'camera/Idle.jpg', ja: false });
+  for (const s of [ja, en]) {
+    assert.ok(s.startsWith('[MEMORHIZA]'), 'the house speaks, not the being');
+    assert.ok(s.includes('camera/Idle.jpg'), 'the path the being asked for, verbatim');
+  }
+  // It must not claim the bytes are in the tool result — that exact claim is
+  // what made the model fabricate under shape (B).
+  assert.ok(/attached to this message/.test(en));
+});
+
+test('a partner at the boundary rides the carrier, because results[0] goes nowhere', () => {
+  const s = aiStudioMediaCarrier({
+    path: 'x.png', ja: false,
+    boundaryParts: ['[PARTNER INTERJECTION] hey', '[MEMORHIZA] a letter arrived'],
+  });
+  assert.ok(s.includes('hey'));
+  assert.ok(s.includes('a letter arrived'));
+  // The house's own line comes first; the partner's words are not buried
+  // inside the explanation of where a file went.
+  assert.ok(s.indexOf('[MEMORHIZA]') < s.indexOf('hey'));
+  // Empty parts are dropped rather than left as blank paragraphs.
+  assert.equal(aiStudioMediaCarrier({ path: 'x.png', ja: false, boundaryParts: ['', '  '] }),
+    aiStudioMediaCarrier({ path: 'x.png', ja: false }));
+});
+
+test('an image Read hands the bytes over INSTEAD of answering the call, never after', () => {
+  const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
+  const start = src.indexOf('const carryNow = mediaCarry.pending;');
+  assert.ok(start > 0, 'the hand-over should exist');
+  const afterFnreply = src.indexOf('const back = await replyAiStudioFunctions', start);
+  assert.ok(afterFnreply > start, 'the hand-over comes BEFORE the function-response round');
+  const block = src.slice(start, afterFnreply);
+  // Shape (C): send the file, then stop. Shape (B) — answering first and
+  // attaching after — is what made the model invent two numbers.
+  assert.ok(block.includes('appendAiStudioLive'), 'the bytes go through the prompt box');
+  assert.ok(!block.includes('replyAiStudioFunctions'), 'the call is left unanswered on purpose');
+  assert.match(block, /tabKept = false;\s*\n\s*break;/);
+  assert.ok(block.includes('UPPER: 1184'),
+    'the fabrication that ruled out shape (B) should stay next to the choice');
+});
+
+test('the Read description no longer says an image cannot come back', () => {
+  const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
+  const i = src.indexOf("if (fnMode === 'tools') {");
+  const desc = src.slice(i, src.indexOf('pathDesc,', i));
+  assert.ok(!/Images, audio and video cannot be returned here/.test(desc),
+    'that sentence was true only while the hand-over did not exist');
+  assert.ok(/An image is returned by attaching the file/.test(desc));
+  // Audio and video have never been measured through the prompt-box door, so
+  // the description must not promise them.
+  assert.ok(/Audio and video are not returned here/.test(desc));
+});
+
+test('audio and video are refused for the route reason, not by blaming the vessel', () => {
+  const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
+  const i = src.indexOf("const k = readFileKind(p);");
+  assert.ok(i > 0);
+  const block = src.slice(i, i + 1200);
+  // The shared wording from decideMediaRead says "the model running this turn
+  // does not take audio input", which is false here: the vessel takes it, the
+  // function response does not.
+  assert.ok(/a tool result is text/.test(block));
+  assert.ok(/never been measured with/.test(block),
+    'the honest reason is that the door is unmeasured for sound, not that it is closed');
 });

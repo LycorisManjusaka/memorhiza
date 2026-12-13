@@ -20,3 +20,11 @@ venv/
 # misc
 .DS_Store
 *.pem
+
+# The AI Studio engine makes a browser profile (and a venv) NEXT TO ITSELF
+# when it is run without AISTUDIO_STATE_DIR. That is ~19 MB of signed-in
+# browser state sitting inside a public repository — hit on 2026-12-13 while
+# measuring, by running the engine straight out of the repo. The real state
+# lives in local_data/aistudio_web; nothing here should ever be committed.
+web-app/tools/aistudio_web/profile/
+web-app/tools/aistudio_web/venv/

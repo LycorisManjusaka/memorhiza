@@ -419,13 +419,14 @@ import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources, aiStudioToolModeOf, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
+import { aiStudioMediaCarrier } from '@/lib/aiStudioMediaHandoff';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { geminiFileToolDeclarations, geminiConversationToolDeclarations, geminiAttachmentToolDeclarations, geminiLetterToolDeclarations } from '@/lib/geminiToolDeclarations';
 import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
-import { readSenses, readSensesDescription, readMediaForTool, readMediaMaxBytes } from '@/lib/readToolMedia';
+import { readSenses, readSensesDescription, readMediaForTool, readMediaMaxBytes, readFileKind } from '@/lib/readToolMedia';
 import { wireForVessel, attachmentMaxDataUriLen } from '@/lib/mediaWireLimits';
 import { newVesselTracker, noteAnsweringModel, vesselChangeEvent, withReason, type VesselChange } from '@/lib/vesselChange';
 
@@ -7441,10 +7442,18 @@ export async function POST(req: Request) {
                   fnDecls.push(...geminiFileToolDeclarations({
                     I,
                     // Composed from an EMPTY sense set, not left out: a
-                    // function response on this route is a string, so Read
-                    // cannot hand over bytes — and the honest form of that is
-                    // to say what it does return, not to drop the sentence.
-                    readDescription: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(), undefined))} Images, audio and video cannot be returned here: a Read that lands on one answers with a line saying so. ${pathRule}`,
+                    // function response on this route is a string, so no
+                    // modality can ride INSIDE the result — and the honest
+                    // form of that is to say what it does return.
+                    //
+                    // An image still arrives, by the other door: the file is
+                    // attached to the next message in the conversation
+                    // (measured 2026-12-13; see the hand-over in the tool
+                    // round loop). Audio and video have never been measured
+                    // through that door, so they are not claimed. Saying
+                    // "images cannot be returned here", as this did before
+                    // the hand-over existed, would now be false.
+                    readDescription: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(), undefined))} An image is returned by attaching the file to the next message in this conversation rather than inside the tool result, and the result says so when that happens; one image per request. Audio and video are not returned here. ${pathRule}`,
                     pathDesc,
                     readOnly: agentReadOnlyTools,
                     dangerous: agentDangerousTools,
@@ -7716,9 +7725,15 @@ export async function POST(req: Request) {
               // bodies are not. Extracting them is on the desk.
               //
               // This copy is SMALLER than the others for one honest reason: a
-              // function response here is a string. Nothing that returns
-              // bytes — an image, a screenshot, a sound — can come back, so the
-              // media branches collapse into one line that says so.
+              // function response here is a string, so nothing that returns
+              // bytes can come back INSIDE a result, and most media branches
+              // collapse into one line that says so.
+              //
+              // One exception, added 2026-12-13: an image Read. The bytes
+              // leave by the page's own file input instead, attached to the
+              // next message — see the hand-over at the end of the round loop
+              // for the three shapes that were measured and why this is the
+              // only one that does not make the being fabricate.
               let tabKept = res.ok && res.kept === true;
               // A tool round ended with the Drive file holding an empty model
               // chunk. Kept so the "no answer" notice below can name what
@@ -7760,7 +7775,20 @@ export async function POST(req: Request) {
                     : s;
                 };
 
-                /** One call, executed. Text in, text out — no media, no parts. */
+                // One image Read is waiting to be handed over as an attachment
+                // instead of as a function response. See the hand-over below
+                // the round loop for the three measured shapes and why this
+                // one is the only honest one.
+                // A box, not a plain `let`: the write happens inside
+                // runOneAiStudioTool, and TypeScript's flow analysis does not
+                // follow assignments made in a closure — a bare variable
+                // narrows to `never` at the check below.
+                const mediaCarry: { pending: { path: string; name: string; base64: string; bytes: number } | null } = { pending: null };
+
+                /**
+                 * One call, executed. Text in, text out — with ONE exception:
+                 * an image Read, whose bytes leave by the other door.
+                 */
                 const runOneAiStudioTool = async (name: string, args: any): Promise<unknown> => {
                   const shelfNo = await shelfDenial(folderName, name, args, language === 'ja');
                   if (shelfNo) return { error: shelfNo };
@@ -7775,11 +7803,45 @@ export async function POST(req: Request) {
                     );
                     if (rm) {
                       if (rm.kind === 'error') return { error: rm.text };
-                      if (rm.kind === 'media') return { error: `${p} is ${rm.mimeType}; this route returns text only, so the bytes cannot be handed back here.` };
+                      // PDF text comes back in the response as it always has.
+                      // Its page images do not ride: 40 pages would be 40
+                      // attachments, and nobody has asked for that.
+                      if (rm.kind === 'pdf') return { content: rm.text };
+                      // Audio and video. The shared wording from
+                      // decideMediaRead says "the model running this turn does
+                      // not take audio input", which is NOT what is true here:
+                      // the vessel takes it fine, the function response does
+                      // not. And the second door below has only ever been
+                      // measured with an image, so saying it carries sound
+                      // would be a promise nobody has tested.
+                      const k = readFileKind(p);
+                      if (k === 'audio' || k === 'video') {
+                        return { error: `${p} is ${k === 'audio' ? 'an audio' : 'a video'} file. On this route a tool result is text, so the bytes cannot come back inside it. An image Read answers by attaching the file to the next message instead, but that door has never been measured with ${k} — so it is not used here, and nothing was sent.` };
+                      }
                       return { content: rm.text };
                     }
                     if (isImageFilename(p)) {
-                      return { error: `${p} is an image; this route returns text only, so the bytes cannot be handed back here.` };
+                      // MEASURED 2026-12-13 (fc_probe/media_probe2.py): bytes
+                      // CAN answer this call, through the prompt box rather
+                      // than the response box. Staged and handed over after
+                      // the round; the result below is what the being reads.
+                      const bin = await readWorkspaceFileBinary(folderName, p, { fullAccess: agentFullSystemAccess });
+                      if (!bin) return { error: `file not found or path outside workspace: ${p}` };
+                      if (mediaCarry.pending) {
+                        return { error: `${p} was not sent: this route hands an image over by attaching it to the next message, and one image is already waiting to go (${mediaCarry.pending.path}). Ask for this one on its own.` };
+                      }
+                      mediaCarry.pending = {
+                        path: p,
+                        name: pathModule.basename(p) || 'image',
+                        base64: bin.data.toString('base64'),
+                        bytes: bin.data.length,
+                      };
+                      return {
+                        delivered_as: 'attachment',
+                        path: p,
+                        bytes: bin.data.length,
+                        note: 'A tool result on this route is text, so the bytes of an image cannot come back inside it. This file is being attached to the next message in this conversation instead — look at it there.',
+                      };
                     }
                     const text = await readWorkspaceFileForTool(folderName, p, { fullAccess: agentFullSystemAccess });
                     if (text == null) return { error: `file not found or path outside workspace: ${p}` };
@@ -7985,6 +8047,74 @@ export async function POST(req: Request) {
                   }
                   const boundaryNote = await midTurnLetterNotice(injectTurnId, enqueue);
                   if (boundaryNote) boundaryParts.push(boundaryNote);
+
+                  const carryNow = mediaCarry.pending;
+                  if (carryNow) {
+                    // ⚠ THE FUNCTION RESPONSE IS DELIBERATELY NOT SENT.
+                    //
+                    // MEASURED 2026-12-13, three shapes, Argon, one image
+                    // holding two 4-digit numbers the model could not guess
+                    // (workspace/fc_probe/media_probe.py and media_probe2.py):
+                    //
+                    //   (A) type the response AND queue the attachment, then
+                    //       one Send — the bytes do NOT go. The chip was still
+                    //       sitting in the prompt box afterwards.
+                    //   (B) send the response first, then a separate message
+                    //       carrying the file — the bytes DO arrive. But the
+                    //       model answers the round in between, with the image
+                    //       still absent, and it did not say it could not see:
+                    //       it INVENTED two numbers (UPPER: 1184 / LOWER: 2738
+                    //       for an image reading 7392 / 6815). A pipe built
+                    //       this way makes the being fabricate once per image
+                    //       Read, in its own voice, in the saved log.
+                    //   (C) leave the call unanswered and send the file from
+                    //       the prompt box — the model read both numbers off
+                    //       the image correctly in 5.4 s, nothing invented.
+                    //
+                    // So (C). Its cost is real and is paid here rather than
+                    // hidden: the call stays open on Google's side, one
+                    // function-response box is left waiting, and a later
+                    // --fnreply would find the box count no longer matching
+                    // the results it prepared (its pairing is by position).
+                    // So the rounds end here and the kept tab is dropped —
+                    // the next turn rebuilds from this house's own log, which
+                    // has the call, the result and the image.
+                    //
+                    // The boundary note rides this message rather than
+                    // results[0]: no function response is sent, so results[0]
+                    // goes nowhere, and a partner's words would be lost.
+                    const carrier = aiStudioMediaCarrier({
+                      path: carryNow.path, ja: noticeJa, boundaryParts,
+                    });
+                    const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, [
+                      // No mimeType: stageAiStudioMedia takes the extension
+                      // from the name first, and Drive decides the type from
+                      // the extension. Nothing downstream reads the field.
+                      { mimeType: '', base64Data: carryNow.base64, name: carryNow.name },
+                    ]);
+                    try {
+                      const sent = await appendAiStudioLive({
+                        dataDir: MEMORHIZA_DATA_DIR,
+                        conversationName: String(folderName || ''),
+                        text: carrier,
+                        attach: staged.map((s) => s.path),
+                        signal: turnAbort.signal,
+                      });
+                      for (const l of sent.log) console.log(`[aistudio] ${l}`);
+                      if (sent.ok) {
+                        res = { ...sent, kept: false };
+                      } else {
+                        enqueue({ type: 'notice', content: noticeJa
+                          ? `Read が見つけた画像を Google AI Studio に渡せませんでした: ${sent.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
+                          : `The image Read found could not be handed to Google AI Studio: ${sent.error || 'no reason given'}. The call itself ran, and its result is in this turn's history.` });
+                      }
+                    } finally {
+                      await cleanup();
+                    }
+                    tabKept = false;
+                    break;
+                  }
+
                   if (boundaryParts.length) {
                     // results[0], NOT the last one. The page records only the
                     // FIRST box (measured — see the round comment above), so
