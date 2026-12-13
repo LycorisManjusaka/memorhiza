@@ -7553,7 +7553,7 @@ export async function POST(req: Request) {
                 const fresh = (processedMessages as any[]).slice(plan.from);
                 const paths: string[] = [];
                 for (const m of fresh) {
-                  const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || []);
+                  const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || [], turnAbort.signal);
                   if (staged.length) mediaCleanups.push(cleanup);
                   for (const st of staged) paths.push(st.path);
                 }
@@ -7581,7 +7581,7 @@ export async function POST(req: Request) {
               if (!res) {
               const aiStudioMessages: any[] = [];
               for (const m of processedMessages as any[]) {
-                const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || []);
+                const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || [], turnAbort.signal);
                 if (staged.length) mediaCleanups.push(cleanup);
                 aiStudioMessages.push({
                   role: String(m.role || ''),
@@ -8148,6 +8148,7 @@ export async function POST(req: Request) {
                       // from the name first, and Drive decides the type from
                       // the extension. Nothing downstream reads the field.
                       carryNow.files.map((f) => ({ mimeType: '', base64Data: f.base64, name: f.name })),
+                      turnAbort.signal,
                     );
                     try {
                       const sent = await appendAiStudioLive({

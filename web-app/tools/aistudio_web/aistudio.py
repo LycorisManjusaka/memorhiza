@@ -655,6 +655,13 @@ def resolve_attachment(args, raw, wait=90, sha=None):
         out(f"[attach] uploaded {base} ({os.path.getsize(dst)} bytes), waiting for an id")
         deadline = time.time() + wait
         while time.time() < deadline:
+            # One attachment can sit here for the whole `wait`, so the stop has
+            # to be heard inside this loop too, not only between files. The copy
+            # above STAYS in the folder: Drive may be halfway through syncing it,
+            # and the sha cache will re-use it on the next run rather than
+            # uploading the same bytes twice.
+            if _stop_asked():
+                raise _Stopped()
             got = cloud_ids([base], drive_path=d).get(base)
             if got and got.get("id") and not str(got["id"]).startswith("local-"):
                 hit, how = got, "uploaded"
@@ -727,6 +734,10 @@ def resolve_placeholders(args, obj, wait=90):
             continue
         spec = c.get(PLACEHOLDER) or {}
         name = spec.get("name") or os.path.basename(spec.get("path") or "?")
+        # Between attachments, not between chunks: a chunk with no placeholder
+        # costs nothing, and this is the loop that can run for minutes.
+        if _stop_asked():
+            raise _Stopped()
         try:
             hit, how = resolve_attachment(args, spec.get("path") or "",
                                           wait=wait, sha=spec.get("sha256"))
@@ -787,6 +798,16 @@ def _stop_asked():
         return bool(_SERVE and _SERVE["stop"]())
     except Exception:
         return False
+
+
+class _Stopped(Exception):
+    """The caller asked this request to stop, raised from somewhere deep.
+
+    NOT SystemExit, which is what the attachment path already uses to mean "this
+    one file could not be given an id" — resolve_placeholders catches that per
+    file and carries on with the rest. A stop read as one bad attachment would
+    keep uploading the other two hundred.
+    """
 
 
 def _launch_ctx(pw, headless):
@@ -1777,7 +1798,16 @@ def cmd_run(args):
                              f"(no chunkedPrompt).")
         # Attachments first, so the file Drive sees never holds a placeholder
         # (an unresolved one would be an empty part, and empty parts 400).
-        n_att, att_failed = resolve_placeholders(args, incoming)
+        try:
+            n_att, att_failed = resolve_placeholders(args, incoming)
+        except _Stopped:
+            # Nothing has been sent yet — the conversation file on Drive has not
+            # been touched, so there is no half-written turn to explain. The
+            # files already copied into the folder stay (see resolve_attachment).
+            out("[stop] stopped while giving the attachments to Drive")
+            _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
+                                 "fresh": [], "attachFailed": []})
+            return
         # Keep nothing from the old file: the incoming one is complete.
         save(p, incoming)
         o = load(p)
@@ -3012,6 +3042,24 @@ def cmd_serve(args):
                 if a.serve or a.login or a.borrow_login or a.reset_profile:
                     raise SystemExit("[x] this command cannot run inside --serve.")
                 dispatch(a)
+            except _Stopped:
+                # A stop raised from deep inside a command (the attachment paths
+                # do it). cmd_run answers its own --out for the case it knows
+                # about; this is the net under every other one, so a stop is
+                # never reported to the caller as a traceback.
+                out("[stop] stopped")
+                dest = None
+                for i, x in enumerate(argv):
+                    if x == "--out" and i + 1 < len(argv):
+                        dest = argv[i + 1]
+                if dest:
+                    try:
+                        with open(dest, "w", encoding="utf-8") as fh:
+                            json.dump({"ok": False, "error": "stopped", "stopped": True,
+                                       "fresh": [], "attachFailed": []}, fh, ensure_ascii=False)
+                    except Exception:
+                        pass
+                code = 0
             except SystemExit as e:
                 if isinstance(e.code, str):
                     out(e.code)

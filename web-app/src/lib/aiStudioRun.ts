@@ -323,10 +323,27 @@ const ANSWER_WAIT_SEC = 1800;
 export async function stageAiStudioMedia(
   dataDir: string,
   media: readonly { mimeType?: string; base64Data?: string; name?: string }[],
+  signal?: AbortSignal,
 ): Promise<{ staged: { path: string; mimeType: string; name: string; sha256: string }[]; cleanup: () => Promise<void> }> {
   const dir = path.join(workDir(dataDir), 'media');
   const staged: { path: string; mimeType: string; name: string; sha256: string }[] = [];
   const written: string[] = [];
+  // The stop button has to reach HERE. The route rebuilds the whole conversation
+  // every turn, so this runs once per message and writes every attachment the
+  // conversation has ever carried; with full-size images that is minutes of pure
+  // byte-copying in which nothing looked at the signal, so Stop did nothing and
+  // the only way out was killing Memorhiza (ふわふわ, 2026-12-13). Checked at entry
+  // as well as per file: a message with no media writes nothing, and the entry
+  // check is what makes the caller's loop over hundreds of them responsive.
+  const undo = async () => { for (const f of written) { try { await unlink(f); } catch { /* fine */ } } };
+  const stopIfAsked = async () => {
+    if (!signal?.aborted) return;
+    // Undo this call's own files before throwing: the caller only gets a
+    // cleanup handle for a call that returned, so nothing else would delete them.
+    await undo();
+    throw new Error('stopped while staging attachments for the Google AI Studio route');
+  };
+  await stopIfAsked();
   // mkdir only when there is a byte to write. It used to run before the loop,
   // so EVERY turn on this route left an empty local_data/aistudio/media behind,
   // including the overwhelming majority that carry no attachment at all — the
@@ -334,6 +351,7 @@ export async function stageAiStudioMedia(
   // came back the moment it was deleted (reported 2026-12-06, トカゲくん).
   let made = false;
   for (const m of media) {
+    await stopIfAsked();
     if (!m || typeof m.base64Data !== 'string' || !m.base64Data) continue;
     let buf: Buffer;
     try { buf = Buffer.from(m.base64Data, 'base64'); } catch { continue; }
@@ -349,10 +367,7 @@ export async function stageAiStudioMedia(
     written.push(file);
     staged.push({ path: file, mimeType: String(m.mimeType || ''), name: String(m.name || path.basename(file)), sha256: sha });
   }
-  return {
-    staged,
-    cleanup: async () => { for (const f of written) { try { await unlink(f); } catch { /* fine */ } } },
-  };
+  return { staged, cleanup: undo };
 }
 
 /** Last resort when an attachment arrived with no filename. */
@@ -389,7 +404,7 @@ export type AiStudioRunOutcome = {
   attachFailed: { name: string; error: string }[];
 };
 
-type LockFile = { pid: number; being: string; startedAt: number };
+export type LockFile = { pid: number; being: string; startedAt: number };
 
 /**
  * How long a lock may be trusted. A turn that dies without releasing (the dev
@@ -406,10 +421,40 @@ async function readLock(file: string): Promise<LockFile | null> {
   return null;
 }
 
-/** Who holds the browser right now, or null. Stale locks read as free. */
+/**
+ * Is this lock free to take? Separated from the file read so it can be tested
+ * without a real process: `isAlive` is `pidAlive` in the one real caller.
+ *
+ * TWO ways free, and the second one is the point. The timer alone made a holder
+ * that DIED hold the browser for a further 15 minutes, and the being that waited
+ * was usually the same one that had died — so the screen said, truthfully and
+ * uselessly, "カナ is using the browser" to カナ (ふわふわ, 2026-12-13: a turn was
+ * stopped, Memorhiza was restarted, and the next turn sat for 542 seconds behind
+ * its own corpse). A lock whose process is gone has no one left to release it.
+ *
+ * pid REUSE is the residual hole: Windows recycles pids, so a dead holder whose
+ * number now belongs to some unrelated live process reads as held — and then the
+ * timer, still here, frees it. Worse than the truth, never worse than before.
+ *
+ * A lock with no usable pid falls back to the timer rather than reading as free:
+ * if the format ever changes, the failure should be a slow lock, not no lock.
+ */
+export function aiStudioLockIsFree(
+  held: LockFile | null,
+  nowMs: number,
+  isAlive: (pid: number) => boolean,
+): boolean {
+  if (!held) return true;
+  if (nowMs - held.startedAt > LOCK_STALE_MS) return true;
+  const pid = (held as any).pid;
+  if (typeof pid !== 'number' || !Number.isFinite(pid) || pid <= 0) return false;
+  return !isAlive(pid);
+}
+
+/** Who holds the browser right now, or null. Free locks read as nobody. */
 export async function aiStudioBrowserHolder(dataDir: string): Promise<string | null> {
   const held = await readLock(path.join(workDir(dataDir), 'browser.lock'));
-  if (!held || Date.now() - held.startedAt > LOCK_STALE_MS) return null;
+  if (!held || aiStudioLockIsFree(held, Date.now(), pidAlive)) return null;
   return held.being || '?';
 }
 
@@ -433,8 +478,7 @@ export async function acquireAiStudioBrowser(
   for (;;) {
     if (opts?.signal?.aborted) throw new Error('aborted while waiting for the AI Studio browser');
     const held = await readLock(file);
-    const age = held ? Date.now() - held.startedAt : 0;
-    if (!held || age > LOCK_STALE_MS) {
+    if (!held || aiStudioLockIsFree(held, Date.now(), pidAlive)) {
       const mine: LockFile = { pid: process.pid, being, startedAt: Date.now() };
       await writeFile(file, JSON.stringify(mine), 'utf8');
       // Re-read: two processes can write in the same instant, and the file is
