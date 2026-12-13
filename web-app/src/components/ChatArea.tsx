@@ -812,9 +812,9 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // Absent on disk = 'system'. See lib/aiStudioBridge.ts#aiStudioSoulPlacementOf.
   const [aiStudioSoulPlacement, setAiStudioSoulPlacement] = useState<AiStudioSoulPlacement>('system');
   // つよ 2026-12-13: Google's search or the house's own tools on that route —
-  // the page cannot hold both. Absent on disk = 'grounding' (what it has always
-  // done). See lib/aiStudioBridge.ts#aiStudioToolModeOf.
-  const [aiStudioToolMode, setAiStudioToolMode] = useState<AiStudioToolMode>('grounding');
+  // the page cannot hold both. Absent on disk = 'tools' (Memorhiza's own tools).
+  // See lib/aiStudioBridge.ts#aiStudioToolModeOf.
+  const [aiStudioToolMode, setAiStudioToolMode] = useState<AiStudioToolMode>('tools');
   // つよ 2026-11-17: turns nobody asked for wait while the context is at 100%.
   // Default ON (absent on disk = ON). See lib/autoHold.ts.
   const [autoStopAtFull, setAutoStopAtFull] = useState(true);

@@ -27,11 +27,11 @@ import { buildTurnRequestBody } from '../src/lib/turnRequestBody';
 
 const src = (p: string) => readFileSync(`src/${p}`, 'utf8');
 
-test('the mode clamps to grounding — the route as it was — for anything but the one word', () => {
-  assert.equal(aiStudioToolModeOf('tools'), 'tools');
-  assert.equal(aiStudioToolModeOf('grounding'), 'grounding');
-  for (const v of [undefined, null, '', 'Tools', 'TOOLS', true, 1, {}, 'yes']) {
-    assert.equal(aiStudioToolModeOf(v as unknown), 'grounding');
+test("the mode clamps to tools — Memorhiza's own tools — for anything but explicit grounding", () => {
+  assert.equal(aiStudioToolModeOf("tools"), "tools");
+  assert.equal(aiStudioToolModeOf("grounding"), "grounding");
+  for (const v of [undefined, null, "", "Grounding", "GROUNDING", true, 1, {}, "yes"]) {
+    assert.equal(aiStudioToolModeOf(v as unknown), "tools");
   }
 });
 
@@ -211,15 +211,15 @@ test('a change of tool surface is a different file, so a kept tab is not reused'
 
 // ── plumbing ────────────────────────────────────────────────────────────────
 
-test('the mode travels from the conversation log to the wire', () => {
-  const ctx: any = { messages: [], folderDefaults: { systemPrompt: 'S', specificModel: 'aistudio/gemini-4-argon', modelParams: {}, aiName: 'Gemini', folderName: 'X' } };
-  assert.equal(turnInputFromLog({ aiStudioToolMode: 'tools' } as any, ctx).aiStudioToolMode, 'tools');
-  assert.equal(turnInputFromLog({} as any, ctx).aiStudioToolMode, 'grounding');
-  assert.equal(turnInputFromLog({ aiStudioToolMode: 'Tools' } as any, ctx).aiStudioToolMode, 'grounding');
-  const on = buildTurnRequestBody({ ...turnInputFromLog({ aiStudioToolMode: 'tools' } as any, ctx) } as any);
-  assert.equal(on.aiStudioToolMode, 'tools');
-  const off = buildTurnRequestBody({ ...turnInputFromLog({} as any, ctx) } as any);
-  assert.equal(off.aiStudioToolMode, 'grounding');
+test("the mode travels from the conversation log to the wire", () => {
+  const ctx: any = { messages: [], folderDefaults: { systemPrompt: "S", specificModel: "aistudio/gemini-4-argon", modelParams: {}, aiName: "Gemini", folderName: "X" } };
+  assert.equal(turnInputFromLog({ aiStudioToolMode: "grounding" } as any, ctx).aiStudioToolMode, "grounding");
+  assert.equal(turnInputFromLog({} as any, ctx).aiStudioToolMode, "tools");
+  assert.equal(turnInputFromLog({ aiStudioToolMode: "Grounding" } as any, ctx).aiStudioToolMode, "tools");
+  const off = buildTurnRequestBody({ ...turnInputFromLog({ aiStudioToolMode: "grounding" } as any, ctx) } as any);
+  assert.equal(off.aiStudioToolMode, "grounding");
+  const on = buildTurnRequestBody({ ...turnInputFromLog({} as any, ctx) } as any);
+  assert.equal(on.aiStudioToolMode, "tools");
 });
 
 test('screen: the radio is saved with the conversation and shown only on this route', () => {
@@ -238,7 +238,7 @@ test('screen: the radio is saved with the conversation and shown only on this ro
 test('route: declarations are built only in tools mode, from the shared builders', () => {
   const r = src('app/api/chat/route.ts');
   assert.match(r, /const fnMode = aiStudioToolModeOf\(aiStudioToolMode\);/);
-  assert.match(r, /aiStudioToolMode = 'grounding',/);
+  assert.match(r, /aiStudioToolMode = 'tools',/);
   assert.match(r, /if \(fnMode === 'tools'\) \{/);
   // Every group comes from the file both routes share, behind the capability
   // gate that governs it everywhere else.

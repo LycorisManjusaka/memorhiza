@@ -4823,7 +4823,7 @@ export async function POST(req: Request) {
       aiStudioSoulPlacement = 'system',
       // Google AI Studio route: 'grounding' | 'tools' (Model tab radio). The
       // page cannot hold both Google's search and the house's own tools.
-      aiStudioToolMode = 'grounding',
+      aiStudioToolMode = 'tools',
       // ── Browser control ──────────────────────────────────────────────────
       // Per-Entity, OFF unless deliberately turned on. A request that omits the
       // field gets no browser: a test window, a script, or an older client must

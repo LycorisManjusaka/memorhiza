@@ -183,13 +183,13 @@ export type AiStudioTools = {
  * is why the 2026-12-03 note below said "disabled on every model tried": every
  * conversation tried that day had search on). So one or the other.
  *
- * 'grounding' is the default and the meaning of anything unrecognised: an
- * absent field, a typo, a conversation saved before the field existed all keep
- * the route exactly as it has behaved since 2026-12-03.
+ * 'tools' is the default (つよ, 2026-12-13) and the meaning of anything
+ * unrecognised: an absent field, a typo, or a newly created conversation gets
+ * Memorhiza's own tools unless 'grounding' was explicitly chosen and saved.
  */
 export type AiStudioToolMode = 'grounding' | 'tools';
 export function aiStudioToolModeOf(raw: unknown): AiStudioToolMode {
-  return raw === 'tools' ? 'tools' : 'grounding';
+  return raw === 'grounding' ? 'grounding' : 'tools';
 }
 
 export type AiStudioBuildOpts = {

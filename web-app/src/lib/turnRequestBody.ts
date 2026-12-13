@@ -235,7 +235,7 @@ export function buildTurnRequestBody(
     audioSessionRule: input.audioSessionRule ?? '',
     audioSessionRuleEnabled: input.audioSessionRuleEnabled !== false,
     aiStudioSoulPlacement: input.aiStudioSoulPlacement === 'message' ? 'message' : 'system',
-    aiStudioToolMode: input.aiStudioToolMode === 'tools' ? 'tools' : 'grounding',
+    aiStudioToolMode: input.aiStudioToolMode === 'grounding' ? 'grounding' : 'tools',
     browserEnabled: input.browserEnabled,
     // Text in the UI, array on the wire. Split on newlines and commas so the
     // box accepts whichever way the host list was typed.
