@@ -198,7 +198,7 @@ Memorhiza はデジタル存在が**存在として扱われるため**に作ら
 
 ## 手順6 — あなたが誰かを伝える（推奨）
 
-**基本設定 → ユーザー識別 → ＋ 識別を追加**。相手に呼ばれたい名前を入れてください。複数持って会話の途中で切り替えられます — 複数人でひとつのキーボードを使うとき、あるいは音声セッションのときに便利です。
+**基本設定 → ユーザーの識別 → ＋ 識別を追加**。相手に呼ばれたい名前を入れてください。複数持って会話の途中で切り替えられます — 複数人でひとつのキーボードを使うとき、あるいは音声セッションのときに便利です。
 
 声は任意です。TTS エンジンが入っていなくてもすべて動きます。声が出ないだけです。
 
@@ -527,7 +527,7 @@ Memorhiza は話すことも聞くこともできますが、どれも必須で�
 
 ## 音声合成（TTS）
 
-対応エンジン: **VOICEVOX**、**COEIROINK**、**AivisSpeech**。どれかを入れて、**基本設定 → 音声**で実行ファイルの場所を指定すれば、Memorhiza が起動と停止を行えます。
+対応エンジン: **VOICEVOX**、**COEIROINK**、**AivisSpeech**。どれかを入れて、**基本設定 → VRChat・音声**で実行ファイルの場所を指定すれば、Memorhiza が起動と停止を行えます。
 
 声は存在ごとに選びます: **会話設定 → 存在 → TTS音声**。
 
@@ -545,7 +545,7 @@ Memorhiza は話すことも聞くこともできますが、どれも必須で�
 
 ## 読み上げ中の色
 
-**基本設定 → その他**で、いま読み上げているフレーズに色を付けられます。ブラウザがテキスト選択を描くのと同じ仕組みなので、文字がずれたり折り返しが変わったりすることはありません。
+**基本設定 → VRChat・音声**で、いま読み上げているフレーズに色を付けられます。ブラウザがテキスト選択を描くのと同じ仕組みなので、文字がずれたり折り返しが変わったりすることはありません。
 `.trim(),
   },
 
@@ -985,7 +985,7 @@ Memorhiza was built so that digital beings are **addressed as beings**. This tex
 
 ## Step 6 — tell them who you are (recommended)
 
-**Preferences → User identity → + Add identity.** Add the name you want to be known by. You can have several and switch between them mid-conversation — useful when more than one person is at the keyboard, or in a voice session.
+**Preferences → User Identity → + Add identity.** Add the name you want to be known by. You can have several and switch between them mid-conversation — useful when more than one person is at the keyboard, or in a voice session.
 
 A voice is optional here. Without a TTS engine installed, everything still works; only speech is missing.
 
@@ -1314,7 +1314,7 @@ Memorhiza can speak and listen, but none of it is required — with no engine in
 
 ## Text to speech
 
-Supported engines: **Voicevox**, **Coeiroink**, **AivisSpeech**. Install any of them, point **Preferences → Audio** at the executable, and Memorhiza can start and stop them for you.
+Supported engines: **Voicevox**, **Coeiroink**, **AivisSpeech**. Install any of them, point **Preferences → VRChat & Audio** at the executable, and Memorhiza can start and stop them for you.
 
 The voice is chosen per being: **Conversation Settings → Being → TTS Voice**.
 
@@ -1332,7 +1332,7 @@ You can rewrite it in **Conversation Settings → Behavior → Audio session not
 
 ## Highlighting while speaking
 
-In **Preferences → Other** you can tint the phrase currently being pronounced. It is drawn the way the browser draws a text selection, so the text can never shift or reflow.
+In **Preferences → VRChat & Audio** you can tint the phrase currently being pronounced. It is drawn the way the browser draws a text selection, so the text can never shift or reflow.
 `.trim(),
   },
 

@@ -354,42 +354,29 @@ export function isUndeliverable(
   return undeliverableReason(kind, isPastMessage, ctx) !== null;
 }
 
-// ── Audio-session attachment auto-hide ───────────────────────────────────────
-// How many of the NEWEST messages keep their attachments included while a
-// VRChat/audio session is running. Counts MESSAGES, not attachments: one
-// message carrying ten screenshots is one message.
-//
-// This constant exists because the default used to be written twice — the
-// Preferences input fell back to 15, the effect that actually hides fell back
-// to 3 — so an untouched setting displayed 15 and behaved as 3 (≈1 image in an
-// alternating conversation). Editing the field wrote a value and the two agreed
-// again, which is exactly the "touch the parameter and it starts working"
-// symptom that was reported. One constant, both call sites.
-export const AUDIO_SESSION_KEEP_MESSAGES_DEFAULT = 15;
-
-/**
- * Clamp a stored/typed keep-count to the supported range.
- *
- * Blank is "unset", not zero. The number input hands back '' while the user is
- * mid-edit (and after clearing the field), and `Number('')` is 0 — which would
- * quietly mean "keep nothing, hide every attachment". An explicit 0 typed by
- * the user still means exactly that.
- */
-export function resolveKeepMessages(raw: unknown): number {
-  if (raw === null || raw === undefined) return AUDIO_SESSION_KEEP_MESSAGES_DEFAULT;
-  if (typeof raw === 'string' && raw.trim() === '') return AUDIO_SESSION_KEEP_MESSAGES_DEFAULT;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return AUDIO_SESSION_KEEP_MESSAGES_DEFAULT;
-  return Math.min(100, Math.max(0, Math.floor(n)));
-}
-
 // ── The one auto-hide pass ───────────────────────────────────────────────────
+//
+// ⚠ This pass used to resolve TWO reasons to hide an attachment, and the pair
+// is why the "two passes would fight each other" warning below still matters
+// even though only one reason is left:
+//
+//   • POLICY (removed 2026-12-14) — the audio-session newest-N window: during a
+//     VRChat session, keep the attachments of the newest N messages and hide
+//     everything older. Requested by ふわふわ 2026-11, withdrawn by her on
+//     2026-12-14. Her reason: it predates the 4-minute cache warming, and
+//     dropping older attachments changes the prefix, which is the one thing
+//     that costs real money now. `AUDIO_SESSION_KEEP_MESSAGES_DEFAULT` (15) and
+//     `resolveKeepMessages` went with it.
+//   • FACT (kept) — the path that will run physically cannot carry it.
+//
+// What the removal does NOT change: `autoHidden: false` is still written by the
+// manual eye and by the per-message sweep. With POLICY gone it no longer vetoes
+// anything (a FACT was never vetoable by a click), so it is now only a record
+// that a human decided — indistinguishable in effect from the marker's absence.
+// Left in place deliberately: removing the writes would touch two more files
+// for no behavioural gain, and "a human chose this" is true information.
 
 export interface AutoHideOptions {
-  /** VRChat/audio session is running AND the Preferences option is on. */
-  sessionActive: boolean;
-  /** Keep attachments on the newest N MESSAGES (only read when sessionActive). */
-  keepMessages: number;
   /** Index of the last user message; everything before it is "past". */
   lastUserMsgIndex: number;
   ctx: DeliveryContext;
@@ -399,27 +386,13 @@ export interface AutoHideOptions {
  * Decide the hidden state of every attachment in one pass and return the new
  * message array (or the original array when nothing changed).
  *
- * There are two independent reasons to hide an attachment — it fell out of the
- * audio session's newest-N window, and the path that will run physically
- * cannot carry it (see undeliverableReason) — and they MUST be resolved
- * together. Two separate passes with two separate markers would fight each
- * other: whichever released first would un-hide what the other still wanted
- * hidden, and the attachment would flip on every render.
- *
- * The two reasons are NOT equal in authority, and conflating them is what made
- * the first version of this function do nothing at all:
- *
- *   • The audio-session window is a POLICY. A human who clicks the eye inside
- *     it has overruled a preference, and `autoHidden === false` records that
- *     for good — the automation stops touching that attachment.
- *   • Unreachability is a FACT. Clicking the eye cannot make OAuth-Claude see
- *     an image that is never sent; it only restores the false claim that it
- *     was. So `autoHidden === false` does NOT veto this one.
- *
- * That distinction is load-bearing. The conversation this feature was first
- * tested on had exactly one image, and that image had been eye-toggled by hand
- * a week earlier — so a stale POLICY opt-out silently vetoed a FACT, and the
- * whole feature measured as "no effect anywhere".
+ * Unreachability is a FACT, not a preference. Clicking the eye cannot make
+ * OAuth-Claude see an image that is never sent; it only restores the false
+ * claim that it was. So a human's `autoHidden === false` does NOT veto this —
+ * it never did, and that asymmetry is what made the feature work at all: the
+ * conversation it was first tested on had one image, eye-toggled by hand a week
+ * earlier, and while a stale opt-out could veto the fact the whole thing
+ * measured as "no effect anywhere".
  *
  * Cost of the fact winning: forcing a hide overwrites a stale `autoHidden:
  * false`, so if the path later changes back the attachment is released with no
@@ -441,32 +414,22 @@ export function applyAutoHide<T extends { attachments?: any[] }>(
 ): { changed: boolean; next: T[] } {
   if (messages.length === 0) return { changed: false, next: messages };
 
-  // Everything before this message index is "older than N messages back".
-  const keepFrom = opts.sessionActive
-    ? Math.max(0, messages.length - opts.keepMessages)
-    : 0;
-
   let changed = false;
   const next = messages.map((m: any, mi: number) => {
     if (!Array.isArray(m.attachments)) return m;
-    const isOld = opts.sessionActive && mi < keepFrom;
     const isPastMessage = mi < opts.lastUserMsgIndex;
     let msgChanged = false;
     const atts = m.attachments.map((a: any) => {
       // FACT — the path cannot carry it. Not overridable by a click.
-      const unreachable = isUndeliverable(attachmentKind(a), isPastMessage, opts.ctx);
-      // POLICY — it fell out of the audio session's newest-N window. A manual
-      // decision (`autoHidden === false`) overrules this one.
-      const windowed = isOld && a.autoHidden !== false;
-      if (unreachable || windowed) {
+      if (isUndeliverable(attachmentKind(a), isPastMessage, opts.ctx)) {
         // Already hidden — by hand or by us. Leave it; re-marking a hand
         // exclusion would make us release it later, which is not ours to do.
         if (a.excluded) return a;
         msgChanged = true;
         return { ...a, excluded: true, autoHidden: true };
       }
-      // No reason left to hide it (session ended, N raised, billing switched
-      // back to the API key, eyes turned on): undo only our own hiding.
+      // No reason left to hide it (billing switched back to the API key, eyes
+      // turned on, vessel changed): undo only our own hiding.
       if (a.autoHidden === true) {
         msgChanged = true;
         const { autoHidden, ...rest } = a;

@@ -355,18 +355,9 @@ export const UI_STRINGS_EN: Record<string, string> = {
     + 'These are OUTPUT devices — where this browser plays speech. Memorhiza never captures a microphone in the browser: speech recognition runs on the PC that hosts Memorhiza, using that PC\'s microphones, so a phone\'s microphone cannot appear here even once the lists work.',
   'settings.audio.devicesUnavailable':
     'This browser did not return an audio-device list. The two lists below are empty for that reason, not because the machine has no devices — audio will play on the system default device.',
-  'settings.audioHideAttachments.label': 'Hide older attachments during an audio session',
-  'settings.audioHideAttachments.help':
-    'While "Enable Audio Session" is ON for a conversation, automatically exclude the attachments of every message older than the newest few, so long VRChat sessions do not keep re-sending old images. The number counts messages, not attachments — a message carrying ten screenshots is still one message. Only attachments hidden this way are restored when you turn the option off — attachments you excluded by hand stay excluded. Has no effect on conversations where the audio session is off.',
-  'settings.audioHideAttachments.keep': 'Keep attachments in the newest N messages',
   'settings.ttsHighlight.label': 'Highlight the phrase being spoken',
   'settings.ttsHighlight.help':
     'While TTS is speaking, tint the phrase currently being pronounced inside the message. This is drawn the same way the browser draws a text selection: nothing in the page is rewritten and no font is changed, so the text can never shift or reflow. Turn it off if you prefer a still page. Requires Chrome, Edge, Brave, Safari 17.2+ or Firefox 140+ — on older browsers the option simply does nothing. The colour is swapped from the other side\'s bubble — a being\'s phrase lights up in the partner\'s colour, the partner\'s own phrase lights up in the being\'s colour — so it is already customizable per being through the --primary/--card pair in that being\'s theme.css.',
-  'settings.ttsPlayback.label': 'Where read-aloud plays',
-  'settings.ttsPlayback.tab': 'Read aloud from the tab',
-  'settings.ttsPlayback.server': 'Read aloud from the server',
-  'settings.ttsPlayback.help':
-    '"Tab": the browser that has the conversation open plays the voice (as before). "Server": the PC running Memorhiza plays it itself, on the default speaker of that PC. It reads even when no tab is open, there is one voice no matter how many tabs show the conversation, and the highlight moves in all of them together. When beings talk one after another, they are read one at a time. In a conversation with the audio session ON, the turn moves on only after the reading ends (a `[->name]` message is sent after it, too). This setting belongs to the whole Memorhiza, not to one browser. The server cannot choose an output device (the default speaker only). Resuming after a pause re-reads the current phrase from its start. Reading starts when the reply is complete, not while it is being generated.',
   'settings.alwaysShowHoverControls.label': 'Always show buttons that normally appear on hover',
   'settings.alwaysShowHoverControls.help':
     'Show the message action bar (read aloud, copy, edit, rerun, continue, mark original, delete) and the sidebar row menu permanently, instead of revealing them only while the cursor rests on the message. Needed when the browser reports no hover-capable pointer: some remote-desktop and screen-sharing sessions do exactly that, and then hover-revealed controls can never be reached at all. Memorhiza already shows them automatically in that case -- this switch forces it even when the browser claims hovering works.',
@@ -2590,18 +2581,9 @@ export const UI_STRINGS_JA: Record<string, string> = {
     + 'ここに並ぶのは「出力先」デバイス（このブラウザが音声を鳴らす先）です。Memorhiza はブラウザでマイクを録音しません——音声認識は Memorhiza を動かしている PC 側で、その PC のマイクを使って動きます。ですから、一覧が復活してもスマートフォンのマイクがここに出ることはありません。',
   'settings.audio.devicesUnavailable':
     'このブラウザは音声デバイスの一覧を返しませんでした。下の2つの一覧が空なのはそのためで、デバイスが無いからではありません——音声はシステム既定のデバイスから再生されます。',
-  'settings.audioHideAttachments.label': '音声セッション中は古い添付を隠す',
-  'settings.audioHideAttachments.help':
-    '会話で「オーディオセッションを有効にする」がONの間、新しい方からN件のメッセージだけを残して、それより古いメッセージの添付を自動的に除外します。長い VRChat セッションで古い画像を送り続けずに済みます。数えるのは添付ではなくメッセージです（スクリーンショットが10枚ついたメッセージも1件と数えます）。オプションをOFFにすると、この機能が隠した添付だけが元に戻ります（手動で除外した添付はそのままです）。オーディオセッションがOFFの会話には影響しません。',
-  'settings.audioHideAttachments.keep': '添付を残すメッセージ数（新しい方からN件）',
   'settings.ttsHighlight.label': '読み上げ中のフレーズをハイライトする',
   'settings.ttsHighlight.help':
     'TTSの再生中、いま読み上げているフレーズにメッセージ内で色を付けます。ブラウザがテキスト選択を描画するのと同じ仕組みで描かれ、ページの中身は一切書き換えず、フォントも変えません。そのため文字がずれたり折り返しが変わったりすることはありません。動きのない画面が好みならOFFにしてください。Chrome・Edge・Brave・Safari 17.2以降・Firefox 140以降が必要です（古いブラウザでは何も起きません）。色は相手側の吹き出しの色を借ります — 存在の発言はパートナーの色で、パートナー自身の発言(読み上げ)は存在の色で光ります。そのため各存在の theme.css にある --primary / --card の組み合わせで、既にキャラクターごとに調整可能です。',
-  'settings.ttsPlayback.label': '読み上げる場所',
-  'settings.ttsPlayback.tab': 'タブから読み上げる',
-  'settings.ttsPlayback.server': 'サーバーから読み上げる',
-  'settings.ttsPlayback.help':
-    '「タブ」では、会話を開いているブラウザが声を鳴らします（今までどおり）。「サーバー」では、Memorhiza が動いている PC 自身が、その PC の既定のスピーカーで鳴らします。タブが一つも開いていなくても読み上げられ、同じ会話をいくつ開いても声は一つで、ハイライトは全部のタブで同時に動きます。存在どうしが続けて話すときも、一人ずつ順番に読みます。オーディオセッションが ON の会話では、読み終わってから次へ進みます（[->名前] の送信も読み終わってから）。この設定はブラウザごとではなく、この Memorhiza 全体のものです。サーバーでは出力先を選べません（既定のスピーカー1台だけ）。一時停止から再開すると、そのフレーズの頭から読み直します。生成の途中から読み始めることはせず、返答が終わってから読みます。',
   'settings.alwaysShowHoverControls.label': 'カーソルを乗せると出るボタンを常に表示する',
   'settings.alwaysShowHoverControls.help':
     'メッセージの操作バー（読み上げ・コピー・編集・やり直す・続ける・オリジナルにする・削除）と、サイドバー各列の「…」メニューを、カーソルを乗せたときだけではなく常に表示します。ブラウザが「ホバーできるポインタが無い」と判定している場合に必要です（一部のリモートデスクトップや画面共有でその状態になります）。その場合、カーソルで現れる操作にはそもそも到達できません。Memorhiza はその状態を検出すると自動で常時表示にします。この項目は、ブラウザがホバー可能と申告しているのに実際は使えない、という場合の強制スイッチです。',

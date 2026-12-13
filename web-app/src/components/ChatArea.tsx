@@ -88,7 +88,7 @@ import { withSpeakerTag } from '@/lib/audioSpeakerTag';
 import { lastTurnTimes, keepWarmWaitMs, keepWarmMinutes, keepWarmMs, KEEP_WARM_DEFAULT_MIN, KEEP_WARM_MIN_CHOICES } from '@/lib/audioKeepWarm';
 import KeepWarmChip from './KeepWarmChip';
 import { setUnloadGuard, useBusyLabel } from '@/lib/unloadGuard';
-import { applyAutoHide, attachmentTokens, attachmentKind, isUndeliverable, wireCarriesMedia, resolveBridge, resolveKeepMessages, bridgedDescriptionText, isPdfAttachment, pdfInfoFor, rememberPdfInfo } from '@/lib/attachmentVisibility';
+import { applyAutoHide, attachmentTokens, attachmentKind, isUndeliverable, wireCarriesMedia, resolveBridge, bridgedDescriptionText, isPdfAttachment, pdfInfoFor, rememberPdfInfo } from '@/lib/attachmentVisibility';
 import { sweepMessageAttachments } from '@/lib/messageAttachmentSweep';
 import { ensureAudioPermission } from '@/lib/audioSink';
 import { estimateTokensForModel } from '@/lib/tokenEstimate';
@@ -106,7 +106,6 @@ import type { AutoTriggers } from '@/lib/autoTriggers';
 import { ANCHOR_DEFAULTS, parseAnchorSettings } from '@/lib/anchor';
 import type { AnchorSettings, AnchorReport } from '@/lib/anchor';
 import { showStockPanel } from '@/lib/stockPanel';
-import { serverSpeechAction } from '@/lib/serverSpeechClient';
 import type { StockNote } from '@/lib/stockPanel';
 import CameraPanel from './CameraPanel';
 import LiveSession from './LiveSession';
@@ -2662,33 +2661,23 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     // another value happening to carry it.
   }, [messages, saveThinkingToLog, systemTokens, attachmentInstructionTokens, loading, deliveryCtx, lastUserMsgIndex, localAiName]);
 
-  // ── Auto-hide older attachments during an audio session ───────────────────
-  // A long VRChat session accumulates screenshots; every one of them is re-sent
-  // on every turn. When the Preferences option is on AND this conversation has
-  // the audio session enabled, keep the attachments carried by the newest N
-  // MESSAGES included and exclude everything older.
+  // ── Hide attachments the path that will run cannot carry ──────────────────
+  // One pass over every attachment: anything the wire or the vessel physically
+  // cannot take is marked `excluded` (with `autoHidden: true`, so it is
+  // released again if the path changes back). See attachmentVisibility.
   //
-  // N counts messages, not attachments: a message with ten screenshots is one
-  // message. "Older than N messages back" is the whole rule.
-  //
-  // This reuses the existing per-attachment `excluded` flag (same one the manual
-  // eye toggle writes), so nothing new has to be taught to the send path, the
-  // history filter or the token counter. The extra `autoHidden` marker is what
-  // makes it reversible: only attachments this effect hid are ever un-hidden.
-  // An attachment excluded by hand stays excluded, even if it falls inside the
-  // newest N — the automation never overrides a human decision.
-  const hideOldAttachments = globalSettings?.audioSessionHideOldAttachments === true;
-  const keepMessages = resolveKeepMessages(globalSettings?.audioSessionKeepMessages);
-
+  // ⚠ This effect ALSO applied an audio-session window until 2026-12-14 — keep
+  // the attachments of the newest N messages, hide everything older — removed
+  // at ふわふわ's request: it predates the 4-minute cache warming, and dropping
+  // older attachments is exactly what loses the cached prefix it is cheaper to
+  // keep. Nothing is hidden for policy reasons any more, only for fact.
   useEffect(() => {
     const { changed, next } = applyAutoHide(messages as any[], {
-      sessionActive: vrchatMode && hideOldAttachments,
-      keepMessages,
       lastUserMsgIndex,
       ctx: deliveryCtx,
     });
     if (changed) setMessages(next as any);
-  }, [messages, vrchatMode, hideOldAttachments, keepMessages, deliveryCtx, lastUserMsgIndex]);
+  }, [messages, deliveryCtx, lastUserMsgIndex]);
 
   // ── Back-fill `descriptionTokens` for descriptions that pre-date the field ──
   // A bridged attachment costs its description, not its pixels. The measurement
@@ -5844,10 +5833,6 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     }
     setMessages(prev => prev.filter(m => m.id !== id));
     if (id === firstOriginalMessageId) setFirstOriginalMessageId(null);
-    // A message the SERVER is reading must stop sounding when it is deleted —
-    // the tab has no player to silence in server mode, so ask. Harmless in tab
-    // mode (the server has nothing for that id). Fire-and-forget on purpose.
-    void serverSpeechAction({ action: 'stop', messageId: id });
     // Deletion diverges NEXUS history from Anthropic's session record →
     // invalidate the OAuth session for the next generation.
     setAgentSession(null);
@@ -5866,9 +5851,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       if (m.id !== msgId) return m;
       return {
         ...m,
-        // `autoHidden: false` marks this attachment as manually decided, so the
-        // audio-session auto-hide effect stops touching it — otherwise it would
-        // immediately re-hide anything the user un-hides by hand mid-session.
+        // `autoHidden: false` records that a human decided this one. It stopped
+        // the audio-session auto-hide from re-hiding it mid-session until that
+        // window was removed (2026-12-14); kept because the per-message sweep
+        // writes the same marker and the two eyes must leave the same state.
         attachments: m.attachments.map((a: any) => a.id === attId ? { ...a, excluded: !a.excluded, autoHidden: false } : a)
       };
     }));

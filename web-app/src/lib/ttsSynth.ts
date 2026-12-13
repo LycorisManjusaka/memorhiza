@@ -2,9 +2,14 @@
  * One TTS segment -> WAV bytes, for every engine NEXUS drives.
  *
  * Moved out of app/api/tts/synthesize/route.ts unchanged (2026-11-17) so the
- * server-side speaker (lib/serverSpeech.ts) can call it without going through
- * HTTP. A route file cannot export helpers, and next/server cannot be imported
- * outside the Next runtime, so the core lives here and the route only wraps it.
+ * server-side speaker could call it without going through HTTP. A route file
+ * cannot export helpers, and next/server cannot be imported outside the Next
+ * runtime, so the core lives here and the route only wraps it.
+ *
+ * ⚠ That caller is gone — server-side read-aloud was removed on 2026-12-14. The
+ * split is kept because the reason for it still holds for the route, and
+ * putting the core back inside the route would re-create the original problem
+ * the next time something server-side needs to synthesise.
  */
 import fs from 'fs';
 import { convertEnglishToKatakana } from '@/lib/ttsEnToKatakana';

@@ -10,6 +10,8 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import nodeFs from 'node:fs';
+import nodePath from 'node:path';
 import { parseGuideHref, searchGuide, GUIDE_HREF_PREFIX } from '../../src/lib/guideNav';
 import { getGuidePages, GUIDE_PAGE_ORDER, GUIDE_HOME } from '../../src/lib/userGuide';
 
@@ -245,5 +247,54 @@ describe('the guide document itself', () => {
     const marker = 'excruciating visual detail';
     assert.ok(en.includes(marker), 'portrait prompt missing from the English page');
     assert.ok(ja.includes(marker), 'portrait prompt was translated in the Japanese page');
+  });
+  it('every Preferences tab the guide names is a tab that exists', () => {
+    // The guide tells the reader which TAB a control lives in, in prose, inside
+    // a markdown string. tsc cannot check it and a proofreader will not notice
+    // a tab that was renamed or a control that moved — the reader opens the
+    // named tab, the control is not there, and nothing reports a problem. That
+    // is the same failure as a dead link, one layer up.
+    //
+    // ⚠ WHAT THIS DOES NOT CATCH, measured before trusting it. It checks that
+    // the NAME is a tab, not that the control is IN that tab. The defect that
+    // prompted it — both languages sending readers to Other / その他 for the
+    // read-aloud highlight, which lives in the VRChat tab — passes this test,
+    // because "Other" is a real tab. Reverting that line and re-running was a
+    // clean pass. So this is a spell-checker for tab names, not a map checker;
+    // the wrong-but-real tab still needs a human.
+    //
+    // It is kept because it is not empty: on the day it was written it caught
+    // four names that are not tabs at all — "User identity" (the screen says
+    // "User Identity"), "Audio" and "音声" (the screen says "VRChat & Audio" /
+    // "VRChat・音声"), and "ユーザー識別" (the screen says "ユーザーの識別").
+    // Three of those predate this change; one was mine, written an hour earlier
+    // and caught here before it shipped. The label must match the i18n string
+    // CHARACTER FOR CHARACTER, because that is what the reader sees on the
+    // button.
+    const labels = {
+      en: ['API Keys', 'VRChat & Audio', 'User Identity', 'Runner', 'Other'],
+      ja: ['APIキー', 'VRChat・音声', 'ユーザーの識別', 'ランナー', 'その他'],
+    } as const;
+    const lead = { en: 'Preferences → ', ja: '基本設定 → ' } as const;
+    for (const lang of ['en', 'ja'] as const) {
+      // The i18n dictionary is the source of the labels above; if a tab is
+      // renamed there and not here, this list is the thing that must change.
+      const src = nodeFs.readFileSync(nodePath.join(process.cwd(), 'src/lib/i18n.tsx'), 'utf8');
+      for (const l of labels[lang]) {
+        assert.ok(src.includes(`'${l}'`), `tab label ${l} is no longer in i18n (${lang})`);
+      }
+      let found = 0;
+      for (const page of getGuidePages(lang)) {
+        let at = page.body.indexOf(lead[lang]);
+        while (at >= 0) {
+          const after = page.body.slice(at + lead[lang].length, at + lead[lang].length + 40);
+          const ok = labels[lang].some(l => after.startsWith(l));
+          assert.ok(ok, `${lang}/${page.id}: names a Preferences tab that does not exist: ${JSON.stringify(after.slice(0, 20))}`);
+          found += 1;
+          at = page.body.indexOf(lead[lang], at + 1);
+        }
+      }
+      assert.ok(found >= 3, `${lang}: expected the guide to point at Preferences tabs; found ${found}`);
+    }
   });
 });

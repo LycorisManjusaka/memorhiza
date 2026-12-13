@@ -142,17 +142,15 @@ export interface RunTurnDeps {
     deliver: () => Promise<unknown>;
   } | null>;
   /**
-   * Server-side read-aloud (lib/serverSpeech.ts at the call site). Called with
-   * the SAVED reply of a conversation whose audio session is ON; resolves when
-   * the voice has finished or was stopped. The call site answers at once when
-   * the house reads from the tab instead, so the runner need not know the mode.
-   * Never throws by contract; the runner guards anyway. Absent in tests.
+   * ⚠ REMOVED 2026-12-14: `speakReply` — server-side read-aloud, awaited HERE,
+   * between the save and `[->name]` delivery. It is gone with the feature it
+   * served ("read aloud from the server", つよ 2026-11-17, withdrawn by her on
+   * 2026-12-14). Recorded because its absence is load-bearing: the turn used to
+   * hold the runner's lease while a voice played, so a TTS engine that stalled
+   * stalled the TURN — the reply could fail to finish and fail to save, which
+   * is the first reason she gave for withdrawing it. Nothing now awaits audio
+   * inside a turn. Tab-side read-aloud is unaffected; it never ran here.
    */
-  speakReply?: (a: {
-    messageId: string;
-    content: string;
-    onPhrase: (index: number, total: number) => void;
-  }) => Promise<void>;
   /** fsStorage.loadLog */
   loadLog: (convoId: string) => Promise<Record<string, unknown> | null>;
   /** fsStorage.saveLog */
@@ -1701,43 +1699,17 @@ export async function runTurnForQueue(
       };
     }
     saved = true;
-    // Audio session + "read aloud: server": the voice is PART OF THE TURN. The
-    // reply is already on disk and on every tab (the save above published it);
-    // the lease is still held, so a message sent meanwhile waits in the stock
-    // exactly as it does while the being thinks, and `[->name]` below goes out
-    // only after the last phrase — the other being must not start answering a
-    // sentence that is still being spoken (つよ, 2026-11-17). Not on a handoff
-    // hop: the vessel taking over has not said its part yet.
-    // ⚠ NOT after a Stop (トカゲくん, 2026-11-17): a stopped turn still saves its
-    // partial reply, and reading that partial aloud AFTER the person pressed
-    // Stop is the opposite of what they asked for — the Stop listener had
-    // already silenced an empty queue, so nothing could stop the voice that
-    // started afterwards.
-    if (!pass.handoff && deps.speakReply && !deps.wasStopped?.() && (log as Record<string, unknown>).vrchatMode === true) {
-      const spoken = String(finalAssistant.content ?? '');
-      if (spoken.trim()) {
-        const say = (detail: string | null) => deps.onRawText?.(`data: ${JSON.stringify({
-          type: 'tool_activity', tool: 'speech', name: 'speech', detail,
-        })}
-
-`);
-        try {
-          await deps.speakReply({
-            messageId: String(finalAssistant.id),
-            content: spoken,
-            // One frame per phrase: progress for the busy line, and traffic that
-            // keeps a watching tab's stall detector from calling a long reading dead.
-            onPhrase: (i, n) => say(`${i + 1}/${n}`),
-          });
-        } catch (e) {
-          console.warn('[tts/server] read-aloud failed; the turn continues:', e);
-        } finally {
-          deps.onRawText?.(`data: ${JSON.stringify({ type: 'tool_activity', tool: null })}
-
-`);
-        }
-      }
-    }
+    // ⚠ A reading-aloud step used to sit HERE, between the save and the
+    // `[->name]` delivery below, and it was AWAITED (see the `speakReply` note
+    // in the deps). Removed with the feature on 2026-12-14. Two consequences
+    // worth knowing, because both were deliberate properties of the old code:
+    //   · a turn no longer waits for audio, so an engine that never answers
+    //     can no longer keep the lease and leave the reply unfinished;
+    //   · `[->name]` now goes out as soon as the reply is saved, instead of
+    //     after the last spoken phrase. The receiving being could in principle
+    //     start answering a sentence a tab is still reading aloud — nobody in
+    //     this house has the server voice to collide with any more, and tab
+    //     playback never blocked this path even when the feature existed.
     if (routePlan) { try { await routePlan.deliver(); } catch { /* deliver never throws; belt and braces */ } }
     lastMessageId = String(pass.assistant.id);
     lastSavedAt = deps.nowMs();

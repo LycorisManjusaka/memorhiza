@@ -28,8 +28,6 @@ import { buildRewriteUserMsg } from '@/lib/anchorRewrite';
 import { planBeingRoutes } from '@/lib/beingRouteExec';
 import { applySelfWakeFromReply, ensureWakeClock } from '@/lib/wakeClock';
 import type { AnchorMessage } from '@/lib/anchor';
-import { serverSpeech, speechModeFromSettings } from '@/lib/serverSpeech';
-import { assistantSpeechSentences } from '@/lib/ttsSentences';
 import { autoTurnsHeldForLog, isWakeItem, passIsUnattended } from '@/lib/autoHold';
 import { autoGapStatusFor, recordAutoTurn } from '@/lib/autoGap';
 import { soulUpdateRunning } from '@/lib/soulUpdateHold';
@@ -528,8 +526,6 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
       const offStop = onStop(t.convoId, turnId, () => {
         stopped = true;
         try { stopCtl.abort(); } catch { /* already aborted */ }
-        // Stop also silences a reply the server is still reading for this turn.
-        serverSpeech().stop({ convoId: t.convoId });
       });
 
       // Stocks this turn wrote into with `[->name]` — kicked after the turn ends.
@@ -597,24 +593,6 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
               notice: plan.notice,
               deliver: async () => { routed.push(...await plan.deliver()); },
             };
-          },
-          // Server-side read-aloud. Answers at once unless the house reads from
-          // the server; the voice is the being's own (settings.json).
-          speakReply: async (a) => {
-            if (speechModeFromSettings(globalSettings) !== 'server') return;
-            const q = serverSpeech();
-            q.setMode('server');
-            const pitch = Number(t.settings?.voicePitch);
-            const sentences = assistantSpeechSentences(
-              a.content,
-              (t.settings?.aiVoice as Record<string, unknown> | undefined) ?? null,
-              Number.isFinite(pitch) ? pitch : 0,
-            );
-            if (!sentences.length) return;
-            await q.speak(
-              { messageId: a.messageId, convoId: t.convoId, folderName: t.being, isUser: false, sentences },
-              a.onPhrase,
-            );
           },
           runAnchor: async (a) => {
             const r = await execAnchor({

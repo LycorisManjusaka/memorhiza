@@ -12,10 +12,13 @@
  * does the other. So the direction is computed here, once, and both import it.
  *
  * Nothing here is new policy. `excluded` is the same flag the single eye
- * writes, and `autoHidden: false` is the same marker — it records a HUMAN
- * decision so the audio-session auto-hide stops touching these attachments
- * (see attachmentVisibility.applyAutoHide: policy yields to a hand, fact does
- * not).
+ * writes, and `autoHidden: false` is the same marker the single eye writes.
+ *
+ * ⚠ That marker used to DO something here: it told the audio-session auto-hide
+ * to stop touching these attachments. That window was removed on 2026-12-14
+ * (ふわふわ), so the marker now only records that a human decided — the one
+ * remaining reason to hide, unreachability, was never vetoable by a click. It
+ * is still written so the two eyes agree on what they leave behind.
  */
 
 import { attachmentKind, isUndeliverable, type DeliveryContext } from './attachmentVisibility';

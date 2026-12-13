@@ -59,11 +59,12 @@ export interface MirroredGlobalSettings {
   betrayalDefense?: boolean;
   maxToolIterations?: number;
   /**
-   * Who plays read-aloud: a browser tab (default) or the NEXUS process itself
-   * (lib/serverSpeech.ts). A property of the house — there is one loudspeaker —
-   * and read by the runner, which has no browser.
+   * ⚠ `ttsPlayback` ('tab' | 'server') lived here until 2026-12-14, when
+   * server-side read-aloud was removed. A `user_settings.json` written before
+   * that date may still carry the key; nothing reads it. `keptUserSettings`
+   * below does NOT preserve it, so the first PATCH after this change drops it —
+   * which is correct: a stored setting no code consults is a false signpost.
    */
-  ttsPlayback?: 'tab' | 'server';
   /**
    * The language the screen was last set to, under its OWN name — NOT
    * `language`, for the reason in the header: `language` is also the
@@ -106,8 +107,6 @@ export function pickMirroredGlobalSettings(g: unknown): MirroredGlobalSettings {
   const n = Number(src.maxToolIterations);
   if (Number.isFinite(n) && n > 0) out.maxToolIterations = Math.min(300, Math.max(1, Math.round(n)));
 
-  if (src.ttsPlayback === 'tab' || src.ttsPlayback === 'server') out.ttsPlayback = src.ttsPlayback;
-
   // Same test the UI dictionaries use: 'ja' (or 'ja-*') vs everything else.
   if (typeof src.language === 'string' && src.language.trim()) {
     const l = src.language.trim().toLowerCase();
@@ -131,7 +130,7 @@ export function pickMirroredGlobalSettings(g: unknown): MirroredGlobalSettings {
  */
 export function mirrorChanged(a: MirroredGlobalSettings, b: MirroredGlobalSettings): boolean {
   return a.betrayalDefense !== b.betrayalDefense || a.maxToolIterations !== b.maxToolIterations ||
-    a.ttsPlayback !== b.ttsPlayback || a.screenLanguage !== b.screenLanguage;
+    a.screenLanguage !== b.screenLanguage;
 }
 
 /**

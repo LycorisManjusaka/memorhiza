@@ -74,8 +74,6 @@ test('an undeliverable DeepSeek clip is auto-excluded, which is what stops the 4
     { attachments: [{ id: 'a1', isVideo: true, type: 'video/mp4' }] },
   ];
   const { changed, next } = applyAutoHide(messages as any, {
-    sessionActive: false,
-    keepMessages: 15,
     lastUserMsgIndex: 0,
     ctx: ctx(),
   });
@@ -89,8 +87,6 @@ test('an image on the same path is left alone', () => {
     { attachments: [{ id: 'a1', isImage: true, type: 'image/png' }] },
   ];
   const { changed } = applyAutoHide(messages as any, {
-    sessionActive: false,
-    keepMessages: 15,
     lastUserMsgIndex: 0,
     ctx: ctx(),
   });
