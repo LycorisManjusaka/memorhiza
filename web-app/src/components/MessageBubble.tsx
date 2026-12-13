@@ -28,6 +28,7 @@ import ClickTip from './ClickTip';
 import { applySinkId } from '@/lib/audioSink';
 import { highlightTtsPhrase, reapplyTtsHighlight, clearTtsHighlight } from '@/lib/ttsHighlight';
 import { attachmentTokens, attachmentKind, undeliverableReason } from '@/lib/attachmentVisibility';
+import { messageSweepApplies, messageSweepHides } from '@/lib/messageAttachmentSweep';
 import { copyText } from '@/lib/clipboard';
 import { copyTextForMessage } from '@/lib/copySpeaker';
 import { isLocalFileRef, mediaKindOf, workspaceFileUrl, baseNameOf, makeMarkdownUrlTransform } from '@/lib/inlineMedia';
@@ -195,7 +196,7 @@ function leaveAutoPlayLine(id: string): void {
   if (i >= 0) autoPlayWaiters.splice(i, 1);
 }
 
-function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAttachment, onToggleThinking, reuseThinking = false, onRerun, onContinue, onAudioStateChange, onSpeakingChange, onTtsStatus, globalSettings, folders, folderName, isVRChatMode, deliveryCtx, isPastMessage = false, isOriginal = true, isFirstOriginal = false, onSetFirstOriginal, onCopyLink, linkCopied = false, onAnchor, anchorBusy = false }: any) {
+function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAttachment, onToggleMessageAttachments, onToggleThinking, reuseThinking = false, onRerun, onContinue, onAudioStateChange, onSpeakingChange, onTtsStatus, globalSettings, folders, folderName, isVRChatMode, deliveryCtx, isPastMessage = false, isOriginal = true, isFirstOriginal = false, onSetFirstOriginal, onCopyLink, linkCopied = false, onAnchor, anchorBusy = false }: any) {
   const t = useT();
   const houseZone = useHouseTimeZone(); // screen times follow the server process clock (lib/houseClock)
   const { isMobile } = useDevice();
@@ -2133,6 +2134,21 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
           // would only queue a duplicate.
           if (!isUser && onAnchor) tail.push({ key: 'anchor', run: () => { if (!anchorBusy) onAnchor(msg.id); }, label: anchorBusy ? t('bubble.anchor.running') : t('bubble.anchor'), icon: anchorBusy ? <Loader2 size={14} className="animate-spin" /> : <Anchor size={14} />, tone: 'text-muted-foreground hover:text-sky-500' });
           tail.push({ key: 'delete', run: onDelete, label: isOriginal ? t('bubble.delete.original') : t('bubble.delete.cloned'), icon: <Trash2 size={14} />, tone: 'text-red-400 hover:text-red-500' });
+          // One eye for every attachment on THIS message (ふわふわ, 2026-12-13).
+          // Appears only from MESSAGE_SWEEP_MIN attachments up: at one, the
+          // per-attachment eye is already on screen doing the same thing.
+          // Direction comes from the same function the handler uses, so the
+          // icon cannot point the other way from what the click does.
+          if (onToggleMessageAttachments && messageSweepApplies(msg.attachments)) {
+            const willHide = messageSweepHides(msg.attachments);
+            tail.push({
+              key: 'attsweep',
+              run: () => onToggleMessageAttachments(),
+              label: (willHide ? t('bubble.att.hideAllHere') : t('bubble.att.showAllHere')).replace('{n}', String(msg.attachments.length)),
+              icon: willHide ? <EyeOff size={14} /> : <Eye size={14} />,
+              tone: willHide ? 'text-muted-foreground hover:text-red-400' : 'text-red-400 hover:text-muted-foreground',
+            });
+          }
           return (
           <div className={`absolute transition-opacity flex gap-1 ${
             // DESKTOP WRAPS (つよ, 2026-11-12): the row had grown to eight or

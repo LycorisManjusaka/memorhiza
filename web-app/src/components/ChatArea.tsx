@@ -89,6 +89,7 @@ import { lastTurnTimes, keepWarmWaitMs, keepWarmMinutes, keepWarmMs, KEEP_WARM_D
 import KeepWarmChip from './KeepWarmChip';
 import { setUnloadGuard, useBusyLabel } from '@/lib/unloadGuard';
 import { applyAutoHide, attachmentTokens, attachmentKind, isUndeliverable, wireCarriesMedia, resolveBridge, resolveKeepMessages, bridgedDescriptionText, isPdfAttachment, pdfInfoFor, rememberPdfInfo } from '@/lib/attachmentVisibility';
+import { sweepMessageAttachments } from '@/lib/messageAttachmentSweep';
 import { ensureAudioPermission } from '@/lib/audioSink';
 import { estimateTokensForModel } from '@/lib/tokenEstimate';
 import { createTurnAccState } from '@/lib/turnAccState';
@@ -5873,6 +5874,18 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     }));
   };
 
+  // The same eye, applied to every attachment ON ONE MESSAGE (ふわふわ,
+  // 2026-12-13). Direction and marker live in lib/messageAttachmentSweep so the
+  // button in MessageBubble and this state change cannot disagree about which
+  // way the next click points.
+  const handleToggleMessageAttachments = (msgId: string) => {
+    const idx = messages.findIndex(m => m.id === msgId);
+    if (idx < 0) return;
+    const swept = sweepMessageAttachments(messages[idx].attachments, idx < lastUserMsgIndex, deliveryCtx);
+    if (swept === messages[idx].attachments) return;
+    setMessages(messages.map(m => (m.id === msgId ? { ...m, attachments: swept } : m)));
+  };
+
   const handleDeleteAttachment = (msgId: string, attId: string) => {
     const msg = messages.find(m => m.id === msgId);
     const att = msg?.attachments?.find((a: any) => a.id === attId);
@@ -6218,7 +6231,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   const liveHandlersRef = React.useRef<any>({});
   liveHandlersRef.current = {
     handleEdit, handleDelete, handleRerun, handleContinue,
-    handleToggleAttachment, handleDeleteAttachment,
+    handleToggleAttachment, handleDeleteAttachment, handleToggleMessageAttachments,
     handleSetFirstOriginal, handleToggleThinking, handleCopyLink, handleAnchor,
   };
   const bubbleCbCacheRef = React.useRef<Map<string, any>>(new Map());
@@ -6243,6 +6256,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
         onDelete: () => liveHandlersRef.current.handleDelete(id),
         onToggleAttachment: (attId: string) => liveHandlersRef.current.handleToggleAttachment(id, attId),
         onDeleteAttachment: (attId: string) => liveHandlersRef.current.handleDeleteAttachment(id, attId),
+        onToggleMessageAttachments: () => liveHandlersRef.current.handleToggleMessageAttachments(id),
         onSetFirstOriginal: () => liveHandlersRef.current.handleSetFirstOriginal(id),
         onToggleThinking: () => liveHandlersRef.current.handleToggleThinking(id),
         onCopyLink: () => liveHandlersRef.current.handleCopyLink(id),
