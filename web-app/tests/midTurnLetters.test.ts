@@ -82,9 +82,13 @@ const route = fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/route.t
 
 test('every hand-over point for interjections also asks for mid-turn letters', () => {
   // 2 OAuth hooks + Anthropic-compat + Claude API + Gemini + OpenAI-shaped
+  // + Google AI Studio (2026-12-13: that one was missing all three, which is
+  // how つよ's interjection into a live turn vanished. The number is pinned
+  // because a NEW provider path with only half the hand-over wired is exactly
+  // the failure this counts — it caught the AI Studio half-wiring the same day).
   const drains = (route.match(/= drainInjections\(injectTurnId\)/g) || []).length;
   const polls = (route.match(/await midTurnLetterNotice\(injectTurnId, enqueue\)/g) || []).length;
-  assert.equal(drains, 6);
+  assert.equal(drains, 7);
   assert.equal(polls, drains);
 });
 

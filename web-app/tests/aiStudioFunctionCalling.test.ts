@@ -172,14 +172,23 @@ test('the two environment notices do not contradict each other about tools', () 
 test('the grounding option states the retention fact', () => {
   assert.match(aiStudioToolModeNotice('ja', 'grounding'), /30日間/);
   assert.match(aiStudioToolModeNotice('en', 'grounding'), /30 days/);
-  for (const lang of ['ja', 'en'] as const) {
-    const label = lang === 'ja'
-      ? 'model.aistudio.toolMode.grounding' : 'model.aistudio.toolMode.grounding';
-    assert.ok(label.length > 0);
-  }
+  // The LABEL on the radio states it too, in both languages. Pinned as the
+  // fact, not as one wording: つよ rewrote the Japanese on 2026-12-13 and this
+  // test held the old sentence verbatim, so the edit failed a test that had
+  // no complaint about it. What matters is that the retention is said and
+  // that it stays attached to search — nothing here measured it for Python.
   const i18n = src('lib/i18n.tsx');
-  assert.match(i18n, /'model\.aistudio\.toolMode\.grounding': 'Google search \(grounding\) — kept 30 days, may be reviewed'/);
-  assert.match(i18n, /30日間残る、確認されることあり/);
+  const label = (needle: string) => {
+    const i = i18n.indexOf(needle);
+    assert.ok(i > 0, needle);
+    return i18n.slice(i, i18n.indexOf('\n', i));
+  };
+  const ja = label("'model.aistudio.toolMode.grounding': 'Google の");
+  assert.match(ja, /30日間/);
+  assert.match(ja, /人が読むことがあります/);
+  const en = label("'model.aistudio.toolMode.grounding': 'Google search,");
+  assert.match(en, /30 days/);
+  assert.match(en, /may be read by a person/);
 });
 
 // ── the tab, the surface and the settings key ───────────────────────────────
@@ -330,4 +339,133 @@ test('screen: the search box cannot read ON while the server will send it OFF', 
   const i18n = src('lib/i18n.tsx');
   assert.match(i18n, /'model\.aistudio\.toolMode\.searchOff':/);
   assert.match(i18n, /検索は送られません/);
+});
+
+// ── a partner's interjection, or mail, at the tool boundary ──────────────────
+//
+// つよ, 2026-12-13: she sent send_interjection into a live turn on this route
+// and it never arrived. Every other provider path drains the hand-over at each
+// tool boundary; this block had no call to it at all. These pin the drain and
+// the one thing that makes it different here — there is no extra `user`
+// message to put it in, so it rides inside the last result, labelled.
+test('the AI Studio tool rounds drain interjections and mail at each boundary', () => {
+  const r = src('app/api/chat/route.ts');
+  const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
+  assert.ok(block.length > 2000, 'the tool-round block moved');
+  // Drained INSIDE the round loop, after the calls ran and before the results
+  // are handed back: anything that arrived while a tool was executing counts.
+  // All three, in the same order as the other six sites: the partner's own
+  // interjection, another being's send_interjection + arriving mail.
+  assert.match(block, /const injectedAiStudio = drainInjections\(injectTurnId\);/);
+  assert.match(block, /const boundaryNote = await midTurnLetterNotice\(injectTurnId, enqueue\);/);
+  // Bytes cannot ride a function response, so nothing is offered as if it could.
+  assert.match(block, /wire: new Set<MediaKindNarrow>\(\),/);
+  assert.match(block, /refsOpenable: false,/);
+  const drain = block.indexOf('const injectedAiStudio');
+  const reply = block.indexOf('const back = await replyAiStudioFunctions');
+  const ran = block.indexOf('results.push(');
+  assert.ok(ran > 0 && ran < drain && drain < reply,
+    'the drain must sit after the calls ran and before the results go back');
+  // It is folded into the LAST result, behind a line that says it is not the
+  // tool speaking. An extra box with no call behind it would break the
+  // engine's position pairing and it refuses the round outright.
+  assert.match(block, /const carries = results\[0\];/);
+  assert.match(block, /ここから下は道具の結果ではありません/);
+  assert.match(block, /What follows is not the tool/);
+});
+
+test('the result cap is on the result, so a partner note is never what gets cut', () => {
+  const r = src('app/api/chat/route.ts');
+  const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
+  // asText caps the tool result; the note is appended after it on purpose.
+  const cap = block.indexOf('const RESULT_CAP');
+  const note = block.indexOf('carries.text = `${carries.text}');
+  assert.ok(cap > 0 && note > cap);
+  assert.match(block, /The cap is on the result, not on the box/);
+});
+
+test('in tools mode the attachment notice does not claim to explain code execution', () => {
+  // Code execution is already off in tools mode because the page cannot hold
+  // both. Blaming the attachment there would be a false explanation of a true
+  // state — the same shape as the search box that read ON while OFF was sent.
+  const r = src('app/api/chat/route.ts');
+  assert.match(r, /if \(toolUseEnabled && !fnDecls\.length && aiStudioHasMedia\(aiStudioMessages\)\)/);
+});
+
+test('the grounding label names both built-ins, and dates only what is dated', () => {
+  const i18n = src('lib/i18n.tsx');
+  const ja = i18n.slice(i18n.indexOf("'model.aistudio.toolMode.grounding': 'Google の"));
+  const jaLabel = ja.slice(0, ja.indexOf('\n'));
+  // つよ, 2026-12-13: say the sandbox Python out loud too — it lives on this
+  // arm of the radio and the label only named search.
+  assert.match(jaLabel, /Python/);
+  assert.match(jaLabel, /検索/);
+  // The 30 days is measured for SEARCH. Nothing here measured it for Python,
+  // so the clause has to stay attached to the thing it is true about.
+  assert.match(jaLabel, /検索したターンは30日間/);
+  const en = i18n.slice(i18n.indexOf("'model.aistudio.toolMode.grounding': 'Google search,"));
+  const enLabel = en.slice(0, en.indexOf('\n'));
+  assert.match(enLabel, /Python/);
+  assert.match(enLabel, /a turn that searches is kept 30 days/);
+  // And the long help names the sandbox on the grounding arm as well.
+  assert.match(i18n, /サンドボックスで走る Python（コード実行）です/);
+});
+
+// ── one answerable call per round (measured 2026-12-13) ─────────────────────
+//
+// Two calls in one round, two boxes filled, one Send: the file came back with
+// a response for the FIRST call only (workspace/fc_probe/pair_probe.py). The
+// live in-house check had already done it for real — Write landed,
+// list_recipients did not, and the model asked for it again a round later.
+//
+// Running them all was therefore a hazard: every call executed, one answer
+// could land, and the model re-asked the unanswered one. A Write in second
+// position would have run twice for one request, with nothing in the turn to
+// show it.
+test('only the first call of a round runs; the rest are told they did not', () => {
+  const r = src('app/api/chat/route.ts');
+  const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
+  assert.match(block, /ONLY THE FIRST CALL OF A ROUND IS RUN/);
+  assert.match(block, /for \(let ci = 0; ci < calls\.length; ci\+\+\)/);
+  // ci > 0 returns a line, and never reaches the executor.
+  const spare = block.slice(block.indexOf('if (ci > 0) {'), block.indexOf('const actLabel = toolActivityLabel'));
+  assert.ok(spare.length > 100);
+  assert.match(spare, /not run: this route can carry only one function response per round/);
+  assert.ok(!spare.includes('runOneAiStudioTool'), 'a spare call must not execute');
+  // Seen either way: a re-ask arrives with a new provider id, so this only
+  // stops a lagging file being read as a fresh round.
+  assert.match(block, /if \(c\.id\) seenCallIds\.add\(c\.id\);/);
+});
+
+test('the boundary note rides the one box the page actually records', () => {
+  const r = src('app/api/chat/route.ts');
+  const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
+  // results[0], not the tail: the last box is the one whose contents are
+  // discarded, so a partner's words there would be lost a second time.
+  assert.match(block, /const carries = results\[0\];/);
+  assert.ok(!block.includes('const tail = results[results.length - 1];'),
+    'the note must not go into a box the page throws away');
+});
+
+test('the mismatch notice is about the box that must land, and says which accident', () => {
+  const r = src('app/api/chat/route.ts');
+  const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
+  // Filtered to the first result: the spare boxes are deliberately unanswered,
+  // and reporting them would raise an alarm every time the model batches.
+  assert.match(block, /const realMismatch = back\.mismatch\.filter\(\(m\) => !firstId \|\| m\.id === firstId\)/);
+  // The engine distinguishes "no response recorded" from "a different result
+  // was recorded"; the old wording called both of them the second one.
+  assert.match(block, /m\.why \|\| 'reason not given'/);
+  assert.ok(!block.includes('別の呼び出しの結果として記録された可能性があります'),
+    'the old wording named the wrong accident');
+});
+
+test('the admin notice does not claim the spare line reached the model', () => {
+  const r = src('app/api/chat/route.ts');
+  const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
+  // Measured: the page records NO response for the spare boxes, so "the being
+  // is told so" is a claim this route cannot support. What IS true is that the
+  // line is in the saved history.
+  assert.ok(!block.includes('and the being is told so'));
+  assert.match(block, /whether it reached the model cannot be told from here/);
 });

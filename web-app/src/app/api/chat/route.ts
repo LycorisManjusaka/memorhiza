@@ -7600,7 +7600,10 @@ export async function POST(req: Request) {
                 // buildAiStudioFile — the page cannot hold both.
                 functionDeclarations: fnDecls,
               }) as any;
-              if (toolUseEnabled && aiStudioHasMedia(aiStudioMessages)) {
+              // `!fnDecls.length`: in tool mode code execution is already off
+              // because the page cannot hold both, so blaming the attachment
+              // for it would be a false explanation of a true state.
+              if (toolUseEnabled && !fnDecls.length && aiStudioHasMedia(aiStudioMessages)) {
                 // No name in the notice. Whoever reads this cannot verify a
                 // person's measurement from here, so a name in the text is an
                 // appeal to authority rather than evidence; the attribution
@@ -7721,11 +7724,17 @@ export async function POST(req: Request) {
                 const declaredNames = new Set(fnDecls.map((d) => String((d as any)?.name || '')));
                 const fnRepeatGuard = makeRepeatGuard();
                 const seenCallIds = new Set<string>();
-                // What one tool result may carry into the page. 48,080 chars
+                // What one TOOL RESULT may carry into the page. 48,080 chars
                 // went through in one fill (measured 2026-12-13, 1.9 s, and the
                 // round after it was normal). Above that nothing is measured,
                 // so the cap sits just over what IS measured and says when it
                 // cuts, rather than silently handing over a half file.
+                //
+                // The cap is on the result, not on the box: the boundary note
+                // below (a partner's interjection, an arriving letter) is the
+                // house's own short line and rides on top of it. Cutting a
+                // partner's words to stay under a number nobody measured would
+                // be the wrong thing to protect.
                 const RESULT_CAP = 60_000;
                 const asText = (v: unknown): string => {
                   let s: string;
@@ -7841,10 +7850,49 @@ export async function POST(req: Request) {
                   for (const c of calls) { const hit = fnRepeatGuard(c.name, c.args); if (hit) { stuck = hit; break; } }
                   if (stuck) { enqueue({ type: 'notice', content: toolRepeatNotice(stuck) }); tabKept = false; break; }
 
+                  // ⚠ ONLY THE FIRST CALL OF A ROUND IS RUN. The page takes at
+                  // most ONE function response per Send.
+                  //
+                  // MEASURED 2026-12-13 (workspace/fc_probe/pair_probe.py): two
+                  // declared functions, the model called both in one round, the
+                  // page offered two usable boxes, both were filled (27 and 545
+                  // chars) and Send was pressed once — and the file came back
+                  // with a response recorded for the FIRST call only. The
+                  // second had none at all.
+                  //
+                  // The same thing had already happened for real: in the live
+                  // in-house check, Write and list_recipients arrived 6 ms
+                  // apart, Write's answer landed, list_recipients' did not, the
+                  // engine's own check said so, and the model asked for
+                  // list_recipients again a round later.
+                  //
+                  // That is why running them all was a HAZARD, not just waste.
+                  // Every call ran, only one answer could land, and the model
+                  // re-asked the unanswered one — so a Write in second position
+                  // would execute TWICE for one request. Nothing in the turn
+                  // would show it.
+                  //
+                  // So: run the first, and tell the others honestly that they
+                  // were not run. Their boxes still have to be filled — the
+                  // engine refuses a round whose box count and result count
+                  // differ — but what goes in them is a line, not a result, and
+                  // the model asks again one at a time. Marked seen either way:
+                  // a re-ask arrives with a NEW provider id, so this only stops
+                  // a lagging file from being read as a fresh round.
                   const results: { name: string; id: string | null; text: string }[] = [];
-                  for (const c of calls) {
+                  for (let ci = 0; ci < calls.length; ci++) {
+                    const c = calls[ci];
                     if (turnAbort.signal.aborted) break;
                     if (c.id) seenCallIds.add(c.id);
+                    if (ci > 0) {
+                      // Logged, because the model really did ask. The result
+                      // says what Memorhiza did about it, which was nothing.
+                      enqueue({ type: 'tool_call', call: { name: c.name, input: truncateToolInput(c.args), at: Date.now() } });
+                      const notRun = { error: 'not run: this route can carry only one function response per round, so only the first call of a round is executed. Ask for this one on its own and it will run.' };
+                      await emitToolResult(enqueue, c.name, notRun);
+                      results.push({ name: c.name, id: c.id, text: asText(notRun) });
+                      continue;
+                    }
                     const actLabel = toolActivityLabel(c.name);
                     if (actLabel) enqueue({ type: 'tool_activity', tool: actLabel, name: c.name });
                     enqueue({ type: 'tool_call', call: { name: c.name, input: truncateToolInput(c.args), at: Date.now() } });
@@ -7859,7 +7907,80 @@ export async function POST(req: Request) {
                     await emitToolResult(enqueue, c.name, result);
                     results.push({ name: c.name, id: c.id, text: asText(result) });
                   }
+                  if (calls.length > 1) {
+                    // NOT "the being is told so". The page records no response
+                    // for the spare boxes, so whether the line reaches the
+                    // model cannot be told from here — only that it is in this
+                    // turn's saved history, where the next turn reads it.
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `このラウンドでは ${calls.length} 件の呼び出しが同時に来ました。この経路は1ラウンドに1件しか結果を戻せないので、最初の1件（${calls[0].name}）だけを実行し、残りは実行していません。「実行していない」の一行はこのターンの履歴に残りますが、それがモデルに届いたかはここからは分かりません。モデルはたいてい残りをもう一度呼びます。`
+                      : `${calls.length} calls arrived in one round. This route can carry only one function response per round, so only the first (${calls[0].name}) was executed; the rest were not run. The line saying so is in this turn's history, but whether it reached the model cannot be told from here. The model usually asks for the rest again.` });
+                  }
                   if (turnAbort.signal.aborted || !results.length) break;
+
+                  // ── the partner, another being, or mail, at this boundary ──
+                  //
+                  // つよ, 2026-12-13: "割り込み、新しいメールの通知、割り込み会話
+                  // も届くようにしてくんない？あれめっちゃ大事よ" — she pushed an
+                  // interjection into a live turn on this route and it never
+                  // arrived. The hand-over was simply never wired here: six
+                  // other sites do all three (OAuth ~2191 and ~2334,
+                  // Anthropic-compat ~4504, Claude ~7332, Gemini ~8964,
+                  // OpenAI-compatible ~11814) and the AI Studio block had
+                  // none, so the words found the turn, were reported
+                  // delivered, and had nowhere to land.
+                  //
+                  // Same three, same order as everywhere else: the partner's
+                  // own interjection, another being's send_interjection, then
+                  // arriving mail.
+                  //
+                  // THIS ROUTE HAS NO EXTRA `user` MESSAGE to put them in. At
+                  // this boundary the page is waiting for exactly as many
+                  // function-response boxes as there were calls, and the
+                  // engine refuses the whole round when the counts differ (its
+                  // pairing is by position). So they ride inside the last
+                  // result, behind a line that says it is not the tool's
+                  // output — the alternative is that they do not arrive at all
+                  // until the next turn's leftoverNote.
+                  const boundaryParts: string[] = [];
+                  const injectedAiStudio = drainInjections(injectTurnId);
+                  if (injectedAiStudio.texts.length || injectedAiStudio.media.length) {
+                    const prepAis = await prepareInjectionDelivery({
+                      drained: injectedAiStudio,
+                      // EMPTY on purpose: a function response is a string, so
+                      // no kind of bytes can ride. Everything is withheld and
+                      // the hand-off says how else to reach it.
+                      wire: new Set<MediaKindNarrow>(),
+                      model: specificModel,
+                      framing: I.injectionFraming,
+                      handoffTemplate: I.injectionAttachmentNote,
+                      // read_attachment IS in this route's dispatch, but with
+                      // no native kinds it can only report that the bytes have
+                      // nowhere to ride. Offering it as the way to open the
+                      // file would be a promise this route cannot keep.
+                      refsOpenable: false,
+                      pathsVisible: attachmentPathsVisible,
+                      refIndex: conversationAttachmentRefs,
+                      ja: language === 'ja',
+                    });
+                    if (prepAis.text) boundaryParts.push(prepAis.text);
+                    if (prepAis.notice) enqueue({ type: 'notice', content: prepAis.notice });
+                    enqueue({ type: 'injection_delivered', count: injectedAiStudio.texts.length + injectedAiStudio.media.length });
+                    try { enqueue({ type: 'tool_call', call: { name: 'partner interjection', kind: 'event', at: Date.now(), input: { texts: injectedAiStudio.texts, files: prepAis.logNames } } }); } catch {}
+                  }
+                  const boundaryNote = await midTurnLetterNotice(injectTurnId, enqueue);
+                  if (boundaryNote) boundaryParts.push(boundaryNote);
+                  if (boundaryParts.length) {
+                    // results[0], NOT the last one. The page records only the
+                    // FIRST box (measured — see the round comment above), so
+                    // the last box is exactly the one whose contents are
+                    // thrown away. Putting a partner's words there would have
+                    // lost them again, silently, for the second time today.
+                    const carries = results[0];
+                    carries.text = `${carries.text}\n\n${noticeJa
+                      ? '[MEMORHIZA] ここから下は道具の結果ではありません。'
+                      : '[MEMORHIZA] What follows is not the tool\'s output.'}\n${boundaryParts.join('\n\n')}`;
+                  }
 
                   const back = await replyAiStudioFunctions({
                     dataDir: MEMORHIZA_DATA_DIR,
@@ -7868,15 +7989,27 @@ export async function POST(req: Request) {
                     signal: turnAbort.signal,
                   });
                   for (const l of back.log) console.log(`[aistudio] ${l}`);
-                  if (back.mismatch.length) {
-                    // Boxes are paired to calls by position on the way in; this
-                    // is the check from the file afterwards. Said out loud
-                    // because a result recorded against the wrong call makes
-                    // every sentence after it unreliable in a way nothing else
-                    // in the turn would show.
+                  // Only the first result has to land — it is the only one the
+                  // page records, and the rest are the "not run" lines this
+                  // round deliberately filled the spare boxes with. Reporting
+                  // those as mismatches would raise an alarm about a state the
+                  // notice above already explains, every single time.
+                  //
+                  // And the wording now carries the engine's own `why`: "no
+                  // response recorded" and "a different result was recorded"
+                  // are different accidents, and the old text called both of
+                  // them the second one. It said "recorded against a different
+                  // call" about the live in-house check, where the truth was
+                  // that nothing had been recorded at all.
+                  const firstId = results[0]?.id;
+                  const realMismatch = back.mismatch.filter((m) => !firstId || m.id === firstId);
+                  if (realMismatch.length) {
+                    const why = realMismatch
+                      .map((m) => `${m.name || '?'}: ${m.why || 'reason not given'}`)
+                      .join(noticeJa ? '、' : ', ');
                     enqueue({ type: 'notice', content: noticeJa
-                      ? `道具の結果のうち ${back.mismatch.length} 件が、別の呼び出しの結果として記録された可能性があります（${back.mismatch.map((m) => m.name || '?').join('、')}）。このターンの続きは、その前提で読んでください。`
-                      : `${back.mismatch.length} tool result(s) may have been recorded against a different call (${back.mismatch.map((m) => m.name || '?').join(', ')}). Read the rest of this turn with that in mind.` });
+                      ? `道具の結果が、Google AI Studio 側に正しく記録されていません（${why}）。このターンの続きは、その前提で読んでください。`
+                      : `A tool result did not land on its own call in Google AI Studio (${why}). Read the rest of this turn with that in mind.` });
                   }
                   if (!back.ok) {
                     enqueue({ type: 'notice', content: noticeJa
