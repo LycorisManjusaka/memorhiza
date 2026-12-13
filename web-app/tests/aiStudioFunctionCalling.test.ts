@@ -348,7 +348,7 @@ test('engine: the pairing check compares the way the box stores it', () => {
 test('the turn names a blank answer instead of blaming the instrument', () => {
   const route = src('app/api/chat/route.ts');
   assert.match(route, /let aiStudioBlankAnswer = false;/);
-  assert.match(route, /if \(back\.blank\) aiStudioBlankAnswer = true;/);
+  assert.match(route, /aiStudioBlankAnswer = true;/);
   // The old text is the fallback now, not the only wording.
   assert.match(route, /aiStudioBlankAnswer\s*\n?\s*\?/);
   assert.match(route, /ページが空のまま答えを終えました/);
@@ -357,6 +357,45 @@ test('the turn names a blank answer instead of blaming the instrument', () => {
   // The wrapper has to carry the flag at all.
   const run = src('lib/aiStudioRun.ts');
   assert.match(run, /blank: parsed\.blank === true/);
+});
+
+// MEASURED 2026-12-13 16:09 (つよ's third blank, Hydrogen): the page held a
+// finished `Bash` call, timestamped that minute, while the Drive file stopped
+// at `role=model text=0c` and never moved again — mtime frozen at 16:09:48,
+// still blank 25 minutes later. The three tool results before it had all
+// landed. So an empty tail does NOT always mean an empty answer; sometimes the
+// answer is on screen and only the save died. A function-response box still
+// waiting is the one part of that the engine can see from here.
+test('engine: a blank tail asks the screen whether a call is still waiting', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
+  assert.match(body, /pending = len\(_usable_fn_boxes\(page\)\)/);
+  assert.match(body, /"pendingCalls": pending/);
+  // One definition of "waiting", used both to pair results on the way in and
+  // to read the screen on the way out — not two drifting copies.
+  assert.match(py, /def _usable_fn_boxes\(page\):/);
+  assert.match(body, /usable = _usable_fn_boxes\(page\)/);
+});
+
+test('a blank tail with a waiting box is not reported as an empty answer', () => {
+  const route = src('app/api/chat/route.ts');
+  assert.match(route, /aiStudioPendingCalls = Number\(back\.pendingCalls \|\| 0\)/);
+  assert.match(route, /aiStudioPendingCalls > 0/);
+  assert.match(route, /答えが Drive に保存されませんでした/);
+  assert.match(route, /the answer never reached Drive/);
+  const run = src('lib/aiStudioRun.ts');
+  assert.match(run, /pendingCalls: Number\.isFinite\(parsed\.pendingCalls\)/);
+});
+
+// The page is left waiting on a function response that this house has no
+// record of, and its Run button is disabled in that state. Appending the next
+// turn to it would type a prompt into a page that cannot send one. Closing it
+// costs one rebuild and loses nothing: every tool result is in our own log.
+test('a blank tool round does not leave its tab for the next turn', () => {
+  const route = src('app/api/chat/route.ts');
+  assert.match(route, /&& aligned && !aiStudioBlankAnswer/);
+  // The close branch it falls into has to still be the one that exists.
+  assert.match(route, /await endAiStudioLive\(MEMORHIZA_DATA_DIR, being\);/);
 });
 
 test('the shared declaration builders keep the shapes both wires require', () => {

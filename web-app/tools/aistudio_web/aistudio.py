@@ -2387,6 +2387,30 @@ def cmd_append(args):
 FN_BOX = '[aria-label="Enter a function response"]'
 
 
+def _usable_fn_boxes(page):
+    """The function-response boxes the page will still accept text in.
+
+    A box that was already answered stays on screen but goes disabled, so
+    "usable" means "the page is waiting for this one's result". Used twice:
+    to pair results with calls on the way in, and — after a blank tail — to
+    ask whether the screen is holding a call the Drive file never received.
+    """
+    found = []
+    try:
+        boxes = page.locator(FN_BOX)
+        n = boxes.count()
+    except Exception:
+        return found
+    for i in range(n):
+        b = boxes.nth(i)
+        try:
+            if b.is_visible() and b.is_enabled():
+                found.append(b)
+        except Exception:
+            continue
+    return found
+
+
 def _fn_send_button(page):
     """The button that submits a typed function response, or None.
 
@@ -2487,15 +2511,7 @@ def cmd_fnreply(args):
             ent.pop("await_n", None)
         n_before = len(chunks_of(load(p)))
 
-        boxes = page.locator(FN_BOX)
-        usable = []
-        for i in range(boxes.count()):
-            b = boxes.nth(i)
-            try:
-                if b.is_visible() and b.is_enabled():
-                    usable.append(b)
-            except Exception:
-                continue
+        usable = _usable_fn_boxes(page)
         if not usable:
             _drop_kept(name)
             return fail("the page is not waiting for a function response")
@@ -2529,6 +2545,7 @@ def cmd_fnreply(args):
         started = False
         blank_since = None
         blank = False
+        pending = 0
         while time.time() < deadline:
             time.sleep(0.3)
             if _stop_asked():
@@ -2559,8 +2576,10 @@ def cmd_fnreply(args):
                 # 14:50 turns, Hydrogen, chunk 91: `role=model text=0c`, nothing
                 # else) — and because none of the three conditions above can
                 # ever hold for it, the old loop sat here for the full 120 s and
-                # then reported "the Drive file still has no answer". The file
-                # DID have the answer; the answer was blank.
+                # then reported "the Drive file still has no answer" — true, but
+                # it read as a broken instrument. (What the file carries at that
+                # point is settled below: sometimes nothing, sometimes a save
+                # that died with the answer already on screen.)
                 #
                 # 20 s, not instant: a chunk can be visible before the rest of
                 # it syncs. Timed on 2026-12-13 with the same envelope and
@@ -2589,7 +2608,18 @@ def cmd_fnreply(args):
                     if blank_since is None:
                         blank_since = time.time()
                     elif time.time() - blank_since > 20:
-                        out("[fnreply] the page ended the answer with an empty chunk")
+                        # Ask the SCREEN what the file would not say. MEASURED
+                        # 2026-12-13 16:09 (つよ's third blank, Hydrogen): the
+                        # page was holding a finished `Bash` call with its args,
+                        # timestamped the same minute, while the Drive file
+                        # stopped at `role=model text=0c` and never moved again
+                        # (still blank 25 min later, mtime frozen at 16:09:48).
+                        # So "blank" is not always an empty answer — sometimes
+                        # the answer exists and only the save died. A waiting
+                        # box is the one piece of that the engine can see.
+                        pending = len(_usable_fn_boxes(page))
+                        out("[fnreply] the Drive file ended with an empty chunk; "
+                            f"the page is waiting on {pending} function response(s)")
                         fresh = cs[n_before:]
                         blank = True
                         break
@@ -2637,7 +2667,8 @@ def cmd_fnreply(args):
         _result_write(args, {"ok": True, "chunksBefore": n_before,
                              "chunksAfter": n_before + len(fresh),
                              "fresh": fresh, "attachFailed": [], "kept": True,
-                             "mismatch": mismatch, "blank": blank})
+                             "mismatch": mismatch, "blank": blank,
+                             "pendingCalls": pending})
         out(f"[ok] function response answered; chunks {n_before} -> {n_before + len(fresh)} "
             f"({time.time() - t_send:.1f}s after Send)")
     except Exception as e:

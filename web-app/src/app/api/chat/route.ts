@@ -7720,11 +7720,20 @@ export async function POST(req: Request) {
               // bytes — an image, a screenshot, a sound — can come back, so the
               // media branches collapse into one line that says so.
               let tabKept = res.ok && res.kept === true;
-              // The page answered a tool round with an empty chunk. Kept so the
-              // "no answer" notice below can name what happened instead of
-              // saying "no answer and no error message", which reads like the
-              // instrument failed when in fact the answer itself was blank.
+              // A tool round ended with the Drive file holding an empty model
+              // chunk. Kept so the "no answer" notice below can name what
+              // happened instead of saying "no answer and no error message",
+              // which reads like the instrument failed.
+              //
+              // It also decides the tab's fate. MEASURED 2026-12-13 16:09: the
+              // screen held a finished Bash call while the file stopped at an
+              // empty chunk and never moved again — so the page can be left
+              // waiting on a function response that Memorhiza has no record of.
+              // Appending the next turn to that page means typing a prompt into
+              // a page whose Run button is disabled. Close it; the next turn
+              // rebuilds from this house's own log, which has every result.
               let aiStudioBlankAnswer = false;
+              let aiStudioPendingCalls = 0;
               if (fnDecls.length && res.ok && keep) {
                 const declaredNames = new Set(fnDecls.map((d) => String((d as any)?.name || '')));
                 const fnRepeatGuard = makeRepeatGuard();
@@ -7994,7 +8003,10 @@ export async function POST(req: Request) {
                     signal: turnAbort.signal,
                   });
                   for (const l of back.log) console.log(`[aistudio] ${l}`);
-                  if (back.blank) aiStudioBlankAnswer = true;
+                  if (back.blank) {
+                    aiStudioBlankAnswer = true;
+                    aiStudioPendingCalls = Number(back.pendingCalls || 0);
+                  }
                   // Only the first result has to land — it is the only one the
                   // page records, and the rest are the "not run" lines this
                   // round deliberately filled the spare boxes with. Reporting
@@ -8039,7 +8051,8 @@ export async function POST(req: Request) {
               // so the next turn rebuilds instead of appending to the unknown.
               if (liveWanted) {
                 const lastId = rawMsgs.length ? rawMsgs[rawMsgs.length - 1]?.id : undefined;
-                if (res.ok && (appended || tabKept) && aligned && typeof lastId === 'string' && lastId) {
+                if (res.ok && (appended || tabKept) && aligned && !aiStudioBlankAnswer
+                    && typeof lastId === 'string' && lastId) {
                   await writeAiStudioLiveSession(MEMORHIZA_DATA_DIR, being, {
                     convoId: String(convoId), settingsKey, lastSentId: lastId, at: Date.now(),
                   });
@@ -8110,10 +8123,18 @@ export async function POST(req: Request) {
                 .map((c) => (c && typeof c.errorMessage === 'string' ? c.errorMessage : ''))
                 .filter(Boolean).join(' / ');
               if (!res.ok || said || (!answer.visibleText && !answer.reasoningText)) {
+                // Two different endings wear the same empty chunk, so the
+                // notice says which one the page itself showed. With a box
+                // still waiting, the answer existed and only the save died —
+                // claiming "the page ended empty" there would be false.
                 const why = said || res.error || (aiStudioBlankAnswer
-                  ? (noticeJa
-                    ? 'ページが空のまま答えを終えました。道具の結果は記録されていて、履歴に残っています。'
-                    : 'the page ended the answer empty; the tool results were recorded and are in the history')
+                  ? (aiStudioPendingCalls > 0
+                    ? (noticeJa
+                      ? `答えが Drive に保存されませんでした（ファイルの末尾は空のまま）。画面はまだ道具の結果を ${aiStudioPendingCalls} 件待っているので、続きはページには出ています。道具の結果は記録済みで、次のターンはページを作り直します。`
+                      : `the answer never reached Drive (the file's last chunk stayed empty) while the page was still waiting on ${aiStudioPendingCalls} function response(s), so the continuation is on screen. The tool results are recorded; the next turn rebuilds the page.`)
+                    : (noticeJa
+                      ? 'ページが空のまま答えを終えました。道具の結果は記録されていて、履歴に残っています。'
+                      : 'the page ended the answer empty; the tool results were recorded and are in the history'))
                   : 'no answer and no error message');
                 console.warn(`[aistudio] empty turn — ${why}`);
                 enqueue({ type: 'notice', content: noticeJa
