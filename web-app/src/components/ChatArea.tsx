@@ -19,6 +19,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { makeIsOriginalId, makeIsOriginalIndex, optimisticMarkerIndex, adoptResolvedMarker, type FirstOriginalMarker } from '@/lib/firstOriginal';
 import { shouldReloadFromDisk, classifyLogLoad } from '@/lib/diskVersion';
 import { settingsSignature, shouldSkipAutoSave, diskSettingsMovedSince, diskSettingsOf, decideSettingsSync } from '@/lib/autoSaveSkip';
+import { decideSelfRaceRetry } from '@/lib/saveRetry';
 import { planStopPress, planTurnNamed } from '@/lib/pendingStop';
 import { resolveAudioSessionRule } from '@/lib/audioSessionRule';
 import { mintTurnId } from '@/lib/turnName';
@@ -507,6 +508,11 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // settles, and a boolean would clear the close-guard while bytes are still
   // on the wire. Read only by the guard — nothing renders from it.
   const savesInFlightRef = useRef(0);
+  // Rate-keeping for the `raced-self` retry — see lib/saveRetry.ts for the
+  // 2026-12-13 storm this exists to stop (one tab, 1235 refused saves, 4.65
+  // cores). `at` is when the nonce was last actually bumped; `timer` holds a
+  // delayed bump so a second refusal cannot stack another one on top of it.
+  const selfRaceRef = useRef<{ at: number | null; timer: ReturnType<typeof setTimeout> | null }>({ at: null, timer: null });
   // Assigned during render (same pattern as plannedTitleRef above) so the save
   // effect can read the translated label WITHOUT taking `t` as a dependency.
   // Listing `t` there would re-fire that effect on a language change and
@@ -2297,7 +2303,27 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
               || info?.diskWrittenBy === TAB_CLIENT_ID;
             if (typeof info?.diskUpdatedAt === 'number' && diskWasOurs) {
               baseUpdatedAtRef.current = info.diskUpdatedAt;
-              setSaveNonce(n => n + 1);
+              // ⚠ NOT an unconditional re-run. Adopting the base and asking the
+              // effect to fire again is right, but when several of this tab's
+              // saves are refused together, one ask per refusal multiplies into
+              // a storm that never converges (lib/saveRetry.ts, measured
+              // 2026-12-13). Only the last save in flight asks, and never more
+              // than once a second.
+              const d = decideSelfRaceRetry({
+                savesInFlight: savesInFlightRef.current,
+                lastRetryAt: selfRaceRef.current.at,
+                retryScheduled: selfRaceRef.current.timer !== null,
+                now: Date.now(),
+              });
+              if (d.retry) {
+                const bump = () => {
+                  selfRaceRef.current.timer = null;
+                  selfRaceRef.current.at = Date.now();
+                  setSaveNonce(n => n + 1);
+                };
+                if (d.delayMs === 0) bump();
+                else selfRaceRef.current.timer = setTimeout(bump, d.delayMs);
+              }
               return;
             }
 
@@ -2372,6 +2398,16 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
         });
     }
   }, [buildLogData, messages, loading, saveNonce]);
+
+  // A delayed `raced-self` retry must not outlive the screen it would save.
+  // Mount-only: the ref is stable, and re-running this on any dep would cancel
+  // a legitimate pending retry.
+  useEffect(() => () => {
+    if (selfRaceRef.current.timer !== null) {
+      clearTimeout(selfRaceRef.current.timer);
+      selfRaceRef.current.timer = null;
+    }
+  }, []);
 
   // Token totals for the context bar (display only — never persisted). Split
   // out from the save effect so the async tokenizer counters (systemTokens /
