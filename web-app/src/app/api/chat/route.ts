@@ -7463,6 +7463,28 @@ export async function POST(req: Request) {
                 if (hiddenAttachmentsAccessible) fnDecls.push(...geminiAttachmentToolDeclarations(I));
                 if (lettersEnabled) fnDecls.push(...geminiLetterToolDeclarations(I));
                 if (beingInterjectEnabled) fnDecls.push(...interjectionToolsGemini(language === 'ja'));
+                // Browser / computer / app control, added 2026-12-14.
+                //
+                // The header of lib/geminiToolDeclarations.ts held these back
+                // because they "return media, which an AI Studio function
+                // response cannot carry". MEASURED today, that was wrong about
+                // almost all of them:
+                //   - every browser_* tool returns TEXT, browser_screenshot
+                //     included — it saves the PNG for the human and returns a
+                //     line saying the being cannot see it and should use
+                //     browser_snapshot. So the whole look-and-click loop runs
+                //     here without a single image.
+                //   - of the rest, only computer_screenshot and app_shot carry
+                //     bytes, and those two now have the second door (the same
+                //     hand-over an image Read uses).
+                //
+                // These are the SAME builders the Gemini wire calls. One family
+                // reached by two routes must not describe its tools differently:
+                // from inside a conversation, a tool that exists on one route
+                // and not the other reads as a tool that stopped working.
+                if (browserEnabled) fnDecls.push(...browserToolsGemini(I));
+                if (computerControlEnabled) fnDecls.push(...computerToolsGemini(I));
+                if (appControlEnabled) fnDecls.push(...appToolsGemini(I));
               }
               // Soul placement experiment (lib/aiStudioBridge.ts,
               // splitAiStudioSoul): opted-in beings get Layer 1 onward as the
@@ -7773,6 +7795,8 @@ export async function POST(req: Request) {
                   pending: {
                     path: string;
                     kind: AiStudioCarryKind;
+                    /** Which tool's bytes these are — absent means Read. */
+                    tool?: string;
                     /** A PDF's page text: shape (C) sends no response, so it rides the message. */
                     text?: string;
                     files: { name: string; base64: string }[];
@@ -7781,8 +7805,43 @@ export async function POST(req: Request) {
                 } = { pending: null };
 
                 /**
+                 * A screenshot tool's bytes, handed to the second door.
+                 *
+                 * Returns the extra result fields, or null when there is no
+                 * image — which is every computer_/app_ tool except
+                 * computer_screenshot and app_shot. `subject` is what the
+                 * picture is OF, for the hand-over's head; there is no
+                 * workspace path to name here.
+                 */
+                const carryToolImage = (
+                  toolName: string,
+                  image: { base64: string; mimeType: string } | undefined,
+                  subject: string,
+                ): Record<string, unknown> | null => {
+                  if (!image?.base64) return null;
+                  if (mediaCarry.pending) {
+                    return {
+                      delivered_as: 'not sent',
+                      note: `The image from ${toolName} was taken but is NOT being handed over: this route attaches one file per round to the next message, and ${mediaCarry.pending.path} is already waiting to go. The text of this result still holds. Ask for this one on its own.`,
+                    };
+                  }
+                  mediaCarry.pending = {
+                    path: subject,
+                    kind: 'image',
+                    tool: toolName,
+                    files: [{ name: `${toolName}.png`, base64: image.base64 }],
+                    bytes: Math.ceil(image.base64.length * 3 / 4),
+                  };
+                  return {
+                    delivered_as: 'attachment',
+                    note: `A tool result on this route is text, so this image cannot come back inside it. It is attached to the next message in this conversation instead — look at it there. The tool rounds end with this one, so coordinates read off the image can be acted on in your next turn.`,
+                  };
+                };
+
+                /**
                  * One call, executed. Text in, text out — with ONE exception:
-                 * an image Read, whose bytes leave by the other door.
+                 * bytes (an image/audio/video/PDF Read, or a screenshot from
+                 * computer_screenshot / app_shot), which leave by the other door.
                  */
                 const runOneAiStudioTool = async (name: string, args: any): Promise<unknown> => {
                   const shelfNo = await shelfDenial(folderName, name, args, language === 'ja');
@@ -7943,6 +8002,34 @@ export async function POST(req: Request) {
                     // `me` is folderName — the sender is never taken from the
                     // model's arguments.
                     return { report: await runLetterTool(name, args || {}, { me: folderName, convoId, instructions: I, fullAccess: agentFullSystemAccess }) };
+                  }
+                  if ((BROWSER_TOOL_NAMES as readonly string[]).includes(name)) {
+                    // Allowlist enforcement lives in the executor, not here.
+                    // Nothing here needs the second door: every browser tool
+                    // answers in text on every route (see the declaration note).
+                    return { report: await runBrowserTool(name, args || {}, {
+                      me: folderName, allowedHosts: browserAllowedHosts,
+                      allowAnyHost: browserAllowAnyHost, instructions: I,
+                    }) };
+                  }
+                  if ((COMPUTER_TOOL_NAMES as readonly string[]).includes(name)) {
+                    // heightTarget: every model on this route is a Gemini, and
+                    // Gemini answers coordinates in EITHER image pixels or a
+                    // 0–1000 normalized space, picked per response. Delivering
+                    // at height 1000 makes the two answers identical so the
+                    // fault cannot be expressed — the same value the Gemini
+                    // wire passes, for the same reason.
+                    const cr = await runComputerTool(name, args || {}, {
+                      me: folderName, instructions: I, language,
+                      heightTarget: NORMALIZED_COORD_SAFE_HEIGHT,
+                    });
+                    const shot = carryToolImage(name, cr.image, `monitor ${Number.isFinite(args?.screen_index) ? Math.trunc(args.screen_index) : 0}`);
+                    return shot ? { ...shot, report: cr.text } : { report: cr.text };
+                  }
+                  if ((APP_TOOL_NAMES as readonly string[]).includes(name)) {
+                    const ar = await runAppTool(name, args || {}, { me: folderName, instructions: I });
+                    const shot = carryToolImage(name, ar.image, String(args?.title || args?.window || 'window'));
+                    return shot ? { ...shot, report: ar.text } : { report: ar.text };
                   }
                   return { error: `unknown function: ${name}` };
                 };
@@ -8119,6 +8206,7 @@ export async function POST(req: Request) {
                     // goes nowhere, and a partner's words would be lost.
                     const carrier = aiStudioMediaCarrier({
                       path: carryNow.path, kind: carryNow.kind, text: carryNow.text,
+                      tool: carryNow.tool,
                       files: carryNow.files.length, ja: noticeJa, boundaryParts,
                       // Only when the round had more than one call: with a
                       // single one the head above already says where its bytes

@@ -52,6 +52,14 @@ export function aiStudioMediaCarrier(opts: {
   /** Defaults to 'image' — the first kind this door was measured with. */
   kind?: AiStudioCarryKind;
   /**
+   * The tool these bytes came out of. Defaults to 'Read', the call this door
+   * was built for. Since 2026-12-14 computer_screenshot and app_shot use the
+   * same door, and a head that says "Read was called" for a screenshot would
+   * be a false sentence standing in the being's own log — which is the exact
+   * fault shape (B) was rejected for. Naming the real tool costs one word.
+   */
+  tool?: string;
+  /**
    * A PDF's page text. On shape (C) the function response is never sent, so
    * text that would normally ride inside it has nowhere else to go but here.
    */
@@ -71,9 +79,17 @@ export function aiStudioMediaCarrier(opts: {
   const kind = opts.kind || 'image';
   const n = Math.max(1, opts.files || 1);
   const many = kind === 'pdf' && n > 1;
+  const tool = (opts.tool || 'Read').trim() || 'Read';
+  const subject = opts.ja
+    ? (tool === 'Read'
+      ? `Read が呼ばれた ${opts.path} は${NOUN_JA[kind]}です。`
+      : `${tool} が返したのは${NOUN_JA[kind]}です（${opts.path}）。`)
+    : (tool === 'Read'
+      ? `Read was called for ${opts.path}, which is ${NOUN_EN[kind]}.`
+      : `${tool} returned ${NOUN_EN[kind]} (${opts.path}).`);
   const head = opts.ja
-    ? `[MEMORHIZA] Read が呼ばれた ${opts.path} は${NOUN_JA[kind]}です。この経路では道具の結果が文字なので、バイトはその中に入りません。${many ? `各ページの画像 ${n} 枚を、` : 'そのファイルは、'}このメッセージに添付してあります。`
-    : `[MEMORHIZA] Read was called for ${opts.path}, which is ${NOUN_EN[kind]}. A tool result on this route is text, so the bytes cannot ride inside one. ${many ? `Its ${n} page images are` : 'The file is'} attached to this message instead.`;
+    ? `[MEMORHIZA] ${subject}この経路では道具の結果が文字なので、バイトはその中に入りません。${many ? `各ページの画像 ${n} 枚を、` : 'そのファイルは、'}このメッセージに添付してあります。`
+    : `[MEMORHIZA] ${subject} A tool result on this route is text, so the bytes cannot ride inside one. ${many ? `Its ${n} page images are` : 'The file is'} attached to this message instead.`;
   const body = typeof opts.text === 'string' && opts.text.trim() ? [opts.text.trim()] : [];
   const parts = (opts.boundaryParts || []).filter((p) => typeof p === 'string' && p.trim());
   const tools = typeof opts.toolResults === 'string' && opts.toolResults.trim()

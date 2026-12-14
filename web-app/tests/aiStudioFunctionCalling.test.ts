@@ -821,3 +821,82 @@ test('engine: a card over the prompt box is cleared before Send, not only while 
   // An icon-only close, because a tour card has no worded button.
   assert.ok(/aria-label\*=lose/.test(py));
 });
+
+// ── browser / computer / app control on this route (2026-12-14) ────────────
+
+test('the carrier names the tool the bytes came from, not always Read', () => {
+  const shot = aiStudioMediaCarrier({ path: 'monitor 0', tool: 'computer_screenshot', ja: false });
+  // A head saying "Read was called" for a screenshot would be a false sentence
+  // standing in the being's own log — the exact fault shape (B) was rejected
+  // for. Naming the real tool costs one word.
+  assert.ok(!/Read was called/.test(shot), 'no Read is invented');
+  assert.ok(shot.includes('computer_screenshot'));
+  assert.ok(shot.includes('monitor 0'), 'what the picture is OF still appears');
+  const ja = aiStudioMediaCarrier({ path: 'Paint', tool: 'app_shot', ja: true });
+  assert.ok(!ja.includes('Read が呼ばれた'));
+  assert.ok(ja.includes('app_shot') && ja.includes('Paint'));
+  // Absent or blank still means Read — the call this door was built for.
+  assert.ok(/Read was called/.test(aiStudioMediaCarrier({ path: 'a.png', ja: false })));
+  assert.ok(/Read was called/.test(aiStudioMediaCarrier({ path: 'a.png', tool: '  ', ja: false })));
+});
+
+test('the environment notice stops saying screen control is absent from this route', () => {
+  for (const lang of ['ja', 'en'] as const) {
+    const s = aiStudioEnvironmentNotice(lang, true);
+    // Until this hour it said screen control was not on this route. The wiring
+    // added in the same turn made that false; a route that gains a tool has to
+    // carry this paragraph with it, not as a follow-up.
+    assert.ok(!/Screen control \(PC, app, browser\)[^.]*not on this route/.test(s));
+    assert.ok(!/画面の操作（PC・アプリ・ブラウザ）[^。]*この経路には無い/.test(s));
+    // What IS absent is still named, so the text does not overclaim either.
+    assert.ok(lang === 'ja' ? s.includes('サブエージェント') : /[Ss]ubagents/.test(s));
+    assert.ok(lang === 'ja' ? s.includes('Web 検索') : /web search/.test(s));
+    // And the screenshot's exit is described where a media Read's already was.
+    assert.ok(lang === 'ja' ? s.includes('スクリーンショット') : /screenshot/.test(s));
+  }
+  // A conversation whose capability tabs granted nothing still gets 謡's
+  // paragraph, unchanged.
+  assert.ok(aiStudioEnvironmentNotice('ja', false).includes('この経路にはローカルの道具呼び出しが無い'));
+});
+
+test('browser / computer / app reach this route through the same builders as the wire', () => {
+  const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
+  const start = src.indexOf('const fnDecls: Record<string, unknown>[] = [];');
+  assert.ok(start > 0, 'the declaration assembly should exist');
+  const block = src.slice(start, src.indexOf('const soulSplit', start));
+  // The SAME builders the Gemini wire calls. One family reached by two routes
+  // must not describe its tools differently: from inside a conversation, a
+  // tool that exists on one route and not the other reads as a tool that broke.
+  for (const b of ['browserToolsGemini(I)', 'computerToolsGemini(I)', 'appToolsGemini(I)']) {
+    assert.ok(block.includes(b), `${b} should be shared with the wire, not rewritten`);
+  }
+  // Each stays behind its own capability tab.
+  for (const flag of ['browserEnabled', 'computerControlEnabled', 'appControlEnabled']) {
+    assert.ok(new RegExp(`if \\(${flag}\\)`).test(block), `${flag} should gate its group`);
+  }
+});
+
+test('this route executes browser / computer / app calls instead of "unknown function"', () => {
+  const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
+  const start = src.indexOf('const runOneAiStudioTool = async');
+  assert.ok(start > 0);
+  const end = src.indexOf('unknown function:', start);
+  assert.ok(end > start, 'the fallback should come after the dispatch');
+  const body = src.slice(start, end);
+  for (const n of ['BROWSER_TOOL_NAMES', 'COMPUTER_TOOL_NAMES', 'APP_TOOL_NAMES']) {
+    assert.ok(body.includes(n), `${n} should be dispatched before the fallback`);
+  }
+  // heightTarget: Gemini answers coordinates in EITHER image pixels or a
+  // 0–1000 normalized space, picked per response. Delivering at height 1000
+  // makes the two identical so the fault cannot be expressed; without it a
+  // screenshot read here mis-clicks silently.
+  assert.ok(body.includes('NORMALIZED_COORD_SAFE_HEIGHT'), 'the coordinate-space guard the wire passes');
+  // The only two tools here that carry bytes go through the second door.
+  assert.ok(body.includes('carryToolImage'), 'screenshots use the hand-over, not the response box');
+  // And the hand-over must pass the tool name through. Without this the
+  // carrier is correct in isolation and the PIPE still says "Read was called"
+  // over a screenshot — a test on the pure function alone cannot see it.
+  const handover = src.slice(src.indexOf('const carryNow = mediaCarry.pending;'));
+  assert.ok(/tool: carryNow\.tool/.test(handover.slice(0, 6000)),
+    'the carrier is told which tool the bytes came from');
+});

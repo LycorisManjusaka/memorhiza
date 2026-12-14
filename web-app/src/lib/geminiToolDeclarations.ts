@@ -10,10 +10,20 @@
 // stopped working.
 //
 // What is NOT here: the browser / computer / app / AskQuestion / spawn_subagent
-// / change_model groups. Those are either already behind their own builder
-// (browserToolsGemini and friends) or return media, which an AI Studio function
-// response cannot carry — so they are not shared yet and stay where they are.
-// This file holds exactly the groups both routes offer.
+// / change_model groups. The browser / computer / app ones already have their
+// own per-family builders (browserToolsGemini and friends) and BOTH routes now
+// call those directly, so they are shared in fact without passing through here.
+//
+// ⚠ The reason written here until 2026-12-14 — that they "return media, which
+// an AI Studio function response cannot carry" — was wrong, and wrong in the
+// direction that withholds a working tool. Measured: every browser_* tool
+// answers in text (browser_screenshot saves the PNG for the human and returns
+// a line saying the being cannot see it), and of the rest only
+// computer_screenshot and app_shot carry bytes — which the second door now
+// hands over as an attachment. Kept rather than deleted: it is the shape of
+// mistake this file exists to prevent, told from the inside.
+//
+// This file holds the groups that have no per-family builder of their own.
 //
 // SHAPE RULES, learned the hard way on the wire and kept for both routes:
 //   - types are UPPERCASE ('OBJECT', 'STRING', 'NUMBER', 'BOOLEAN', 'ARRAY')

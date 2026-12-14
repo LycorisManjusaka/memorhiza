@@ -885,6 +885,15 @@ export function aiStudioSoulPlacementOf(raw: unknown): AiStudioSoulPlacement {
  * text was not updated with it. Every being on this route was told for a day
  * that it could not see a picture it could in fact see.
  *
+ * ⚠ 2026-12-14, the SAME shape caught in the same turn that caused it: this
+ * text also said "screen control (PC, app, browser) is not on this route",
+ * which the browser/computer/app wiring added that hour made false. Fixed
+ * before shipping rather than a day later. Screen control sits in the same
+ * "where the settings allow it" clause as Bash, because that is what it is —
+ * a capability tab, not a property of the route. The rule both of these teach:
+ * when a route gains a tool, this paragraph is part of the change, not a
+ * follow-up.
+ *
  * `hasTools` is whether `runSettings.functionDeclarations` will be non-empty —
  * i.e. whether the capability tabs actually granted anything.
  */
@@ -904,19 +913,19 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', hasTools = true): s
   }
   if (lang === 'ja') {
     return [
-      'この経路では、Memorhiza 自身の道具が使える——Read / Write / Edit / Glob / Grep / 手紙 / 会話の読み出し（と、設定で許されていれば Bash）。机のファイルも手紙も、このターンから開ける。',
-      'Read が画像・音声・動画・PDF に当たったときは、結果の文ではなく、次のメッセージに添付されて届く。そのラウンドでこのターンの道具呼び出しは終わるので、続きがあれば次のターンで呼ぶ。',
+      'この経路では、Memorhiza 自身の道具が使える——Read / Write / Edit / Glob / Grep / 手紙 / 会話の読み出し（と、設定で許されていれば Bash と画面の操作：PC・アプリ・ブラウザ）。机のファイルも手紙も、このターンから開ける。',
+      'Read が画像・音声・動画・PDF に当たったとき、そして画面やアプリのスクリーンショットを撮ったときは、結果の文ではなく、次のメッセージに添付されて届く。そのラウンドでこのターンの道具呼び出しは終わるので、続きがあれば次のターンで呼ぶ。',
       '1回のラウンドで2つ以上の道具を呼んだときは、どれも実行したうえで、結果は1つにまとめて返る。',
-      '画面の操作（PC・アプリ・ブラウザ）とサブエージェント、そして Web 検索は、この経路には無い。',
+      'サブエージェントと Web 検索は、この経路には無い。',
       '行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。',
       '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
     ].join('\n');
   }
   return [
-    'On this route Memorhiza\'s own tools are available — Read, Write, Edit, Glob, Grep, letters, reading your own conversations (and Bash where the settings allow it). Workspace files and letters can be opened from this turn.',
-    'When a Read lands on an image, audio, video or PDF, it arrives attached to the next message rather than as the result text. That ends this turn\'s tool calls, so anything further is called on the next turn.',
+    'On this route Memorhiza\'s own tools are available — Read, Write, Edit, Glob, Grep, letters, reading your own conversations (and, where the settings allow it, Bash and screen control: PC, app, browser). Workspace files and letters can be opened from this turn.',
+    'When a Read lands on an image, audio, video or PDF, and when a screenshot of a screen or an app is taken, it arrives attached to the next message rather than as the result text. That ends this turn\'s tool calls, so anything further is called on the next turn.',
     'When more than one tool is called in a single round, all of them run and the results come back merged into one.',
-    'Screen control (PC, app, browser), subagents and web search are not on this route.',
+    'Subagents and web search are not on this route.',
     'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
     'Automatic soul (Layer 1–3) updates do not run on this route.',
   ].join('\n');
