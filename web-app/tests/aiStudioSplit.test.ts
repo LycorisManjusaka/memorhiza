@@ -118,9 +118,19 @@ test('the panel says what happens to what is sent, in both languages', () => {
   // 津代, 2026-12-05: "write that a free account is used as training data, a
   // paid one is not, and that grounding is kept 30 days for another purpose.
   // Nobody should be fooled here."
+  //
+  // ⚠ 2026-12-14: her first two still hold and are still pinned. The third was
+  // dropped WITH ITS SUBJECT — Grounding with Google Search is no longer on
+  // this route at all (トカゲくん, ナビゲーター, 先輩, unanimous), and a panel
+  // warning about a retention that can no longer happen reads as a warning
+  // about one that can. The replacement fact is that logs are kept for a
+  // limited period for abuse/safety/legal purposes, training excluded.
   const { ja, en } = i18nValues('settings.aistudio.dataHelp');
-  assert.match(ja, /学習/); assert.match(ja, /人が読む/); assert.match(ja, /請求先アカウント/); assert.match(ja, /30日/);
-  assert.match(en, /training/); assert.match(en, /human reviewers/); assert.match(en, /Cloud Billing account/); assert.match(en, /30 days/);
+  assert.match(ja, /学習/); assert.match(ja, /人が読む/); assert.match(ja, /請求先アカウント/);
+  assert.match(en, /training/); assert.match(en, /human reviewers/); assert.match(en, /Cloud Billing account/);
+  assert.ok(!/Grounding|30日|30 days/.test(ja + en), 'the retention clause left with its subject');
+  assert.match(ja, /一定期間ログは残ります/);
+  assert.match(en, /kept either way for a limited period/);
   // The picker note used to state, as a fact about every install, that "this
   // machine has a billing account". It was a fact about one machine.
   const notes = i18nValues('model.route.aistudioNote');

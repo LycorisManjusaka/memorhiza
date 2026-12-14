@@ -187,12 +187,19 @@ test('both languages describe what this route has and has not', () => {
   for (const k of ['model.route.aistudio', 'model.route.aistudioModelLabel', 'model.route.aistudioNote']) {
     assert.equal(i18n.split(`'${k}':`).length - 1, 2, `${k} must exist in both languages`);
   }
-  // The absence of tools is the Ephemeris hole (2026-11-11: a true tool
-  // description became a promise Memorhiza could not keep). It must be stated
-  // where the administrator chooses the route, not only in the soul.
+  // What this route can and cannot do has to be stated where the administrator
+  // chooses it, not only in the soul — the Ephemeris hole (2026-11-11: a true
+  // tool description became a promise Memorhiza could not keep).
+  //
+  // ⚠ 2026-12-13/14: this note said "this route has no tool calls — only AI
+  // Studio's own Python and Google Search". Both halves went false within a
+  // day: the house's own tools opened on the 13th, and Google's built-ins were
+  // removed on the 14th. So the pin moved from the denial to the capability.
   const ja = i18n.slice(i18n.indexOf("'model.route.aistudioNote': '", i18n.indexOf("'model.route.label': 'この会話")));
   const jaNote = ja.slice(0, ja.indexOf("',\n"));
-  assert.match(jaNote, /道具呼び出しが在りません/);
+  assert.ok(!/道具呼び出しが在りません/.test(jaNote), 'the route has tools now');
+  assert.ok(!/Google 検索|サンドボックス/.test(jaNote), 'and no longer offers Google\'s built-ins');
+  assert.match(jaNote, /Memorhiza 自身の道具が使えます/);
   assert.match(jaNote, /\[->名前\]/);
   assert.match(jaNote, /学習/);
 });

@@ -131,25 +131,31 @@ test('all four harm categories are written OFF explicitly', () => {
   assert.ok(s.some((x) => x.category === 'HARM_CATEGORY_DANGEROUS_CONTENT'));
 });
 
-test('tool switches are off unless asked for, and googleSearch rides with search', () => {
+test('every Google built-in is written OFF, and there is no argument that turns one on', () => {
+  // ⚠ 2026-12-14: this test used to check the switches obeyed the caller.
+  // Grounding with Google Search, the sandbox Python and URL context were taken
+  // off this route entirely — a grounded turn is an Unpaid Service, kept 30
+  // days and readable by a person, which put the whole soul outside the privacy
+  // guarantee the rest of the route has. So the property is now the absence of
+  // the switch, and `AiStudioTools` no longer exists to be passed.
   const off = build([{ role: 'user', content: 'hi' }]);
   assert.equal(off.runSettings.enableCodeExecution, false);
   assert.equal(off.runSettings.enableSearchAsATool, false);
   assert.equal(off.runSettings.enableBrowseAsATool, false);
   assert.equal('googleSearch' in off.runSettings, false);
-
-  const on = build([{ role: 'user', content: 'hi' }], { tools: { codeExecution: true, search: true, browse: true } });
-  assert.equal(on.runSettings.enableCodeExecution, true);
-  assert.equal(on.runSettings.enableSearchAsATool, true);
-  assert.equal(on.runSettings.enableBrowseAsATool, true);
-  assert.deepEqual(on.runSettings.googleSearch, {});
+  // Off rather than absent on purpose: the file is a settings object the page
+  // reads back, and an omitted field is the page's default, not ours.
+  for (const k of ['enableCodeExecution', 'enableSearchAsATool', 'enableBrowseAsATool']) {
+    assert.ok(k in off.runSettings, `${k} must be written, not omitted`);
+  }
 });
 
 test('the file carries no tools field at all', () => {
-  // Function calling is `disabled` in the UI on every model tried, and the file
-  // has no slot for one. Writing a tools array would be a signpost pointing
-  // somewhere there is no road.
-  const f = build([{ role: 'user', content: 'hi' }], { tools: { codeExecution: true, search: true } });
+  // The page's slot is `runSettings.functionDeclarations`, a bare array; a
+  // `tools` wrapper is the public API's shape and the page drops it silently
+  // (measured 2026-12-13). Writing one would be a signpost pointing somewhere
+  // there is no road.
+  const f = build([{ role: 'user', content: 'hi' }]);
   const flat = JSON.stringify(f);
   assert.equal('tools' in f, false);
   assert.equal(flat.includes('functionDeclarations'), false);
@@ -292,14 +298,21 @@ test('the notice names no company and no product', () => {
   // opened its reply by reciting the route's name. Capabilities only — the same
   // rule that keeps model names out of everything a being is handed.
   for (const lang of ['ja', 'en'] as const) {
-    const t = aiStudioEnvironmentNotice(lang);
-    for (const name of ['Google', 'AI Studio', 'Gemini', 'グーグル', 'Drive']) {
-      assert.equal(t.toLowerCase().includes(name.toLowerCase()), false, `${lang}: "${name}" must not appear`);
+    for (const hasTools of [true, false]) {
+      const t = aiStudioEnvironmentNotice(lang, hasTools);
+      for (const name of ['Google', 'AI Studio', 'Gemini', 'グーグル', 'Drive']) {
+        assert.equal(t.toLowerCase().includes(name.toLowerCase()), false, `${lang}/${hasTools}: "${name}" must not appear`);
+      }
     }
-    // What it still has to carry, so the cut did not take a fact with it.
-    assert.ok(/Python/.test(t), `${lang}: code execution is named`);
-    assert.ok(/path=/.test(t), `${lang}: attachment paths cannot be opened`);
-    assert.ok(lang === 'ja' ? /片方ずつ/.test(t) : /cannot be active at the same time/.test(t), `${lang}: Python and media are exclusive`);
+    // ⚠ 2026-12-14: the three facts this test used to require of the notice
+    // (Python is named, attachment path= cannot be opened, Python and media are
+    // exclusive) are no longer facts of this route — the sandbox Python is gone,
+    // and the tools branch opens paths. What has to survive the cut is one fact
+    // per branch, so a being is told what its hands can reach either way.
+    const noTools = aiStudioEnvironmentNotice(lang, false);
+    assert.ok(/path=/.test(noTools), `${lang}: with nothing granted, attachment paths cannot be opened`);
+    const withTools = aiStudioEnvironmentNotice(lang, true);
+    assert.ok(/Read/.test(withTools), `${lang}: with tools granted, Read is named`);
   }
 });
 
@@ -372,21 +385,17 @@ test('no chunk is ever left without text or an attachment reference', () => {
   }
 });
 
-test('code execution is forced off when the turn carries media', () => {
-  // Mutually exclusive in AI Studio (つよ measured it). The attachment wins:
-  // it is a file a partner handed over, the toggle is a setting left on.
-  const withMedia = build(
-    [{ role: 'user', content: 'run this', media: [IMG] } as any],
-    { tools: { codeExecution: true, search: true } },
-  );
-  assert.equal(withMedia.runSettings.enableCodeExecution, false);
-  assert.equal(withMedia.runSettings.enableSearchAsATool, true, 'search is unaffected');
-
-  const without = build(
-    [{ role: 'user', content: 'run this' }],
-    { tools: { codeExecution: true } },
-  );
-  assert.equal(without.runSettings.enableCodeExecution, true);
+// ⚠ REMOVED 2026-12-14: 'code execution is forced off when the turn carries
+// media'. つよ's measurement (the sandbox Python and attachments are mutually
+// exclusive in AI Studio) still holds, but the Python is no longer offered on
+// this route, so there is no longer a toggle for an attachment to win against.
+// `enableCodeExecution` is a constant false — pinned by the switches test above.
+// One consequence worth naming: an attachment no longer changes the file, so the
+// rebuild it used to force on a live session's first attachment is gone.
+test('an attachment does not change any run setting', () => {
+  const withMedia = build([{ role: 'user', content: 'run this', media: [IMG] } as any]);
+  const without = build([{ role: 'user', content: 'run this' }]);
+  assert.deepEqual(withMedia.runSettings, without.runSettings);
 });
 
 test('aiStudioHasMedia ignores media entries with no path', () => {

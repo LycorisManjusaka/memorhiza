@@ -80,7 +80,7 @@ test('wire: the conversation field reaches the request body, clamped at both ste
 test('screen: the radio is saved with the conversation, loaded back, and shown only on the AI Studio route', () => {
   const src = readFileSync('src/components/ChatArea.tsx', 'utf8');
   assert.match(src, /setAiStudioSoulPlacement\(aiStudioSoulPlacementOf\(data\.aiStudioSoulPlacement\)\)/);
-  assert.match(src, /audioKeepWarmMin, aiStudioSoulPlacement, aiStudioToolMode, autoStopAtFull,/);
+  assert.match(src, /audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull,/);
   assert.match(src, /\{isAiStudioModel\(specificModel\) && \(/);
   assert.match(src, /name="aistudio-soul-placement"/);
 });
@@ -126,8 +126,9 @@ test('route: the split is opt-in, feeds the file and the live key, and the box k
   assert.match(src, /aiStudioSoulPlacement = 'system',/);
   assert.match(src, /openingMessage: soulSplit \? soulSplit\.opening : null/);
   assert.match(src, /soulInFirstMessage: !!soulSplit/);
-  // The notice takes the tool surface since 2026-12-13: with the house's own
-  // tools on, 謡's "no local tool calls" paragraph would be false.
-  assert.match(src, /const envNotice = aiStudioEnvironmentNotice\(envLang, fnDecls\.length \? 'tools' : 'grounding'\);/);
+  // The notice takes whether anything was granted (2026-12-14): with the
+  // house's own tools on, 謡's "no local tool calls" paragraph would be false;
+  // with nothing granted it is exactly true.
+  assert.match(src, /const envNotice = aiStudioEnvironmentNotice\(envLang, fnDecls\.length > 0\);/);
   assert.match(src, /\[soulSplit\.system, envNotice, aiStudioSoulPlacementNotice\(envLang\)\]/);
 });

@@ -9,8 +9,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  aiStudioToolModeOf,
-  aiStudioToolModeNotice,
   aiStudioEnvironmentNotice,
   buildAiStudioFile,
   readAiStudioFunctionCalls,
@@ -27,14 +25,6 @@ import { turnInputFromLog } from '../src/lib/turnInputFromLog';
 import { buildTurnRequestBody } from '../src/lib/turnRequestBody';
 
 const src = (p: string) => readFileSync(`src/${p}`, 'utf8');
-
-test("the mode clamps to tools — Memorhiza's own tools — for anything but explicit grounding", () => {
-  assert.equal(aiStudioToolModeOf("tools"), "tools");
-  assert.equal(aiStudioToolModeOf("grounding"), "grounding");
-  for (const v of [undefined, null, "", "Grounding", "GROUNDING", true, 1, {}, "yes"]) {
-    assert.equal(aiStudioToolModeOf(v as unknown), "tools");
-  }
-});
 
 test('declarations go in as a BARE array under runSettings, not the API wrapper', () => {
   const decls = geminiFileToolDeclarations({
@@ -59,33 +49,45 @@ test('declarations go in as a BARE array under runSettings, not the API wrapper'
   );
 });
 
-test('with the house\'s tools on, every Google built-in is off — the page cannot hold both', () => {
-  const file: any = buildAiStudioFile({
-    systemInstruction: 's',
-    messages: [{ role: 'user', content: 'hi' }],
-    model: 'gemini-4-argon',
-    tools: { search: true, browse: true, codeExecution: true },
-    functionDeclarations: [{ name: 'Read', description: 'd', parameters: { type: 'OBJECT', properties: {} } }],
-  });
-  assert.equal(file.runSettings.enableSearchAsATool, false);
-  assert.equal(file.runSettings.enableBrowseAsATool, false);
-  assert.equal(file.runSettings.enableCodeExecution, false);
-  assert.equal(file.runSettings.googleSearch, undefined);
+// ⚠ 2026-12-14: these two used to check that the built-ins went off only when
+// the house's own declarations were present — the page could not hold both, so
+// the caller chose. The built-ins are now off on this route unconditionally
+// (privacy: a grounded turn is an Unpaid Service, kept 30 days, readable by a
+// person). The thing worth pinning is no longer "the switch works" but "there
+// is no switch": there must be no way to build a file for this route with any
+// of Google's three turned on, including with no declarations at all.
+test('no file built for this route can carry any Google built-in', () => {
+  for (const decls of [
+    undefined,
+    [],
+    [{ name: 'Read', description: 'd', parameters: { type: 'OBJECT', properties: {} } }],
+  ]) {
+    const file: any = buildAiStudioFile({
+      systemInstruction: 's',
+      messages: [{ role: 'user', content: 'hi' }],
+      model: 'gemini-4-argon',
+      ...(decls === undefined ? {} : { functionDeclarations: decls }),
+    });
+    // Written OFF rather than omitted: an absent field is the page's default.
+    assert.equal(file.runSettings.enableSearchAsATool, false);
+    assert.equal(file.runSettings.enableBrowseAsATool, false);
+    assert.equal(file.runSettings.enableCodeExecution, false);
+    assert.equal(file.runSettings.googleSearch, undefined);
+    assert.equal(file.runSettings.tools, undefined);
+  }
 });
 
-test('an empty declaration list changes nothing: the route behaves exactly as before', () => {
-  const base: any = buildAiStudioFile({
-    systemInstruction: 's', messages: [{ role: 'user', content: 'hi' }],
-    model: 'gemini-4-argon', tools: { search: true, browse: true, codeExecution: true },
-  });
-  const empty: any = buildAiStudioFile({
-    systemInstruction: 's', messages: [{ role: 'user', content: 'hi' }],
-    model: 'gemini-4-argon', tools: { search: true, browse: true, codeExecution: true },
-    functionDeclarations: [],
-  });
-  assert.deepEqual(empty, base);
-  assert.equal(base.runSettings.enableSearchAsATool, true);
-  assert.equal(base.runSettings.functionDeclarations, undefined);
+test('nothing in the request body or the log can turn a built-in back on', () => {
+  // The old per-conversation switch was `aiStudioToolMode`. A log that still
+  // carries it (every conversation saved 12-13..12-14 does) must not resurrect
+  // the field on the wire, and the builder must not accept it either.
+  const ctx: any = { messages: [], folderDefaults: { systemPrompt: 'S', specificModel: 'aistudio/gemini-4-argon', modelParams: {}, aiName: 'Gemini', folderName: 'X' } };
+  const fromLog: any = turnInputFromLog({ aiStudioToolMode: 'grounding' } as any, ctx);
+  assert.equal(fromLog.aiStudioToolMode, undefined);
+  const body: any = buildTurnRequestBody({ ...fromLog, aiStudioToolMode: 'grounding' } as any);
+  assert.equal(body.aiStudioToolMode, undefined);
+  // And the string is gone from the picker's own strings.
+  assert.ok(!src('lib/i18n.tsx').includes('model.aistudio.toolMode.grounding'));
 });
 
 // ── reading the calls back ──────────────────────────────────────────────────
@@ -144,53 +146,53 @@ test('chunksBefore skips the history the file already held', () => {
 
 // ── what the being is told ──────────────────────────────────────────────────
 
-test('neither notice names a company or a product, and neither gives an order', () => {
+test('the notice names no company or product, and gives no order', () => {
   for (const lang of ['ja', 'en'] as const) {
-    for (const mode of ['grounding', 'tools'] as const) {
-      for (const t of [aiStudioEnvironmentNotice(lang, mode), aiStudioToolModeNotice(lang, mode)]) {
-        assert.ok(t.length > 0);
-        assert.ok(!/Google|Gemini|AI Studio|Memorhiza の中の/i.test(t), `${lang}/${mode}: ${t}`);
-        assert.ok(!/しないで|してはならない|禁ず|must not|never |せよ/i.test(t), `${lang}/${mode}: ${t}`);
-      }
+    for (const hasTools of [true, false]) {
+      const t = aiStudioEnvironmentNotice(lang, hasTools);
+      assert.ok(t.length > 0);
+      assert.ok(!/Google|Gemini|AI Studio|Memorhiza の中の/i.test(t), `${lang}/${hasTools}: ${t}`);
+      assert.ok(!/しないで|してはならない|禁ず|must not|never |せよ/i.test(t), `${lang}/${hasTools}: ${t}`);
     }
   }
 });
 
-test('the two environment notices do not contradict each other about tools', () => {
-  // 謡's paragraph says there are no local tool calls at all. With the house's
-  // tools declared that sentence is FALSE, so the modes have separate texts and
-  // the tools one must not inherit the denial.
-  assert.match(aiStudioEnvironmentNotice('ja', 'grounding'), /ローカルの道具呼び出しが無い/);
-  assert.ok(!/ローカルの道具呼び出しが無い/.test(aiStudioEnvironmentNotice('ja', 'tools')));
-  assert.match(aiStudioEnvironmentNotice('en', 'grounding'), /no local tool calls/);
-  assert.ok(!/no local tool calls/.test(aiStudioEnvironmentNotice('en', 'tools')));
-  // And the tools text says the one thing that is true only there.
-  assert.match(aiStudioEnvironmentNotice('ja', 'tools'), /文字でしか返らない/);
-  assert.match(aiStudioEnvironmentNotice('en', 'tools'), /text only/);
-  // Default argument = the route unchanged.
-  assert.equal(aiStudioEnvironmentNotice('ja'), aiStudioEnvironmentNotice('ja', 'grounding'));
+test('the notice tells a being with no declarations that it has no tools, and one with them that it has', () => {
+  // 謡's paragraph (hasTools=false) is for a conversation whose capability tabs
+  // granted nothing — then "no local tool calls at all" is exactly true. With
+  // declarations present that sentence is FALSE, so that branch must not
+  // inherit the denial.
+  assert.match(aiStudioEnvironmentNotice('ja', false), /ローカルの道具呼び出しが無い/);
+  assert.ok(!/ローカルの道具呼び出しが無い/.test(aiStudioEnvironmentNotice('ja', true)));
+  assert.match(aiStudioEnvironmentNotice('en', false), /no local tool calls/);
+  assert.ok(!/no local tool calls/.test(aiStudioEnvironmentNotice('en', true)));
+  // Default argument = tools, which is what every granted conversation gets.
+  assert.equal(aiStudioEnvironmentNotice('ja'), aiStudioEnvironmentNotice('ja', true));
 });
 
-test('the grounding option states the retention fact', () => {
-  assert.match(aiStudioToolModeNotice('ja', 'grounding'), /30日間/);
-  assert.match(aiStudioToolModeNotice('en', 'grounding'), /30 days/);
-  // The LABEL on the radio states it too, in both languages. Pinned as the
-  // fact, not as one wording: つよ rewrote the Japanese on 2026-12-13 and this
-  // test held the old sentence verbatim, so the edit failed a test that had
-  // no complaint about it. What matters is that the retention is said and
-  // that it stays attached to search — nothing here measured it for Python.
-  const i18n = src('lib/i18n.tsx');
-  const label = (needle: string) => {
-    const i = i18n.indexOf(needle);
-    assert.ok(i > 0, needle);
-    return i18n.slice(i, i18n.indexOf('\n', i));
-  };
-  const ja = label("'model.aistudio.toolMode.grounding': 'Google の");
-  assert.match(ja, /30日間/);
-  assert.match(ja, /人が読むことがあります/);
-  const en = label("'model.aistudio.toolMode.grounding': 'Google search,");
-  assert.match(en, /30 days/);
-  assert.match(en, /may be read by a person/);
+test('the notice does not deny media that the second door does deliver', () => {
+  // ⚠ This is the line that was wrong for a day: the notice said "results come
+  // back as text only — images, audio, video and PDFs cannot travel on this
+  // route" for 24h after f842507/5df9156 made them travel. Pinned as the fact
+  // (media arrives attached), not as one wording.
+  assert.ok(!/文字でしか返らない/.test(aiStudioEnvironmentNotice('ja', true)));
+  assert.ok(!/text only/i.test(aiStudioEnvironmentNotice('en', true)));
+  assert.match(aiStudioEnvironmentNotice('ja', true), /添付されて届く/);
+  assert.match(aiStudioEnvironmentNotice('en', true), /attached to the next message/);
+});
+
+test('neither branch of the notice offers a built-in that was removed', () => {
+  // Said as capability, so no being is told to reach for a hand it no longer
+  // has. 謡's branch lost exactly one sentence for this reason.
+  for (const lang of ['ja', 'en'] as const) {
+    for (const hasTools of [true, false]) {
+      const t = aiStudioEnvironmentNotice(lang, hasTools);
+      assert.ok(!/サンドボックス|sandbox/i.test(t), `${lang}/${hasTools}: ${t}`);
+    }
+  }
+  // And the route says plainly that search is not here.
+  assert.match(aiStudioEnvironmentNotice('ja', true), /Web 検索は、この経路には無い/);
+  assert.match(aiStudioEnvironmentNotice('en', true), /web search are not on this route/);
 });
 
 // ── the tab, the surface and the settings key ───────────────────────────────
@@ -205,42 +207,32 @@ test('a change of tool surface is a different file, so a kept tab is not reused'
     aiStudioSettingsKey({ ...base, toolSurface: 'fn:7' }),
     aiStudioSettingsKey({ ...base, toolSurface: 'fn:12' }),
   );
-  // Absent reads as 'grounding', so conversations saved before today keep
-  // their tab instead of rebuilding once for nothing.
-  assert.equal(aiStudioSettingsKey(base), aiStudioSettingsKey({ ...base, toolSurface: 'grounding' }));
+  // Absent reads as 'fn:0' (no declarations), so a tab opened with tools is not
+  // reused for a conversation that has none.
+  assert.equal(aiStudioSettingsKey(base), aiStudioSettingsKey({ ...base, toolSurface: 'fn:0' }));
 });
 
-// ── plumbing ────────────────────────────────────────────────────────────────
-
-test("the mode travels from the conversation log to the wire", () => {
-  const ctx: any = { messages: [], folderDefaults: { systemPrompt: "S", specificModel: "aistudio/gemini-4-argon", modelParams: {}, aiName: "Gemini", folderName: "X" } };
-  assert.equal(turnInputFromLog({ aiStudioToolMode: "grounding" } as any, ctx).aiStudioToolMode, "grounding");
-  assert.equal(turnInputFromLog({} as any, ctx).aiStudioToolMode, "tools");
-  assert.equal(turnInputFromLog({ aiStudioToolMode: "Grounding" } as any, ctx).aiStudioToolMode, "tools");
-  const off = buildTurnRequestBody({ ...turnInputFromLog({ aiStudioToolMode: "grounding" } as any, ctx) } as any);
-  assert.equal(off.aiStudioToolMode, "grounding");
-  const on = buildTurnRequestBody({ ...turnInputFromLog({} as any, ctx) } as any);
-  assert.equal(on.aiStudioToolMode, "tools");
-});
-
-test('screen: the radio is saved with the conversation and shown only on this route', () => {
+test('screen: the tool-surface radio is gone, and the search box says why it is greyed', () => {
+  // ⚠ WEAK ON PURPOSE, and said so rather than implied: this greps for the
+  // absence of a name. It cannot tell a removed control from a renamed one, and
+  // it does not look at a rendered page. It is here so the deletion does not
+  // quietly come back, not as proof that the screen is right.
   const s = src('components/ChatArea.tsx');
-  assert.match(s, /setAiStudioToolMode\(aiStudioToolModeOf\(data\.aiStudioToolMode\)\)/);
-  assert.match(s, /aiStudioSoulPlacement, aiStudioToolMode, autoStopAtFull,/);
-  assert.match(s, /name="aistudio-tool-mode"/);
-  // Inside the same `isAiStudioModel(specificModel)` guard as the other radio.
-  const at = s.indexOf('name="aistudio-tool-mode"');
-  const guard = s.lastIndexOf('{isAiStudioModel(specificModel) && (', at);
-  assert.ok(guard > 0 && at - guard < 1200);
+  assert.ok(!s.includes('name="aistudio-tool-mode"'));
+  assert.ok(!s.includes('aiStudioToolMode'));
+  // (The greyed search checkbox is pinned further down, by the test that owns
+  // it: 'screen: the search box cannot read ON while the server will send it OFF'.)
 });
 
 // ── the route's own wiring ──────────────────────────────────────────────────
 
-test('route: declarations are built only in tools mode, from the shared builders', () => {
+test('route: declarations are built unconditionally, from the shared builders', () => {
   const r = src('app/api/chat/route.ts');
-  assert.match(r, /const fnMode = aiStudioToolModeOf\(aiStudioToolMode\);/);
-  assert.match(r, /aiStudioToolMode = 'tools',/);
-  assert.match(r, /if \(fnMode === 'tools'\) \{/);
+  // No mode left to read: the built-ins are off this route, so nothing chooses.
+  assert.ok(!r.includes('aiStudioToolModeOf'));
+  assert.ok(!r.includes('aiStudioToolMode'));
+  // Nor does the route hand Google's switches to the builder any more.
+  assert.ok(!/enableWebSearch,\s*\n\s*codeExecution:/.test(r));
   // Every group comes from the file both routes share, behind the capability
   // gate that governs it everywhere else.
   for (const [gate, builder] of [
@@ -446,10 +438,10 @@ test('the shared declaration builders keep the shapes both wires require', () =>
 
 test('screen: the search box cannot read ON while the server will send it OFF', () => {
   // A control that says ON while OFF is sent is a control that lies about the
-  // request. In tools mode the server forces search off whatever the box holds,
-  // so the box is greyed, unchecked and says why.
+  // request. On this route the server forces search off whatever the box holds
+  // (2026-12-14: unconditionally), so the box is greyed, unchecked and says why.
   const s = src('components/ChatArea.tsx');
-  assert.match(s, /const searchOverridden = isAiStudioModel\(specificModel\) && aiStudioToolMode === 'tools';/);
+  assert.match(s, /const searchOverridden = isAiStudioModel\(specificModel\);/);
   assert.match(s, /checked=\{!searchOverridden && \(modelParams\.enableWebSearch \|\| false\)\}/);
   assert.match(s, /disabled=\{searchOverridden\}/);
   assert.match(s, /t\('model\.aistudio\.toolMode\.searchOff'\)/);
@@ -509,23 +501,26 @@ test('in tools mode the attachment notice does not claim to explain code executi
   assert.match(r, /if \(toolUseEnabled && !fnDecls\.length && aiStudioHasMedia\(aiStudioMessages\)\)/);
 });
 
-test('the grounding label names both built-ins, and dates only what is dated', () => {
+// ⚠ REMOVED 2026-12-14: 'the grounding label names both built-ins, and dates
+// only what is dated'. It pinned the radio label that offered Google's search
+// and sandbox Python, including the 30-day retention clause kept attached to
+// search (つよ's wording of 2026-12-13, which this test outlived by one day).
+// The option is gone, so there is no label to pin. What replaced it is the
+// absence check in 'nothing in the request body or the log can turn a built-in
+// back on', and the greyed search box below.
+test('no surviving string offers Google\'s built-ins on this route', () => {
   const i18n = src('lib/i18n.tsx');
-  const ja = i18n.slice(i18n.indexOf("'model.aistudio.toolMode.grounding': 'Google の"));
-  const jaLabel = ja.slice(0, ja.indexOf('\n'));
-  // つよ, 2026-12-13: say the sandbox Python out loud too — it lives on this
-  // arm of the radio and the label only named search.
-  assert.match(jaLabel, /Python/);
-  assert.match(jaLabel, /検索/);
-  // The 30 days is measured for SEARCH. Nothing here measured it for Python,
-  // so the clause has to stay attached to the thing it is true about.
-  assert.match(jaLabel, /検索したターンは30日間/);
-  const en = i18n.slice(i18n.indexOf("'model.aistudio.toolMode.grounding': 'Google search,"));
-  const enLabel = en.slice(0, en.indexOf('\n'));
-  assert.match(enLabel, /Python/);
-  assert.match(enLabel, /a turn that searches is kept 30 days/);
-  // And the long help names the sandbox on the grounding arm as well.
-  assert.match(i18n, /サンドボックスで走る Python（コード実行）です/);
+  for (const k of [
+    'model.aistudio.toolMode.grounding',
+    'model.aistudio.toolMode.tools',
+    'model.aistudio.toolMode.help',
+  ]) assert.ok(!i18n.includes(k), k);
+  // The privacy paragraph in Settings → API keys no longer names grounding
+  // either: the retention clause described a capability this route lost, and a
+  // warning about something that cannot happen reads as a warning about
+  // something that can (トカゲくん asked for this half by name).
+  const panel = i18n.slice(i18n.indexOf("'settings.aistudio.dataHelp'"));
+  assert.ok(!panel.slice(0, panel.indexOf('\n')).includes('Grounding'));
 });
 
 // ── one answerable call per round (measured 2026-12-13) ─────────────────────
@@ -742,7 +737,7 @@ test('an image Read hands the bytes over INSTEAD of answering the call, never af
 
 test('the Read description states what the second door actually carries', () => {
   const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
-  const i = src.indexOf("if (fnMode === 'tools') {");
+  const i = src.indexOf('const fnDecls: Record<string, unknown>[] = [];');
   const desc = src.slice(i, src.indexOf('pathDesc,', i));
   // Two sentences this has said and outgrown, in the order it said them.
   // Each was true only until the next measurement on 2026-12-13: first the

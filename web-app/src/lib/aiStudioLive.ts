@@ -82,11 +82,6 @@ export function planAiStudioLiveTurn(
 /**
  * Everything that is fixed in the tab at build time and cannot be changed by
  * typing into it. A different key means the next turn has to rebuild.
- *
- * `hasMedia` is in here because Code execution and attachments are mutually
- * exclusive in AI Studio (lib/aiStudioBridge.ts, aiStudioHasMedia): the first
- * attachment of a conversation flips Code execution off, and that is a run
- * setting, not something an appended message can carry.
  */
 export function aiStudioSettingsKey(s: {
   model: string;
@@ -94,17 +89,19 @@ export function aiStudioSettingsKey(s: {
   temperature?: number | null;
   topP?: number | null;
   topK?: number | null;
-  search?: boolean;
-  codeExecution?: boolean;
-  hasMedia?: boolean;
   /** Where the layers ride. A change of placement is a different file. */
   soulInFirstMessage?: boolean;
   /**
-   * Which tool surface the file carries: 'grounding', or `fn:<count>` when the
-   * house's own declarations are in `runSettings.functionDeclarations`. The
-   * declarations live in the FILE, so a page that was opened on one surface is
-   * still holding it; appending a message there would run the turn with the
-   * wrong tools (2026-12-13).
+   * How many of the house's own declarations are in
+   * `runSettings.functionDeclarations`, as `fn:<count>`. The declarations live
+   * in the FILE, so a page opened with one set is still holding it; appending a
+   * message there would run the turn with the wrong tools (2026-12-13).
+   *
+   * ⚠ 2026-12-14: `search`, `codeExecution` and `hasMedia` were dropped from
+   * this key. Google's built-ins are off this route, so `enableCodeExecution`
+   * is now a constant false and an attachment no longer changes the file — which
+   * also means the rebuild that used to fire on a conversation's first
+   * attachment (file tools + code execution could not both be on) is gone.
    */
   toolSurface?: string;
 }): string {
@@ -112,10 +109,8 @@ export function aiStudioSettingsKey(s: {
     String(s.model || ''),
     String(s.thinkingLevel ?? ''),
     s.temperature ?? null, s.topP ?? null, s.topK ?? null,
-    !!s.search,
-    !!s.codeExecution && !s.hasMedia,
     !!s.soulInFirstMessage,
-    String(s.toolSurface ?? 'grounding'),
+    String(s.toolSurface ?? 'fn:0'),
   ]);
 }
 

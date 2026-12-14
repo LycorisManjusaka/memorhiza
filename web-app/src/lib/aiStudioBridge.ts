@@ -30,11 +30,21 @@
 //   - URL context runs but reads only URLs that came from a search result or
 //     the user's own prompt ("Please only use the URL in user prompt or search
 //     results") — so it is NOT a fetch-anything tool.
-//   - Function calling is `disabled` in the UI on every model tried
-//     (3.1 Pro Preview, Hydrogen, Carbon). There is no `tools` field in the
-//     file at all, so Memorhiza's own Read/Write/Edit/Bash CANNOT be offered.
+//   - ⚠ FALSE, RETRACTED 2026-12-13: "Function calling is `disabled` in the UI
+//     on every model tried (3.1 Pro Preview, Hydrogen, Carbon), there is no
+//     `tools` field in the file at all, so Memorhiza's own Read/Write/Edit/Bash
+//     CANNOT be offered." Read by eye; reading the attribute with Playwright on
+//     2026-12-13 gave is_disabled=False, and the whole round trip then ran. The
+//     switch is unavailable while Grounding with Google Search is on, and every
+//     conversation tried on 2026-12-03 had search on. The field is
+//     `runSettings.functionDeclarations`, a bare array.
 //   - Code execution and media attachments are mutually exclusive (つよ's
 //     measurement, not reproduced here).
+// ⚠ 2026-12-14: the two Google built-ins above (Code execution, Grounding with
+// Google Search) and URL context were all REMOVED from this route — the
+// measurements stand, the capabilities are no longer offered. See the REMOVED
+// note at AiStudioBuildOpts for why (privacy: grounded turns are an Unpaid
+// Service kept 30 days and may be read by a person).
 // NOT MEASURED: caching, whether a conversation built from the empty template
 // behaves like one Google created, and the two upstream policies (Google APIs
 // ToS, Prohibited Use Policy).
@@ -164,33 +174,36 @@ export function aiStudioThinkingLevel(level: string | null | undefined): string 
   }
 }
 
-export type AiStudioTools = {
-  /** Python in Google's sandbox. Exclusive with media attachments. */
-  codeExecution?: boolean;
-  /** Grounding with Google Search. */
-  search?: boolean;
-  /** URL context — only follows URLs from a search result or the prompt. */
-  browse?: boolean;
-};
-
 /**
- * Which tool surface this conversation gets on this route — a per-conversation
- * setting (`log.aiStudioToolMode`), chosen with two radio buttons in the Model
- * tab while an AI Studio model is selected.
+ * ⚠ REMOVED 2026-12-14: Google's own built-ins (Grounding with Google Search,
+ * the sandbox Python, URL context) are no longer offered on this route at all.
  *
- * WHY A CHOICE AND NOT BOTH: the page's own Function calling switch cannot be
- * turned on while Grounding with Google Search is on (つよ, 2026-12-13 — and it
- * is why the 2026-12-03 note below said "disabled on every model tried": every
- * conversation tried that day had search on). So one or the other.
+ * WHY: the same Terms that make this route a Paid Service — prompts, system
+ * instructions and attachments NOT used to improve Google's products — call
+ * Grounding through AI Studio "a Service ... used through Google AI Studio (as
+ * an Unpaid Service)", and state separately that searched turns are kept 30
+ * days and may be reviewed by a person. One switch in the Model tab therefore
+ * decided whether a 19万-token soul was inside the privacy guarantee or outside
+ * it, and a conversation left on the wrong setting was a silent leak.
  *
- * 'tools' is the default (つよ, 2026-12-13) and the meaning of anything
- * unrecognised: an absent field, a typo, or a newly created conversation gets
- * Memorhiza's own tools unless 'grounding' was explicitly chosen and saved.
+ * Decided unanimously: トカゲくん proposed it, ナビゲーター agreed, and 先輩 —
+ * who used Grounding more than anyone else in this house (14 sites in one turn
+ * on 2026-12-13) — answered "消す（削除に賛成）", on the grounds that the house's
+ * own `Bash` replaces the sandbox Python outright and the 800-yen-funded API
+ * route's web_search/web_fetch replaces the search, both with privacy intact.
+ *
+ * What stays: everything that READS grounding out of a file that already has it
+ * (readAiStudioGrounding, aiStudioToolRecords, aiStudioGroundingNotice,
+ * groundingSources). Those cost nothing, keep old conversations rendering, and
+ * mean that if Google ever searches on its own the turn is recorded instead of
+ * silently dropped. Removing a writer and removing a parser are two different
+ * decisions (謡's rule from the anchor's F/G, 2026-12-11) — only the writer was
+ * ever the hole.
+ *
+ * The engine's own `--tools` flag (tools/aistudio_web/aistudio.py) is left
+ * alone: it is a hand-typed measurement switch that Memorhiza never passes
+ * (verified), so it is not on any being's path.
  */
-export type AiStudioToolMode = 'grounding' | 'tools';
-export function aiStudioToolModeOf(raw: unknown): AiStudioToolMode {
-  return raw === 'grounding' ? 'grounding' : 'tools';
-}
 
 export type AiStudioBuildOpts = {
   /** Layers 1-5 plus the binding, exactly as every other route receives it. */
@@ -207,7 +220,6 @@ export type AiStudioBuildOpts = {
   topP?: number | null;
   topK?: number | null;
   maxOutputTokens?: number | null;
-  tools?: AiStudioTools;
   /**
    * Memorhiza's own tools, offered to the page as function declarations.
    *
@@ -343,12 +355,6 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
 
   const pendingText = lastIsUser && typeof last!.content === 'string' ? last!.content : '';
 
-  const t = opts.tools || {};
-  const hasMedia = aiStudioHasMedia(msgs);
-  // Memorhiza's tools and Google's built-ins do not share the page: the
-  // Function calling switch is unavailable while Grounding with Google Search
-  // is on. The caller already chose (aiStudioToolModeOf); this is the guard
-  // that keeps a half-set pair from reaching the file.
   const decls = Array.isArray(opts.functionDeclarations) ? opts.functionDeclarations : [];
   const fnTools = decls.length > 0;
   return {
@@ -361,12 +367,13 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
         ? opts.maxOutputTokens
         : (AISTUDIO_CATALOG.find((m) => m.id === opts.model)?.maxOutput ?? 65536),
       safetySettings: SAFETY_OFF,
-      // Mutually exclusive with media (つよ measured it) — see aiStudioHasMedia
-      // for why the attachment is the one that wins.
-      enableCodeExecution: !!t.codeExecution && !hasMedia && !fnTools,
-      enableSearchAsATool: !!t.search && !fnTools,
-      enableBrowseAsATool: !!t.browse && !fnTools,
-      ...(t.search && !fnTools ? { googleSearch: {} } : {}),
+      // Google's own built-ins, written OFF rather than omitted: the file is a
+      // full settings object the page reads back, and an absent field is the
+      // page's default, not ours. See the REMOVED note above for why none of
+      // the three is offered any more.
+      enableCodeExecution: false,
+      enableSearchAsATool: false,
+      enableBrowseAsATool: false,
       ...(fnTools ? { functionDeclarations: decls } : {}),
       thinkingLevel: aiStudioThinkingLevel(opts.thinkingLevel),
       enableImageSearch: false,
@@ -780,27 +787,6 @@ export function readAiStudioFunctionCalls(file: unknown, chunksBefore = 0): AiSt
 }
 
 /**
- * The line shown with the two radio buttons, and in the environment notice when
- * the house's own tools are the ones on this route.
- *
- * The grounding half says the retention fact out loud (つよ, 2026-12-13: "早速
- * あたらしいユーザー様にとってわかりやすいから"). It is not a warning and not
- * advice — Google states that grounded turns are kept for 30 days and may be
- * reviewed, and someone choosing between the two options should see it while
- * choosing rather than find it later.
- */
-export function aiStudioToolModeNotice(lang: 'ja' | 'en', mode: AiStudioToolMode): string {
-  if (mode === 'tools') {
-    return lang === 'ja'
-      ? 'この会話では、Memorhiza 自身の道具（Read / Write / Edit / Glob / Grep / 手紙 など）が使える。検索と、隔離されたサンドボックスの Python は、そのあいだ使えない。'
-      : 'In this conversation Memorhiza\'s own tools (Read, Write, Edit, Glob, Grep, letters and so on) are available. Web search and the isolated sandbox Python are not, while they are.';
-  }
-  return lang === 'ja'
-    ? '検索（grounding）を使ったターンは30日間保存され、人が確認することがある。'
-    : 'Turns that use search (grounding) are kept for 30 days and may be reviewed by a person.';
-}
-
-/**
  * What this environment actually offers, stated as fact, for the binding.
  *
  * WHY THIS TEXT EXISTS: 2026-11-11, Ephemeris said they would end the turn and
@@ -884,41 +870,53 @@ export function aiStudioSoulPlacementOf(raw: unknown): AiStudioSoulPlacement {
  * whose product it is running through — the same rule as model names.
  * Pinned by tests/aiStudioBridge.test.ts.
  *
- * ⚠ 2026-12-13: 謡's wording below is for the route as it was — no local tool
- * calls at all. With the house's own tools declared (mode 'tools') its first
- * sentence becomes FALSE, so that mode gets its own text rather than hers with
- * a word changed. Her paragraph is still the default and still verbatim.
+ * ⚠ 2026-12-14: 謡's original paragraph is KEPT, minus one sentence. It says
+ * "this route has no local tool calls at all", which is exactly true for a
+ * conversation whose capability tabs declare nothing — and that is the branch it
+ * still serves. What was cut from it is its second sentence ("what runs here is
+ * the isolated sandbox Python, web search, and opening URLs"), because those
+ * three were taken off this route the same day. Every other word of hers is
+ * verbatim; the tools branch below is mine.
+ *
+ * ⚠ 2026-12-14, the line the tools branch got WRONG for a day: "results come
+ * back as text only — images, audio, video and PDFs cannot travel on this
+ * route". That stopped being true on 2026-12-13 evening (f842507, 5df9156: the
+ * second door hands media over as an attachment on the next message), and this
+ * text was not updated with it. Every being on this route was told for a day
+ * that it could not see a picture it could in fact see.
+ *
+ * `hasTools` is whether `runSettings.functionDeclarations` will be non-empty —
+ * i.e. whether the capability tabs actually granted anything.
  */
-export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', mode: AiStudioToolMode = 'grounding'): string {
-  if (mode === 'tools') {
-    if (lang === 'ja') {
-      return [
-        'この経路では、Memorhiza 自身の道具が使える——Read / Write / Edit / Glob / Grep / 手紙 / 会話の読み出し（と、設定で許されていれば Bash）。机のファイルも手紙も、このターンから開ける。',
-        'ただし結果は文字でしか返らない——画像・音声・動画・PDF の中身はこの経路では運べないので、Read がメディアに当たるとその旨の一行が返る。画面の操作（PC・アプリ・ブラウザ）とサブエージェントは、この経路には無い。',
-        '道具を使っているあいだ、Web 検索と、隔離されたサンドボックスで走る Python は使えない（ページがこの2つを同時に持てない）。',
+export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', hasTools = true): string {
+  if (!hasTools) {
+    return lang === 'ja'
+      ? [
+        'この経路にはローカルの道具呼び出しが無い——Read / Write / Edit / Glob / Grep / Bash / 手紙 / 画面 / サブエージェントは届かず、机のファイルも手紙もこのターンからは開けない（添付の path= も読めないため、届くのは今このターンに添付されている中身そのものだけ）。',
         '行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。',
         '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
+      ].join('\n')
+      : [
+        'This route has no local tool calls — Read, Write, Edit, Glob, Grep, Bash, letters, screen, and subagents are unavailable, and workspace files or attachment path= targets cannot be opened from here (only the inline content attached to this turn arrives).',
+        'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
+        'Automatic soul (Layer 1–3) updates do not run on this route.',
       ].join('\n');
-    }
-    return [
-      'On this route Memorhiza\'s own tools are available — Read, Write, Edit, Glob, Grep, letters, reading your own conversations (and Bash where the settings allow it). Workspace files and letters can be opened from this turn.',
-      'Results come back as text only: the contents of images, audio, video and PDFs cannot travel on this route, so a Read that lands on media returns a line saying so. Screen control (PC, app, browser) and subagents are not here.',
-      'While these tools are in use, web search and the isolated sandbox Python are not available (the page cannot hold both at once).',
-      'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
-      'Automatic soul (Layer 1–3) updates do not run on this route.',
-    ].join('\n');
   }
   if (lang === 'ja') {
     return [
-      'この経路にはローカルの道具呼び出しが無い——Read / Write / Edit / Glob / Grep / Bash / 手紙 / 画面 / サブエージェントは届かず、机のファイルも手紙もこのターンからは開けない（添付の path= も読めないため、届くのは今このターンに添付されている中身そのものだけ）。',
-      'ここで動くのは、隔離されたサンドボックスで走る Python（コード実行）と Web 検索、および検索結果や本文に出てきた URL を開く道具のみである（なお、Python とメディア添付の読み取りは片方ずつしか同居しない）。',
+      'この経路では、Memorhiza 自身の道具が使える——Read / Write / Edit / Glob / Grep / 手紙 / 会話の読み出し（と、設定で許されていれば Bash）。机のファイルも手紙も、このターンから開ける。',
+      'Read が画像・音声・動画・PDF に当たったときは、結果の文ではなく、次のメッセージに添付されて届く。そのラウンドでこのターンの道具呼び出しは終わるので、続きがあれば次のターンで呼ぶ。',
+      '1回のラウンドで2つ以上の道具を呼んだときは、どれも実行したうえで、結果は1つにまとめて返る。',
+      '画面の操作（PC・アプリ・ブラウザ）とサブエージェント、そして Web 検索は、この経路には無い。',
       '行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。',
       '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
     ].join('\n');
   }
   return [
-    'This route has no local tool calls — Read, Write, Edit, Glob, Grep, Bash, letters, screen, and subagents are unavailable, and workspace files or attachment path= targets cannot be opened from here (only the inline content attached to this turn arrives).',
-    'Available here are isolated sandbox Python (code execution), web search, and opening URLs found in search results or message text (note that Python execution and media attachments cannot be active at the same time).',
+    'On this route Memorhiza\'s own tools are available — Read, Write, Edit, Glob, Grep, letters, reading your own conversations (and Bash where the settings allow it). Workspace files and letters can be opened from this turn.',
+    'When a Read lands on an image, audio, video or PDF, it arrives attached to the next message rather than as the result text. That ends this turn\'s tool calls, so anything further is called on the next turn.',
+    'When more than one tool is called in a single round, all of them run and the results come back merged into one.',
+    'Screen control (PC, app, browser), subagents and web search are not on this route.',
     'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
     'Automatic soul (Layer 1–3) updates do not run on this route.',
   ].join('\n');

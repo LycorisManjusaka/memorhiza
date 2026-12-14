@@ -418,7 +418,7 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources, aiStudioToolModeOf, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
@@ -4822,9 +4822,6 @@ export async function POST(req: Request) {
       audioSessionRuleEnabled = true,
       // Google AI Studio route: 'system' | 'message' (Model tab radio).
       aiStudioSoulPlacement = 'system',
-      // Google AI Studio route: 'grounding' | 'tools' (Model tab radio). The
-      // page cannot hold both Google's search and the house's own tools.
-      aiStudioToolMode = 'tools',
       // ── Browser control ──────────────────────────────────────────────────
       // Per-Entity, OFF unless deliberately turned on. A request that omits the
       // field gets no browser: a test window, a script, or an older client must
@@ -7431,14 +7428,14 @@ export async function POST(req: Request) {
               // is wider on this route, so the absence is stated every turn in
               // the one place that cannot go stale.
               const envLang = language === 'ja' ? 'ja' : 'en';
-              // ── which tool surface this conversation gets ──────────────────
-              // Google's built-ins and the house's own tools cannot share the
-              // page (the Function calling switch is unavailable while
-              // Grounding with Google Search is on). 'grounding' is the default
-              // and is exactly the route as it behaved before 2026-12-13.
-              const fnMode = aiStudioToolModeOf(aiStudioToolMode);
+              // ── the house's own tools, always ──────────────────────────────
+              // Google's built-ins (search, sandbox Python, URL context) were
+              // taken off this route on 2026-12-14: grounded turns are an
+              // Unpaid Service, kept 30 days and readable by a person, which
+              // put the soul outside the privacy guarantee. There is no longer
+              // a choice to make here. See lib/aiStudioBridge.ts.
               const fnDecls: Record<string, unknown>[] = [];
-              if (fnMode === 'tools') {
+              {
                 if (toolUseEnabled) {
                   fnDecls.push(...geminiFileToolDeclarations({
                     I,
@@ -7475,11 +7472,10 @@ export async function POST(req: Request) {
                 aiStudioSoulPlacementOf(aiStudioSoulPlacement) === 'message'
                   ? splitAiStudioSoul(String(enhancedSystemPrompt || ''))
                   : null;
-              // What this route offers, as fact. With the house's own tools on
-              // it is a DIFFERENT fact, so the notice takes the mode: 謡's
-              // paragraph says "no local tool calls at all", which would be
-              // false in that mode (lib/aiStudioBridge.ts).
-              const envNotice = aiStudioEnvironmentNotice(envLang, fnDecls.length ? 'tools' : 'grounding');
+              // What this route offers, as fact. A conversation whose capability
+              // tabs granted nothing really does have no tools, and gets 謡's
+              // paragraph; anything else gets the tools text (aiStudioBridge.ts).
+              const envNotice = aiStudioEnvironmentNotice(envLang, fnDecls.length > 0);
               const soul = soulSplit
                 ? [soulSplit.system, envNotice, aiStudioSoulPlacementNotice(envLang)].filter(Boolean).join('\n\n')
                 : `${enhancedSystemPrompt}\n\n${envNotice}`;
@@ -7510,14 +7506,11 @@ export async function POST(req: Request) {
                 temperature: modelParams.temperature,
                 topP: modelParams.topP,
                 topK: modelParams.topK,
-                search: !!modelParams.enableWebSearch,
-                codeExecution: !!toolUseEnabled,
-                hasMedia: (processedMessages as any[]).some((m) => Array.isArray(m?.mediaFiles) && m.mediaFiles.length > 0),
                 soulInFirstMessage: !!soulSplit,
-                // The declarations live in the file, so switching surface has
-                // to close the kept tab: an appended message would land in a
-                // page that still holds the other one.
-                toolSurface: fnDecls.length ? `fn:${fnDecls.length}` : 'grounding',
+                // The declarations live in the file, so a change in the granted
+                // set has to close the kept tab: an appended message would land
+                // in a page that still holds the old one.
+                toolSurface: `fn:${fnDecls.length}`,
               });
 
               release = await acquireAiStudioBrowser(MEMORHIZA_DATA_DIR, String(folderName || '?'), {
@@ -7598,18 +7591,8 @@ export async function POST(req: Request) {
                 temperature: modelParams.temperature,
                 topP: modelParams.topP,
                 topK: modelParams.topK,
-                tools: {
-                  // Google's own sandbox and search. Code execution is mutually
-                  // exclusive with media attachments (つよ measured it), so
-                  // buildAiStudioFile turns it off when this turn carries any —
-                  // the attachment is a file a partner handed over, the toggle
-                  // is a setting someone left on.
-                  search: !!modelParams.enableWebSearch,
-                  browse: !!modelParams.enableWebSearch,
-                  codeExecution: !!toolUseEnabled,
-                },
-                // The house's own tools. Non-empty turns every built-in off in
-                // buildAiStudioFile — the page cannot hold both.
+                // The house's own tools. Google's built-ins are no longer
+                // passed at all — buildAiStudioFile writes all three OFF.
                 functionDeclarations: fnDecls,
               }) as any;
               // `!fnDecls.length`: in tool mode code execution is already off

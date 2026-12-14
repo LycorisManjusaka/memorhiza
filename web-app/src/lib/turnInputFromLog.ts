@@ -228,9 +228,6 @@ export function turnInputFromLog(
     // AI Studio soul placement (Model tab radio). Anything but 'message' is
     // 'system' — the body builder clamps the same way.
     aiStudioSoulPlacement: log.aiStudioSoulPlacement === 'message' ? 'message' : 'system',
-    // AI Studio tool surface (Model tab radio). Anything but 'grounding' is
-    // 'tools' — the body builder clamps the same way.
-    aiStudioToolMode: log.aiStudioToolMode === 'grounding' ? 'grounding' : 'tools',
     browserEnabled: bool(log, 'browserEnabled'),
     browserAllowAnyHost: bool(log, 'browserAllowAnyHost'),
     computerControlEnabled: bool(log, 'computerControlEnabled'),

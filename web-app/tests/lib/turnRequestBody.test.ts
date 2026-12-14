@@ -116,7 +116,9 @@ const WIRE_KEYS = [
   'continueFromMessage', 'maxToolIterations', 'betrayalDefense',
   'audioSession', 'audioSessionRule', 'audioSessionRuleEnabled',
   'aiStudioSoulPlacement',
-  'aiStudioToolMode',
+  // ⚠ 'aiStudioToolMode' was here 2026-12-13..14. It chose between Google's
+  // built-ins and the house's own tools on the AI Studio route; the built-ins
+  // were removed, so nothing chooses and the field left the wire.
 ];
 
 describe('buildTurnRequestBody — the exact key set', () => {

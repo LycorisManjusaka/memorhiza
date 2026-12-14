@@ -75,16 +75,18 @@ test('every other mismatch rebuilds, each with its own reason', () => {
 });
 
 test('the settings key moves with what the open tab cannot change by typing', () => {
-  const base = { model: 'gemini-4-argon', thinkingLevel: 'high', search: false, codeExecution: true, hasMedia: false };
+  const base = { model: 'gemini-4-argon', thinkingLevel: 'high' };
   const k = aiStudioSettingsKey(base);
   assert.notEqual(k, aiStudioSettingsKey({ ...base, model: 'gemini-4-hydrogen' }));
   assert.notEqual(k, aiStudioSettingsKey({ ...base, thinkingLevel: 'low' }));
-  assert.notEqual(k, aiStudioSettingsKey({ ...base, search: true }));
-  // The first attachment turns Code execution off (the two are exclusive in
-  // AI Studio), and that is a run setting: it has to rebuild once.
-  assert.notEqual(k, aiStudioSettingsKey({ ...base, hasMedia: true }));
-  // With Code execution off anyway, an attachment changes nothing.
-  assert.equal(aiStudioSettingsKey({ ...base, codeExecution: false }), aiStudioSettingsKey({ ...base, codeExecution: false, hasMedia: true }));
+  assert.notEqual(k, aiStudioSettingsKey({ ...base, soulInFirstMessage: true }));
+  assert.notEqual(k, aiStudioSettingsKey({ ...base, toolSurface: 'fn:7' }));
+  // ⚠ 2026-12-14: `search`, `codeExecution` and `hasMedia` left this key with
+  // Google's built-ins. The rebuild that used to fire on a conversation's first
+  // attachment (code execution and attachments were exclusive) is gone with
+  // them: `enableCodeExecution` is a constant false now, so an attachment no
+  // longer changes the file.
+  assert.equal(k, aiStudioSettingsKey({ ...base, search: true, codeExecution: true, hasMedia: true } as any));
 });
 
 test('appended text is the new messages in order, blank line between, empties dropped', () => {
