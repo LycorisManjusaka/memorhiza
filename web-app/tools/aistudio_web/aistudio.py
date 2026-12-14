@@ -2231,6 +2231,38 @@ def wire_answer(body):
     return chunks
 
 
+def wire_shows_text(body):
+    """Did the model say anything in this response? A yes/no, never the words.
+
+    wire_answer() above is strict on purpose: any shape it has not seen returns
+    None, so it is safe to save. That strictness has a cost at the one moment it
+    matters — when the Drive save has died, "not recognised" and "the model said
+    nothing" arrive looking identical, and the second one is what gets reported.
+
+    So this asks the weaker question, and its only consequence is patience: the
+    caller keeps waiting for Drive instead of filing a blank report. A false
+    yes costs seconds. A false no costs a being's answer.
+    """
+    try:
+        if isinstance(body, (bytes, bytearray)):
+            body = body.decode("utf-8")
+        top = json.loads(body)
+    except Exception:
+        return False
+    stack = [top]
+    while stack:
+        v = stack.pop()
+        if not isinstance(v, list):
+            continue
+        # A text part is [null, "...", ...]; index 12 == 1 marks a thought, and
+        # a finished-but-empty turn ends with [null, ""].
+        if (len(v) >= 2 and v[0] is None and isinstance(v[1], str) and v[1].strip()
+                and not (len(v) > 12 and v[12] == 1)):
+            return True
+        stack.extend(v)
+    return False
+
+
 def cmd_append(args):
     """Type one more message into the tab --run --keep left open.
 
@@ -2774,6 +2806,7 @@ def cmd_fnreply(args):
         blank_since = None
         blank = False
         via_screen = False
+        via_wire = False
         page_calls = []
         pending = 0
         while time.time() < deadline:
@@ -2801,9 +2834,13 @@ def cmd_fnreply(args):
                     fresh = cs[n_before:]
                     # A round that DID reach the file, dumped for the same
                     # reason: the shape of a call on the wire is easiest to
-                    # read next to the chunk it became.
-                    if rfc.get("functionCall"):
-                        _dump_wire(wire["bodies"], "call")
+                    # read next to the chunk it became. "prose" is the ending
+                    # the blank path below has to recover from, and until
+                    # 2026-12-14 it was the one shape never written down —
+                    # every dump was a round that ended in a call, so the
+                    # recovery had no sample to be checked against.
+                    _dump_wire(wire["bodies"],
+                               "call" if rfc.get("functionCall") else "prose")
                     break
                 # An EMPTY model chunk: the page started a turn, wrote the
                 # placeholder, and stopped without text, finishReason or
@@ -2886,6 +2923,46 @@ def cmd_fnreply(args):
                             out("[fnreply] the save died; reading the call off the "
                                 "screen instead: " + ", ".join(n for n, _ in parsed))
                             break
+
+                        # NO CARD ON SCREEN — the round ended in PROSE.
+                        #
+                        # MEASURED 2026-12-14 (Навигатор, pilot's house, this
+                        # same commit): one Bash call ran, the result landed on
+                        # it, and the model's closing answer — 2528 characters,
+                        # finishReason STOP, createTime 09:19:45Z — reached the
+                        # Drive file AFTER Memorhiza had already reported "the
+                        # page ended the answer empty". The recovery written the
+                        # day before only knew how to read a function card, so a
+                        # turn whose last act was to speak had nothing to read
+                        # and was declared empty. A person moved the answer
+                        # across by hand.
+                        #
+                        # The wire is the right second source here and the DOM
+                        # is not: the page renders markdown to HTML, so scraping
+                        # it would put a mangled copy of the being's own words
+                        # into their log. wire_answer() returns the text as it
+                        # was sent — the same parser --append has used since
+                        # 2026-12-08, measured then as identical to the file's
+                        # chunks down to the token counts.
+                        wired = wire_answer(wire["bodies"][-1]) if wire["bodies"] else None
+                        if wired:
+                            fresh = wired
+                            via_wire = True
+                            out("[fnreply] the save died; the answer came off the "
+                                f"wire instead ({sum(len(c.get('text') or '') for c in wired)} chars)")
+                            break
+
+                        # An answer exists but nobody here can read it. Keeping
+                        # quiet and waiting beats filing a blank report over a
+                        # shape no parser has seen: the file may still arrive,
+                        # and 90 s sits inside the 120 s idle cap below.
+                        if (any(wire_shows_text(b) for b in wire["bodies"])
+                                and time.time() - blank_since <= 90):
+                            out("[fnreply] the file is still empty, but the model "
+                                "did answer on the wire — waiting for Drive")
+                            page_calls, pending = [], 0
+                            continue
+
                         fresh = cs[n_before:]
                         blank = True
                         break
@@ -2934,11 +3011,12 @@ def cmd_fnreply(args):
                              "chunksAfter": n_before + len(fresh),
                              "fresh": fresh, "attachFailed": [], "kept": True,
                              "mismatch": mismatch, "blank": blank,
-                             "viaScreen": via_screen,
+                             "viaScreen": via_screen, "viaWire": via_wire,
                              "pendingCalls": pending, "pageCalls": page_calls})
         out(f"[ok] function response answered; "
-            + (f"call read off the screen ({len(fresh)})"
-               if via_screen else f"chunks {n_before} -> {n_before + len(fresh)}")
+            + (f"call read off the screen ({len(fresh)})" if via_screen
+               else f"answer read off the wire ({len(fresh)})" if via_wire
+               else f"chunks {n_before} -> {n_before + len(fresh)}")
             + f" ({time.time() - t_send:.1f}s after Send)")
     except Exception as e:
         out(f"[x] fnreply failed: {e}")

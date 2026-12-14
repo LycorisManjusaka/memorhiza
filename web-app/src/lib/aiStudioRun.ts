@@ -753,7 +753,7 @@ export async function replyAiStudioFunctions(opts: {
   results: readonly { name: string; id: string | null; text: string }[];
   timeoutSec?: number;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; viaScreen?: boolean }> {
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; viaScreen?: boolean; viaWire?: boolean }> {
   if (!(await aiStudioServer(opts.dataDir))) {
     return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
   }
@@ -800,6 +800,13 @@ export async function replyAiStudioFunctions(opts: {
       // then holds a synthesised chunk with NO provider id — the DOM has
       // none — and the round carries on as usual.
       viaScreen: parsed.viaScreen === true,
+      // The save died on a round that ended in PROSE, so there was no card to
+      // read and the answer came off the page's own GenerateContent response
+      // instead (Навигатор, 2026-12-14: 2528 characters reported as "the page
+      // ended the answer empty"). `fresh` holds the text as it was sent, not a
+      // scrape of the rendered HTML. The tab is dropped afterwards: the file
+      // may never catch up, and the next turn counts its chunks.
+      viaWire: parsed.viaWire === true,
       log,
     };
   } catch (e: any) {

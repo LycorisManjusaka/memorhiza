@@ -7756,6 +7756,12 @@ export async function POST(req: Request) {
               // a page whose Run button is disabled. Close it; the next turn
               // rebuilds from this house's own log, which has every result.
               let aiStudioBlankAnswer = false;
+              // The answer for this turn was recovered off the wire because the
+              // Drive save died. The words are safe; the TAB is not — the file
+              // may never receive that chunk, and the next turn counts chunks
+              // to know what is new. So the session is dropped, exactly as for
+              // a blank, and the next turn rebuilds from this house's own log.
+              let aiStudioWireAnswer = false;
               let aiStudioPendingCalls = 0;
               let aiStudioPageCalls: string[] = [];
               if (fnDecls.length && res.ok && keep) {
@@ -8268,6 +8274,16 @@ export async function POST(req: Request) {
                     aiStudioPendingCalls = Number(back.pendingCalls || 0);
                     aiStudioPageCalls = Array.isArray(back.pageCalls) ? back.pageCalls : [];
                   }
+                  if (back.viaWire) {
+                    // Said out loud for the same reason as viaScreen: the words
+                    // in this turn came from the page's own network response,
+                    // not from the file, so the conversation Google keeps may
+                    // not contain them. Everything Memorhiza saves does.
+                    aiStudioWireAnswer = true;
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? '向こう側の保存が止まったので、答えは通信から直接読み取りました。内容はこのターンに残っています。ページは閉じたので、次のターンは作り直しになります。'
+                      : 'The save on the far side stopped, so the answer was read straight off the wire. It is kept in this turn. The page was closed, so the next turn rebuilds.' });
+                  }
                   if (back.viaScreen) {
                     // Said out loud because the call this round continues on
                     // came from the screen, not the file: the id is missing,
@@ -8322,6 +8338,7 @@ export async function POST(req: Request) {
               if (liveWanted) {
                 const lastId = rawMsgs.length ? rawMsgs[rawMsgs.length - 1]?.id : undefined;
                 if (res.ok && (appended || tabKept) && aligned && !aiStudioBlankAnswer
+                    && !aiStudioWireAnswer
                     && typeof lastId === 'string' && lastId) {
                   await writeAiStudioLiveSession(MEMORHIZA_DATA_DIR, being, {
                     convoId: String(convoId), settingsKey, lastSentId: lastId, at: Date.now(),

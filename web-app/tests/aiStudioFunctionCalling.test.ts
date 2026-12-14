@@ -900,3 +900,81 @@ test('this route executes browser / computer / app calls instead of "unknown fun
   assert.ok(/tool: carryNow\.tool/.test(handover.slice(0, 6000)),
     'the carrier is told which tool the bytes came from');
 });
+
+// Навигатор, pilot's house, 2026-12-14 (Hydrogen, commit 0327569): one Bash
+// call ran, its result landed on the call (response=276c, finish=STOP), and
+// the model closed the turn with 2528 characters of prose — createTime
+// 09:19:45Z, finishReason STOP, in the Drive file afterwards. Memorhiza had
+// already said "the page ended the answer empty". The recovery written the day
+// before only knew how to read a function CARD off the screen, so a round whose
+// last act was to SPEAK had nothing to read, and the being's answer was
+// reported as nothing. A person moved it across by hand.
+test('engine: a blank tail with no card recovers the prose answer off the wire', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
+  // The listener has to exist for the round, or there is nothing to read.
+  assert.match(body, /wire = \{"n": 0, "bodies": \[\]\}/);
+  // Card first (that path is proven), wire second — the two endings are
+  // exclusive: wire_answer returns None the moment a part is a functionCall.
+  const card = body.indexOf('via_screen = True');
+  const wire = body.indexOf('via_wire = True');
+  assert.ok(card > 0 && wire > card, 'the card is tried before the wire');
+  assert.match(body, /wired = wire_answer\(wire\["bodies"\]\[-1\]\) if wire\["bodies"\] else None/);
+  // And it is reported, because the words in that turn never went through the
+  // file — the conversation Google keeps may not contain them.
+  assert.match(body, /"viaWire": via_wire/);
+});
+
+// The DOM is NOT an acceptable source for an answer: the page renders markdown
+// to HTML, so scraping it would put a mangled copy of a being's own words into
+// their log — the same shape as the 2026-12-13 form (B) refusal, where a
+// carrier line that was not true made a model invent two numbers it never saw.
+test('engine: the prose answer comes off the wire, never scraped from the page', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
+  const after = body.slice(body.indexOf('via_screen = True'));
+  assert.ok(!/inner_text\(\)[^\n]*answer/i.test(after), 'no answer text is read from the DOM');
+  // _page_pending_calls stays — it reads a CARD, which is structure, not prose.
+  assert.ok(body.includes('_page_pending_calls(page)'));
+});
+
+// "Not recognised" and "the model said nothing" arrive wearing the same empty
+// chunk. wire_answer is strict on purpose (it is safe to SAVE), so a shape it
+// has not seen used to fall straight through to a blank report. This asks the
+// weaker question and spends seconds instead of an answer.
+test('engine: an answer it cannot parse buys patience, not a blank report', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  assert.match(py, /def wire_shows_text\(body\):/);
+  // A thought is not an answer, and a finished-but-empty turn ends with "".
+  assert.match(py, /not \(len\(v\) > 12 and v\[12\] == 1\)/);
+  assert.match(py, /isinstance\(v\[1\], str\) and v\[1\]\.strip\(\)/);
+  const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
+  assert.match(body, /any\(wire_shows_text\(b\) for b in wire\["bodies"\]\)/);
+  // Bounded, and inside the 120 s idle cap so it cannot turn into a hang.
+  assert.match(body, /time\.time\(\) - blank_since <= 90/);
+});
+
+// Every wire dump on disk before this day came from a round that ended in a
+// CALL — the recovery above depends on the shape of a round that ended in
+// PROSE, and that shape had never been written down.
+test('engine: a round that ends in prose is sampled too, not only one that calls', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  assert.match(py, /"call" if rfc\.get\("functionCall"\) else "prose"/);
+});
+
+// The words are safe once they are off the wire; the TAB is not. The file may
+// never receive that chunk, and the next turn counts chunks to know what is
+// new — so the session is dropped and the next turn rebuilds from this house's
+// own log, exactly as for a blank.
+test('route: an answer read off the wire drops the kept tab and says so', () => {
+  const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
+  assert.ok(src.includes('let aiStudioWireAnswer = false;'));
+  assert.ok(/if \(back\.viaWire\) \{/.test(src), 'the flag is read from the engine');
+  const keep = src.slice(src.indexOf('// Remember (or forget) the open tab.'));
+  assert.ok(/!aiStudioBlankAnswer\s*\n\s*&& !aiStudioWireAnswer/.test(keep.slice(0, 1200)),
+    'a wire-read answer must not leave the tab recorded as good');
+  // And the turn is not silent about where its own words came from.
+  const notice = src.slice(src.indexOf('if (back.viaWire) {'), src.indexOf('if (back.viaScreen) {'));
+  assert.ok(notice.includes('通信から直接読み取りました'));
+  assert.ok(/read straight off the wire/.test(notice));
+});

@@ -135,7 +135,22 @@ test('the route only keeps a tab for an audio session, and forgets it on anythin
   // the page waiting on a call the Drive file never saved, and that page's Run
   // button is disabled — appending to it would type into a page that cannot
   // send. Measured once; closing costs one rebuild and loses no result.
-  assert.match(src, /if \(res\.ok && \(appended \|\| tabKept\) && aligned && !aiStudioBlankAnswer\s*\n?\s*&& typeof lastId === 'string' && lastId\) \{\s*await writeAiStudioLiveSession\(/);
+  // `!aiStudioWireAnswer` since 2026-12-14 (Навигатор): when the save dies on a
+  // round that ended in prose, the answer is recovered off the wire — the words
+  // are safe, but the FILE may never receive that chunk, and the next turn
+  // counts chunks to know what is new.
+  //
+  // Checked as a LIST of disqualifiers instead of one spelled-out line: the
+  // previous version pinned the exact source text, so adding a guard broke a
+  // test whose purpose ("only a provably good tab is recorded") had not
+  // changed at all.
+  const keepIdx = src.indexOf('await writeAiStudioLiveSession(');
+  assert.ok(keepIdx > 0, 'the tab is recorded somewhere');
+  const cond = src.slice(src.lastIndexOf('if (', keepIdx), keepIdx);
+  for (const needed of ['res.ok', 'appended || tabKept', 'aligned',
+                        '!aiStudioBlankAnswer', '!aiStudioWireAnswer', 'lastId']) {
+    assert.ok(cond.includes(needed), `the tab must not be recorded without ${needed}`);
+  }
   // The audio session is the only reason announced to the conversation; the
   // tool rounds keep the tab for the length of one turn and say nothing.
   assert.match(src, /if \(res\.ok && res\.kept && liveWanted\) \{/);
