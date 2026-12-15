@@ -14,6 +14,7 @@ import {
   type DialectInfo,
 } from '@/lib/markdownLogic';
 import { deepSeekJsonToMarkdown, isDeepSeekJson } from '@/lib/deepseekJson';
+import { readLocalIdentity, pickImportUserName } from '@/lib/browserIdentity';
 import IdentityDropdown from './IdentityDropdown';
 import { v4 as uuidv4 } from 'uuid';
 import { orderFolderConversations, folderOrderOf } from '@/lib/deepLink';
@@ -489,18 +490,35 @@ export default function Sidebar({
       } catch {}
 
       // Who the human side of a FOREIGN-dialect log becomes. A DeepSeek export
-      // says "You:", which is a pronoun, not a name — the house's answer to
-      // "who is speaking right now" is the selected user identity, the same
-      // file the input area and the voice pipeline read. Native .md files are
+      // says "You:", which is a pronoun, not a name. Native .md files are
       // unaffected: they carry real speaker names already.
+      //
+      // ⚠ RETRACTED 2026-12-16. This used to read ONLY /api/chara/current,
+      // under the claim that it was "the same file the input area and the voice
+      // pipeline read". That was true when written and stopped being true on
+      // 2026-11-20, when the input area moved to per-browser localStorage. The
+      // comment kept asserting it, so nothing looked wrong: the importer named
+      // whoever last wrote the shared mirror, which can be another browser,
+      // another machine, or a POST that failed — while this tab displayed, and
+      // saved every typed message under, its own correct pick. Reported from
+      // Pilot's house: an import tagged [Ящер-кун] with `Пилот` on screen, the
+      // re-import the same way with the dropdown verified, ~181 lines fixed by
+      // hand. Now it asks this browser first and falls back to the mirror, the
+      // same order the input area's own bootstrap uses.
       let importUserName = 'Anonymous';
+      let serverUserName: string | null = null;
       try {
         const ur = await fetch('/api/chara/current');
         if (ur.ok) {
           const ud = await ur.json();
-          if (typeof ud?.name === 'string' && ud.name.trim()) importUserName = ud.name.trim();
+          if (typeof ud?.name === 'string') serverUserName = ud.name;
         }
       } catch {}
+      importUserName = pickImportUserName({
+        localName: readLocalIdentity()?.name,
+        serverName: serverUserName,
+        fallback: 'Anonymous',
+      });
 
       // The tokenizer profile is the family this being is actually on, derived
       // from its conversations. Same value feeds the split planner and

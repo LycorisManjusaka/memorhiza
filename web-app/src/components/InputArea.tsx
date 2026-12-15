@@ -7,31 +7,15 @@ import { v4 as uuidv4 } from 'uuid';
 import { uploadAttachment, dataUrlToBlob } from '@/lib/attachmentUrl';
 import { SNIFF_BYTES, TEXT_MAX_BYTES, MEDIA_EXT, looksLikeText } from '@/lib/textSniff';
 import { withSpeakerTag, nameWorthTagging } from '@/lib/audioSpeakerTag';
+import { readLocalIdentity, writeLocalIdentity } from '@/lib/browserIdentity';
 import { useT } from '@/lib/i18n';
 import { useDevice } from './DeviceProvider';
 
 // Who's speaking in THIS browser. Kept in localStorage, not read back from
-// local_data/user_identity.json — that file is a single shared mirror the
-// voice changer reads on every utterance, so every browser writes it, but no
-// browser should read its OWN identity back from it: doing so meant one
-// person's pick silently overwrote what every other open browser displayed
-// (they all polled the same file every 30s). Each browser now remembers its
-// own choice; a pick still overwrites the shared file, for the voice changer
-// and the VRChat/Live pipeline, which have exactly one physical speaker and so
-// have no browser to be per-.
-const CURRENT_IDENTITY_KEY = 'nexus_current_identity';
-function readLocalIdentity(): { name: string; style: string } | null {
-  try {
-    const raw = localStorage.getItem(CURRENT_IDENTITY_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (typeof parsed?.name !== 'string' || !parsed.name) return null;
-    return { name: parsed.name, style: typeof parsed?.style === 'string' ? parsed.style : '' };
-  } catch { return null; }
-}
-function writeLocalIdentity(name: string, style: string) {
-  try { localStorage.setItem(CURRENT_IDENTITY_KEY, JSON.stringify({ name, style })); } catch { /* ignore */ }
-}
+// local_data/user_identity.json — see lib/browserIdentity.ts for why, and for
+// the 2026-12-16 import bug that came from one other reader not knowing it.
+// Moved out of this file 2026-12-16: the importer in Sidebar needs the same
+// answer, and a function private to a `.tsx` cannot be shared or tested.
 
 const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenerating, disabled, aiName, specificModel, vrchatMode, globalSettings, convoId, stockOnly }: any, ref: any) {
   const t = useT();

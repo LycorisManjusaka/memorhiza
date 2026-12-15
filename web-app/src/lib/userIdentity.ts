@@ -9,8 +9,21 @@ import { readCharacterMap, findIdentity, DEFAULT_OTHERS_LABEL } from './characte
 import type { CharacterMap, IdentityRule } from './characterMap';
 
 /**
- * local_data/user_identity.json — the single layer of truth for "who is
- * speaking right now".
+ * local_data/user_identity.json — the shared mirror of "who is speaking right
+ * now", read by anything that has one physical speaker rather than one browser.
+ *
+ * ⚠ RETRACTED 2026-12-16. This header used to open with "the single layer of
+ * truth" and close with "selecting an identity anywhere is immediately visible
+ * everywhere". Both were true when written and stopped being true on
+ * 2026-11-20, when the web app moved the per-browser answer into localStorage
+ * (see lib/browserIdentity.ts) and left this file as a write-only mirror for
+ * the voice changer. The wording is kept, not deleted, because a second reader
+ * believed it: the log importer in Sidebar quoted "the same file the input area
+ * reads" as its reason for asking this file, and for 26 days it named whoever
+ * last wrote the mirror while the screen correctly displayed someone else.
+ *
+ * Still true: this is the only layer the Python voice changer has.
+ * No longer true: that the web app reads its own identity back from here.
  *
  * Before this file existed, the answer lived inside the voice changer's own
  * chara_settings.json as a pair of numeric slot indices, which meant:
@@ -26,8 +39,9 @@ import type { CharacterMap, IdentityRule } from './characterMap';
  * `identity` is a `name` from character_map.json. `style` is optional and
  * means "speak in this style for now" — absent means the identity's own
  * defaultStyle (and, if that is absent too, whatever the engine defaults to).
- * Both the web app and the Python voice changer read this same file, so
- * selecting an identity anywhere is immediately visible everywhere.
+ * Every browser WRITES this file when its dropdown changes (last write wins),
+ * and the Python voice changer reads it. The web app does not read its own
+ * identity back from here — see the retraction at the top.
  */
 export interface UserIdentitySelection {
   identity: string;
@@ -110,6 +124,9 @@ export function resolveUserIdentity(map: CharacterMap = readCharacterMap()): Res
  * Builds the speaker tag written into kohai.txt: "Name", or "Name|Style" when a
  * style OTHER than the identity's defaultStyle is in effect. Keeping the
  * default implicit is what makes the common line read as plain "(ふわふわ)".
+ *
+ * ⚠ The transcript is the voice pipeline's, so this tag is the one place the
+ * mirror is still the right source — there is one microphone, not one per tab.
  */
 export function buildSpeakerLabel(name: string, style?: string, defaultStyle?: string): string {
   if (style && style !== defaultStyle) return `${name}${LABEL_SEP}${style}`;
