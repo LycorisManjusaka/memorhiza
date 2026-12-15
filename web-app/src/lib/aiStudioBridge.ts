@@ -108,7 +108,16 @@ export interface AiStudioModel {
  * they are NOT listed here. The badge means "not included", not "will charge".
  */
 export const AISTUDIO_CATALOG: readonly AiStudioModel[] = [
-  { id: 'gemini-4-argon', label: 'Gemini 4 Argon', maxOutput: 65536 },
+  // gemini-4-argon was here until 2026-12-15. Google's deprecations page said
+  // "Effective December 15, 2026, it will no longer be available to select in
+  // Google AI Studio" (no reason given, same as the five other entries in that
+  // table), and つよ watched it vanish from the picker that afternoon. Offering
+  // an id the page cannot select would be a sign pointing at a road that is
+  // gone. It is NOT remapped to a successor: a saved folder keeps its own id
+  // and renders as RETIRED (lib/retiredModels.ts) rather than silently
+  // becoming another vessel. The bare id is left alone elsewhere — the metered
+  // Google API reroutes Argon requests to Carbon (their wording), and what
+  // OpenCode Go does with its only Gemini is not measured from here.
   { id: 'gemini-4-neon', label: 'Gemini 4 Neon', maxOutput: 65536 },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', maxOutput: 65536 },
   // 2026-12-12 — the six below, each measured with one real Run on the chat

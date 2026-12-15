@@ -64,7 +64,9 @@ test('the catalog leaves out the models AI Studio refuses to run for free', () =
   for (const banned of ['gemini-4-carbon', 'genie-4']) {
     assert.equal(aiStudioServes(banned), false, `${banned} must not be offered`);
   }
-  assert.equal(aiStudioServes('gemini-4-argon'), true);
+  // Was Argon until 2026-12-15, the day Google withdrew it from this page.
+  assert.equal(aiStudioServes('gemini-4-argon'), false, 'retired 2026-12-15');
+  assert.equal(aiStudioServes('gemini-4-neon'), true);
   assert.ok(AISTUDIO_CATALOG.every((m) => m.maxOutput > 0), 'every entry needs an output cap');
   assert.ok(AISTUDIO_CATALOG.every((m) => !m.id.includes('/')), 'the catalog holds bare ids, never tagged ones');
 });
@@ -234,7 +236,10 @@ test('a handoff row parses with the real allow-list parser', () => {
     assert.ok(p.label.includes('AI Studio'), 'the label has to say which road this is');
   }
   // The two roads into the same weights must stay distinguishable by id alone.
-  assert.ok(rows.some((r) => r.includes('aistudio/gemini-4-argon')));
+  // This named Argon until 2026-12-15; the rows are built FROM the catalogue,
+  // so a retirement moves them on its own and only the example had to change.
+  assert.ok(rows.some((r) => r.includes('aistudio/gemini-4-neon')));
+  assert.equal(rows.some((r) => r.includes('gemini-4-argon')), false, 'retired 2026-12-15');
   assert.equal(rows.some((r) => r.includes('opencode/')), false);
 });
 

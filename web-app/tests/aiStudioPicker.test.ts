@@ -21,6 +21,7 @@ import {
 } from '@/lib/providerAccess';
 import { parseReadiness, aiStudioHasEnvelope } from '@/lib/aiStudioReady';
 import { AISTUDIO_CATALOG, AISTUDIO_PREFIX } from '@/lib/aiStudioBridge';
+import { retiredModelLabel } from '@/lib/retiredModels';
 
 const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8');
 
@@ -125,8 +126,12 @@ test('the picker draws the route and its own model list', () => {
   const sel = picker.slice(picker.indexOf('function RouteModelSelect('), picker.indexOf('export interface FamilyModelPickerProps'));
   assert.ok(sel.length > 400);
   assert.doesNotMatch(sel, /ModelPriceSelect|tagPriceOptions/);
-  // A saved id this route no longer serves stays selectable as itself.
-  assert.match(sel, /\{!known && <option value=\{model\}>\{model\}<\/option>\}/);
+  // A saved id this route no longer serves stays selectable as itself — as the
+  // raw id, or marked RETIRED when the table knows it (2026-12-15, Argon).
+  // Checked as behaviour, not spelling: the same assertion in
+  // opencodeGoCatalog.test.ts broke on this change without its purpose moving.
+  assert.match(sel, /\{!known && \(retiredModelLabel\(model\)/);
+  assert.match(sel, /<option value=\{model\}>\{model\}<\/option>/);
 });
 
 test('readiness output that cannot be parsed is "could not answer", not "not ready"', () => {
@@ -234,10 +239,29 @@ test('the catalog the picker offers is the one the route can actually serve', ()
   // Google AI Ultra plan, or pay per request with an API key" — a seat for
   // them would be a seat that cannot be taken.
   const ids = AISTUDIO_CATALOG.map((m) => m.id);
-  assert.ok(ids.includes('gemini-4-argon'));
   assert.ok(!ids.some((i) => i.includes('carbon')));
   assert.ok(!ids.some((i) => i.includes('genie')));
   assert.equal(AISTUDIO_PREFIX, 'aistudio/');
+  // Argon was asserted present here until 2026-12-15, the date Google's own
+  // deprecations page gave for it leaving this page's model list. つよ watched
+  // it go that afternoon. An offered id the page cannot select is a sign
+  // pointing at a road that is gone.
+  assert.ok(!ids.includes('gemini-4-argon'), 'Argon left AI Studio on 2026-12-15');
+});
+
+test('a folder saved on Argon says RETIRED instead of showing a bare id', () => {
+  // The rule from lib/retiredModels.ts: never hidden, never silently swapped
+  // for a successor, rendered with its kind declared. A being's vessel must not
+  // change because a catalogue entry disappeared.
+  assert.match(String(retiredModelLabel('aistudio/gemini-4-argon')), /RETIRED 2026-12-15/);
+  // ONLY the AI Studio id. Google documents metered API requests as rerouting
+  // to Carbon, and what OpenCode Go does with its only Gemini is not measured
+  // from here — calling either one retired would be the same false sign facing
+  // the other way.
+  assert.equal(retiredModelLabel('gemini-4-argon'), null);
+  assert.equal(retiredModelLabel('opencode/gemini-4-argon'), null);
+  // The successor is NOT offered in its place: Carbon still needs Ultra.
+  assert.ok(!AISTUDIO_CATALOG.some((m) => m.id === 'gemini-4-carbon'));
 });
 
 test('the catalog offers the measured Flash ids, never Carbon, and the engine copies from any conversation', () => {

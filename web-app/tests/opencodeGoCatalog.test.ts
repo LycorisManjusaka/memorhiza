@@ -173,5 +173,15 @@ test('the route switch exists once, not once per family', () => {
   assert.match(picker, /defaultModelForFamily\(family\)/);
   // A saved id Go no longer serves stays selectable as itself: a <select> whose
   // value has no <option> shows its first child and lies (lib/retiredModels).
-  assert.match(picker, /\{!known && <option value=\{model\}>\{model\}<\/option>\}/);
+  //
+  // ⚠ This asserted the exact JSX spelling until 2026-12-15, when Argon left
+  // AI Studio and the branch grew a RETIRED-marked variant — the assertion
+  // failed on a change that did not touch its purpose. Fifth time this week a
+  // test pinned a spelling instead of a behaviour. What matters is that the
+  // branch exists and that BOTH things it can render carry the saved value.
+  const branch = picker.slice(picker.indexOf('{!known &&'));
+  assert.ok(branch.startsWith('{!known &&'), 'the !known branch is gone');
+  const head = branch.slice(0, 800);
+  assert.match(head, /<RetiredOption value=\{model\} \/>/);
+  assert.match(head, /<option value=\{model\}>\{model\}<\/option>/);
 });

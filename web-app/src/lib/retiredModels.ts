@@ -29,6 +29,14 @@
 export const RETIRED_MODELS: Record<string, string> = {
   'mimo-v2.5':     'MiMo V2.5 — RETIRED 2026-10-21 (Xiaomi)',
   'mimo-v2.5-pro': 'MiMo V2.5 Pro — RETIRED 2026-10-21 (Xiaomi)',
+  // Only the AI Studio id. Google's deprecations page withdrew Argon from that
+  // page's model list on this date and said metered API requests reroute to
+  // Carbon, so the bare `gemini-4-argon` (Google direct) and
+  // `opencode/gemini-4-argon` (Go) are not declared retired here — the first is
+  // documented to keep answering, and the second is not measured from here.
+  // Saying "retired" about a road that still carries traffic would be the same
+  // false sign in the other direction.
+  'aistudio/gemini-4-argon': 'Gemini 4 Argon — RETIRED 2026-12-15 (Google AI Studio)',
 };
 
 /**

@@ -224,7 +224,15 @@ function RouteModelSelect({
         onChange={(e) => onModel(e.target.value)}
         className="w-full px-3 py-2 bg-background border border-border rounded-lg text-sm appearance-none cursor-pointer hover:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
       >
-        {!known && <option value={model}>{model}</option>}
+        {/* A saved id this route no longer serves. Until 2026-12-15 it was
+            always the bare string — honest, but it does not say WHY the id is
+            not in the list below it, and the whole point of retiredModels.ts is
+            that the kind is declared. Argon left this page that day, so folders
+            holding it now read "RETIRED 2026-12-15" instead of a raw id whose
+            absence from the list looks like a bug. */}
+        {!known && (retiredModelLabel(model)
+          ? <RetiredOption value={model} />
+          : <option value={model}>{model}</option>)}
         {offered.map((m) => {
           const tag = rateTag?.(m.id) || null;
           return (
