@@ -36,6 +36,27 @@
 // it does NOT assert that today's deepseek-flash weights are the 1017 build,
 // which api.deepseek.com publishes no way to check.
 //
+// ⚠ THAT LAST CLAUSE HAS EXPIRED — it was true when written and is false now.
+// RE-MEASURED 2026-12-15 (same probe), after "DeepSeek V4.1 Flash 1214" started
+// appearing on trackers:
+//   - GET /models still returns EXACTLY the same two ids, and the catalog now
+//     names the build itself:
+//       "client_metadata":{"deepseek-harness":{"badge":{"text":"1214",...}}}
+//     So there IS now a way to check which build the pointer is on. Read the
+//     badge; do not infer the build from a tracker page.
+//   - 'deepseek-v4.1-flash-1214' and 'deepseek-flash-1214' both HARD 400 with
+//     the same self-enumerating body. Dated spellings are still not routes.
+//   - api-docs.deepseek.com/quick_start/pricing says it in its own words:
+//     "deepseek-flash is served by DeepSeek-V4.1-Flash-1214", and its price
+//     table is UNCHANGED from the 2026-09-10 reprice. Trackers quoting
+//     0.006/0.30/1.20 are quoting the PEAK column, not a new price.
+//   - Catalog fields Memorhiza does not read yet (recorded, NOT acted on, and
+//     NOT measured): effort.supported_levels ['low','high','max'] with
+//     default_level 'high', and api_capabilities.anthropic_messages
+//     .{system_prompt_update,tool_update} — 'in-history'/'addition-only' for
+//     flash, 'leading-only'/'leading-only' for pro. Whether running Flash at
+//     its default effort costs us anything is UNTESTED; do not assume either way.
+//
 // Rather than let old conversations break — a saved conversation carries its
 // model id forever — every retired/alias Flash id is normalised to
 // 'deepseek-flash' at the wire. The UI only offers the two live ids; this map
@@ -54,6 +75,10 @@ const DEEPSEEK_WIRE_ALIASES: Record<string, string> = {
   'deepseek-v4.1-flash-1017': 'deepseek-flash',
   'deepseek-v4-1-flash-1017': 'deepseek-flash',
   'deepseek-flash-1017': 'deepseek-flash',
+  // 1214 build (400 upstream, measured 2026-12-15 — see header).
+  'deepseek-v4.1-flash-1214': 'deepseek-flash',
+  'deepseek-v4-1-flash-1214': 'deepseek-flash',
+  'deepseek-flash-1214': 'deepseek-flash',
   // deepseek-chat / deepseek-reasoner are left alone on purpose: api.deepseek.com
   // still accepts them, and they are the documented legacy aliases, so a user who
   // typed one gets exactly what they asked for.
