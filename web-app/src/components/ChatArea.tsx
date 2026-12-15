@@ -9,7 +9,7 @@ import EditableCombo from './EditableCombo';
 import ModelPriceSelect from './ModelPriceSelect';
 import FamilyModelPicker, { RetiredOption } from './FamilyModelPicker';
 import SenseModelPicker from './SenseModelPicker';
-import { visibleFamilies, NO_AISTUDIO_ROUTES, availableRoutes, familyOffersRouteSwitch } from '@/lib/providerAccess';
+import { visibleFamilies, NO_AISTUDIO_ROUTES, availableRoutes, familyOffersRouteSwitch, filterModelFill } from '@/lib/providerAccess';
 import { readRouteMemory, recallFamilyModel, recordModelChoice, routeOfModel } from '@/lib/routeMemory';
 import { useKeyPresence } from '@/lib/useKeyPresence';
 import { tagPriceOptions, priceTiers, fmtPeakHours, fmtThreshold } from '@/lib/modelPriceLabel';
@@ -365,8 +365,16 @@ function buildAllModelsFill(localModels: string[], localError: string | null): s
   out += `\n# ── Google AI Studio (free while no API key is selected) ───────────\n`;
   out += `# Needs the set-up in Preferences -> API Keys -> Google AI Studio (a\n`;
   out += `# signed-in browser, and Google Drive for desktop on the same account).\n`;
-  out += `# NO tool calls on this route (no Read/Write/Bash/letters);\n`;
-  out += `# Python and Google Search do run, and [->Name] / [->wakeup] still work.\n`;
+  // ⚠ What this said until 2026-12-15 was false twice over: "NO tool calls on
+  // this route (no Read/Write/Bash/letters); Python and Google Search do run".
+  // The tools were wired on 2026-12-13 and the sandbox Python and Google Search
+  // were taken off on 2026-12-14 (privacy) — so the sentence was wrong about
+  // what is here AND about what is not, in opposite directions, and a person
+  // reading this window to choose a vessel was told the opposite of the truth.
+  // Third of the same family in three days; see aiStudioEnvironmentNotice.
+  out += `# Memorhiza's own tools DO run here (Read/Write/Bash/letters/screen/\n`;
+  out += `# web search/subagent/change_model), as far as the capability tabs allow.\n`;
+  out += `# [->Name] / [->wakeup] work from response text, as everywhere.\n`;
   out += aiStudioHandoffRows().join('\n') + '\n';
   out += `\n# ── Local (LM Studio) — currently loaded models ────────────────────\n`;
   if (localError) {
@@ -9059,8 +9067,15 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                             // window: it told the reader to look for a control
                             // that is not there. Swap the header for one that
                             // describes this window instead.
+                            // Narrowed to what this install can reach, by the
+                            // same rules as every picker (つよ, 2026-12-15).
+                            // A row is judged by family AND id, because the
+                            // id's prefix can name a route of its own: a house
+                            // with only the Go key reaches
+                            // opencode/gemini-4-argon and not bare
+                            // gemini-4-neon, and both rows say "Gemini".
                             setModelListText(
-                              buildAllModelsFill(liveLocal, liveErr)
+                              filterModelFill(buildAllModelsFill(liveLocal, liveErr), keyPresence)
                                 .replace(/^#[^\n]*\n/, `# ${t('model.handoff.listHeader')}\n`),
                             );
                             setModelListOpen(true);

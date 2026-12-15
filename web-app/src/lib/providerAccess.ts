@@ -161,6 +161,93 @@ export function visibleFamilies(
   return all.filter((f) => f.toLowerCase() === cur || familyAvailable(f, presence, opts));
 }
 
+/**
+ * Model-id PREFIXES that name a route. A bare id means one of the family's
+ * other routes (its direct API, or Claude's two billing modes).
+ */
+const PREFIX_ROUTE: Record<string, string> = {
+  opencode: 'opencode', digitalocean: 'digitalocean', aistudio: 'aistudio',
+};
+
+/**
+ * Can this install reach ONE row of the all-models list — a family plus a
+ * specific id, where the id's prefix may name a route of its own?
+ *
+ * `familyAvailable` is too coarse for a row: a house holding only the OpenCode
+ * key reaches `opencode/gemini-4-argon` and NOT bare `gemini-4-neon`, yet both
+ * rows say "Gemini" and the family is reachable either way. The same rules as
+ * availableRoutes, applied one row at a time.
+ *
+ * `null` presence hides nothing, and an unknown family or an unknown prefix is
+ * not "no key" — the two defaults this whole module is built on.
+ */
+export function modelRowReachable(
+  family: string, modelId: string, presence: KeyPresence | null,
+): boolean {
+  if (!presence) return true;
+  const fam = norm(family);
+  if (fam === 'Local') return true;
+  const routes = FAMILY_ROUTES[fam];
+  const prefix = /^([a-z]+)\//.exec(String(modelId || '').trim())?.[1] || '';
+  const prefixRoute = PREFIX_ROUTE[prefix];
+  if (prefixRoute) {
+    const r = (routes ?? []).find((x) => x.id === prefixRoute);
+    return r ? !!presence[r.key] : true;
+  }
+  if (routes) {
+    // Every route that is NOT reached by a prefix: Claude's api-key and oauth,
+    // Gemini's google, GLM's zai, and so on. Any one of them is enough.
+    const direct = routes.filter((r) => !Object.values(PREFIX_ROUTE).includes(r.id));
+    return direct.some((r) => !!presence[r.key]);
+  }
+  const key = FAMILY_KEY[fam];
+  if (!key) return true;
+  return !!presence[key];
+}
+
+/**
+ * The all-models browse window, narrowed to what this install can reach
+ * (つよ, 2026-12-15: "ＡＰＩキーが決まってないものをリストに出さないルールに
+ * してくんない？ピッカーと同じロジックね").
+ *
+ * The window is plain text a person copies rows out of, so the filter works on
+ * text: data rows that cannot be reached are dropped, and a section whose rows
+ * are ALL gone goes with them — header and explanation included, because an
+ * explanation of models that are not listed is clutter with a footnote.
+ *
+ * A section that never had data rows (the Local section when LM Studio is
+ * unreachable) is kept: its comment is the answer to "why is nothing here".
+ */
+export function filterModelFill(text: string, presence: KeyPresence | null): string {
+  if (!presence) return text;
+  const lines = String(text ?? '').split('\n');
+  const isHeader = (l: string) => /^#\s*──/.test(l);
+  const out: string[] = [];
+  let section: string[] = [];
+  let kept = 0;
+  let rows = 0;
+  const flush = () => {
+    if (!section.length) return;
+    // Rows existed and none survived -> the section has nothing to explain.
+    if (!(rows > 0 && kept === 0)) out.push(...section);
+    section = [];
+    kept = 0;
+    rows = 0;
+  };
+  for (const line of lines) {
+    if (isHeader(line)) { flush(); section.push(line); continue; }
+    const m = /^([A-Za-z][\w.-]*)\s*\|\s*([^|\s]+)/.exec(line);
+    if (m && !line.trimStart().startsWith('#')) {
+      rows++;
+      if (!modelRowReachable(m[1], m[2], presence)) continue;
+      kept++;
+    }
+    section.push(line);
+  }
+  flush();
+  return out.join('\n');
+}
+
 export type RouteChoice =
   /** Offer a switch between `routes`. */
   | { mode: 'choose'; routes: string[] }

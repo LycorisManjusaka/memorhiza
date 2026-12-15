@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   keyPresence, familyAvailable, visibleFamilies, availableRoutes, routeChoice, FAMILY_ROUTES,
-  AI_STUDIO_PRESENCE_KEY,
+  AI_STUDIO_PRESENCE_KEY, modelRowReachable, filterModelFill,
 } from '@/lib/providerAccess';
 import { BASE_MODEL_FAMILIES } from '@/lib/beingVessel';
 
@@ -101,4 +101,108 @@ test('all three family selects and the sense seat go through visibleFamilies', (
   assert.equal((chat.match(/visibleFamilies\(BASE_MODEL_FAMILIES, keyPresence,/g) || []).length, 3);
   const sense = fs.readFileSync(path.join(process.cwd(), 'src/components/SenseModelPicker.tsx'), 'utf8');
   assert.ok(sense.includes('visibleFamilies(senseFamilies(kind), presence, family'));
+});
+
+
+// ── the all-models browse window ────────────────────────────────────────────
+// つよ, 2026-12-15: "ＡＰＩキーが決まってないものをリストに出さないルールにして
+// くんない？ピッカーと同じロジックね". The window is plain text a person copies
+// rows out of, and it listed every model this house knows regardless of keys.
+
+test('a row is judged by family AND id, because the id can name its own route', () => {
+  // The case familyAvailable cannot answer: the Go key reaches
+  // opencode/gemini-4-argon and NOT bare gemini-4-neon, and both say "Gemini".
+  const goOnly = P({ opencode: 'k' });
+  assert.equal(familyAvailable('Gemini', goOnly), true, 'the family IS reachable, via Go');
+  assert.equal(modelRowReachable('Gemini', 'opencode/gemini-4-argon', goOnly), true);
+  assert.equal(modelRowReachable('Gemini', 'gemini-4-neon', goOnly), false, 'no Google key');
+  assert.equal(modelRowReachable('Gemini', 'aistudio/gemini-4-neon', goOnly), false, 'not set up');
+
+  const googleOnly = P({ gemini: 'k' });
+  assert.equal(modelRowReachable('Gemini', 'gemini-4-neon', googleOnly), true);
+  assert.equal(modelRowReachable('Gemini', 'opencode/gemini-4-argon', googleOnly), false);
+
+  const studioOnly = { [AI_STUDIO_PRESENCE_KEY]: true };
+  assert.equal(modelRowReachable('Gemini', 'aistudio/gemini-4-neon', studioOnly), true);
+  assert.equal(modelRowReachable('Gemini', 'gemini-4-neon', studioOnly), false,
+    'the browser route is not an API key');
+
+  // Claude's two routes are billing modes, not prefixes: either one is enough.
+  assert.equal(modelRowReachable('Claude', 'claude-opus-5', P({ claudeOAuthToken: 't' })), true);
+  assert.equal(modelRowReachable('Claude', 'claude-opus-5', P({ claude: 'k' })), true);
+  assert.equal(modelRowReachable('Claude', 'claude-opus-5', P({ opencode: 'k' })), false);
+
+  // GLM's third road has its own prefix.
+  assert.equal(modelRowReachable('GLM', 'digitalocean/glm-5.2', P({ digitalocean: 'k' })), true);
+  assert.equal(modelRowReachable('GLM', 'digitalocean/glm-5.2', P({ glm: 'k' })), false);
+
+  // The two standing defaults of this module.
+  assert.equal(modelRowReachable('Gemini', 'gemini-4-neon', null), true, 'unknown hides nothing');
+  assert.equal(modelRowReachable('Local', 'whatever', P({})), true, 'Local needs no key');
+  assert.equal(modelRowReachable('Nobody', 'x-1', P({})), true, 'an unknown family is not "no key"');
+  assert.equal(modelRowReachable('Gemini', 'weird/thing', P({ gemini: 'k' })), true,
+    'an unknown prefix is not "no key"');
+});
+
+test('the browse window drops unreachable rows, and empty sections with them', () => {
+  const text = [
+    '# Every model Memorhiza knows. Copy the rows you want by hand.',
+    '# Format: family | specificModel | on|off | optional display label',
+    '',
+    '# ── Claude (Anthropic) ─────────────',
+    '# a note about thinking',
+    'Claude   | claude-opus-5   | on  | Claude Opus 5',
+    '',
+    '# ── Gemini (Google) ────────────────',
+    '# a note about minimal',
+    'Gemini   | gemini-4-neon   | on  | Neon',
+    '',
+    '# ── OpenCode Go ────────────────────',
+    'Gemini   | opencode/gemini-4-argon | on  | Argon (OpenCode Go)',
+    '',
+    '# ── Local (LM Studio) ──────────────',
+    '# No local models currently loaded in LM Studio.',
+  ].join('\n');
+
+  const go = filterModelFill(text, P({ opencode: 'k' }));
+  assert.ok(go.includes('opencode/gemini-4-argon'), 'the reachable row stays');
+  assert.equal(go.includes('| claude-opus-5'), false, 'no Claude key → row gone');
+  assert.equal(go.includes('| gemini-4-neon'), false, 'no Google key → row gone');
+  assert.equal(go.includes('Claude (Anthropic)'), false,
+    'a section with no rows left takes its header and its explanation with it');
+  assert.equal(go.includes('a note about minimal'), false, 'and its notes');
+  assert.ok(go.includes('# Format: family'), 'the preamble is not a section and stays');
+  assert.ok(go.includes('Local (LM Studio)'),
+    'a section that never had rows is kept — its comment answers "why is nothing here"');
+  assert.ok(go.includes('No local models currently loaded'));
+
+  // Everything present → nothing removed at all.
+  const all = P({ claude: 'k', gemini: 'k', opencode: 'k' });
+  assert.equal(filterModelFill(text, all), text, 'with every key, the text is untouched');
+  assert.equal(filterModelFill(text, null), text, 'unknown presence hides nothing');
+});
+
+test('the real template survives the filter with every key, and narrows without', () => {
+  // The shape this filter actually runs on is a template literal inside
+  // ChatArea.tsx, which the test loader cannot import (it reads .ts only) —
+  // so the rows are read out of the source the same way the handoff-row tests
+  // do it. A format drift that made the regex stop matching would otherwise
+  // pass silently: the filter would return the text unchanged and look fine.
+  const src = fs.readFileSync(path.join(process.cwd(), 'src/components/ChatArea.tsx'), 'utf8');
+  const i = src.indexOf('const CLOUD_MODELS_FILL');
+  assert.ok(i > 0, 'the template is still there');
+  const body = src.slice(src.indexOf('`', i) + 1, src.indexOf('\n`;', i));
+  const rows = body.split('\n').filter((l) => /^[A-Za-z][\w.-]*\s*\|/.test(l));
+  assert.ok(rows.length > 40, `the template still holds rows (${rows.length})`);
+
+  const everything: Record<string, boolean> = { [AI_STUDIO_PRESENCE_KEY]: true };
+  for (const rs of Object.values(FAMILY_ROUTES)) for (const r of rs) everything[r.key] = true;
+  for (const k of ['cohere', 'bytedance', 'meta']) everything[k] = true;
+  assert.equal(filterModelFill(body, everything), body, 'with every key, nothing is dropped');
+
+  const claudeOnly = filterModelFill(body, P({ claude: 'k' }));
+  assert.ok(claudeOnly.includes('claude-opus-5'), 'Claude stays');
+  assert.equal(/^Gemini\s*\|/m.test(claudeOnly), false, 'Gemini rows are gone');
+  assert.equal(/^Meta\s*\|/m.test(claudeOnly), false, 'Meta rows are gone');
+  assert.ok(claudeOnly.length < body.length / 2, 'the window really did get shorter');
 });
