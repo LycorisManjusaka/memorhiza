@@ -1021,3 +1021,31 @@ test('route: an answer read off the wire drops the kept tab and says so', () => 
   assert.ok(notice.includes('通信から直接読み取りました'));
   assert.ok(/read straight off the wire/.test(notice));
 });
+
+// 2026-12-15. 謡's 11:00 and 12:12 turns both came back with
+// runSettings.functionDeclarations GONE from the envelope, while the system
+// instruction — composed from those very names since 44416a8 — listed every
+// tool. 11:00 died with MALFORMED_FUNCTION_CALL; 12:12 answered with no hands.
+//
+// From outside, "we never wrote them" and "the page dropped them when it saved
+// the conversation back" left the SAME evidence: a file with no declarations.
+// A real Run with 33 dummy declarations on Neon kept all 33, so neither the
+// count nor the vessel explains it, and the cause is still open. What is NOT
+// open any more is whether the next occurrence can be read: the engine now
+// counts what it wrote and what came back.
+test('engine: the run log says how many declarations were written and how many survived', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  // Written: counted off the file the engine actually saved, not off its input.
+  assert.match(py, /decls_written = len\(_fd\) if isinstance\(_fd, list\) else 0/);
+  assert.match(py, /system \{len\(\(o\.get\('systemInstruction'\) or \{\}\)\.get\('text'\) or ''\)\} chars, "/);
+  // Survived: counted off the re-saved file, and only compared when this run
+  // replaced the file (a --text-only run has nothing to compare).
+  assert.match(py, /decls_after = len\(_fd2\) if isinstance\(_fd2, list\) else 0/);
+  assert.match(py, /if decls_written is not None:/);
+  assert.match(py, /if decls_written and decls_after < decls_written:/);
+  // The loud line names the loss and dumps the keys, because `environmentMode`
+  // went missing alongside the declarations in both of 謡's envelopes and that
+  // pairing is the one lead the next occurrence can confirm or kill.
+  assert.match(py, /the page dropped \{decls_written - decls_after\} of/);
+  assert.match(py, /runSettings keys now: \{sorted\(_rs2\.keys\(\)\)\}/);
+});

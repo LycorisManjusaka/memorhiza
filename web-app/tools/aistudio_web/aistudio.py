@@ -1786,6 +1786,14 @@ def cmd_run(args):
     p = convo_path(args, args.run)
     name = os.path.basename(p)
     att_failed = []      # attachments that could not be given an id, for --out
+    # How many function declarations we WROTE, so the [ok] line can say whether
+    # the page kept them. 謡's 11:00 and 12:12 turns on 2026-12-15 came back
+    # with runSettings.functionDeclarations gone while the system instruction
+    # (composed from those very names) listed every tool; from outside, "we
+    # never wrote them" and "the page dropped them" looked identical, and the
+    # only honest answer was that it could not be told from here. None = this
+    # run did not replace the file, so there is nothing to compare.
+    decls_written = None
 
     # --file replaces the WHOLE conversation file. The caller (Memorhiza) holds
     # the conversation log as the authority and rebuilds every turn from it, so
@@ -1815,10 +1823,14 @@ def cmd_run(args):
             attach_files(args, o, args.attach)
             save(p, o)
         n = len(chunks_of(o))
+        _rs = o.get("runSettings") or {}
+        _fd = _rs.get("functionDeclarations")
+        decls_written = len(_fd) if isinstance(_fd, list) else 0
         if n_att or att_failed:
             out(f"[attach] {n_att} resolved, {len(att_failed)} failed")
         out(f"[file<-] {os.path.getsize(p)} bytes, {n} chunks, "
-            f"system {len((o.get('systemInstruction') or {}).get('text') or '')} chars")
+            f"system {len((o.get('systemInstruction') or {}).get('text') or '')} chars, "
+            f"fn {decls_written}")
     elif args.text or args.text_file or args.attach:
         o = load(p)
         if args.attach:
@@ -2027,7 +2039,21 @@ def cmd_run(args):
                              "fresh": cs[n_before:],
                              "attachFailed": att_failed,
                              "kept": bool(keep)})
-        out(f"[ok] file {size_before} -> {os.path.getsize(p)} bytes, chunks {n_before} -> {len(cs)}")
+        _rs2 = o2.get("runSettings") or {}
+        _fd2 = _rs2.get("functionDeclarations")
+        decls_after = len(_fd2) if isinstance(_fd2, list) else 0
+        _fn = ""
+        if decls_written is not None:
+            _fn = f", fn {decls_written} -> {decls_after}"
+        out(f"[ok] file {size_before} -> {os.path.getsize(p)} bytes, chunks {n_before} -> {len(cs)}{_fn}")
+        # The whole point of the counter above. A being whose tools vanish here
+        # reads a system instruction that still promises them (the notice is
+        # composed from the same names) and walks into a function that is not
+        # there — that is how 謡's 11:00 turn died with MALFORMED_FUNCTION_CALL.
+        if decls_written and decls_after < decls_written:
+            out(f"[!] the page dropped {decls_written - decls_after} of {decls_written} "
+                f"function declarations when it saved the conversation back. "
+                f"runSettings keys now: {sorted(_rs2.keys())}")
         out("")
         for c in cs[n_before:]:
             out("  " + describe_chunk(c))
