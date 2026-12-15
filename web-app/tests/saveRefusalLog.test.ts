@@ -84,3 +84,53 @@ test('the refusal path writes the file, and cannot fail the refusal', () => {
   assert.ok(site.includes('from: refusedFrom'), 'who is being refused');
   assert.ok(site.includes('by: writtenBy'), 'who holds the disk');
 });
+
+// ── The second line: what the RETRY decided (2026-12-15) ───────────────────
+//
+// MEASURED while reading this very log for a refusal reported from パイロット's
+// house: 3,564 lines, and `was edited` appears in exactly 0 of them. The
+// refusal is recorded; the verdict that decides whether the turn SURVIVES is
+// taken later (planRebase, in runTurnForQueue) and reached the screen only —
+// "1 came back — another screen saved first / refused: message <id> was
+// edited". Read once, by whoever was standing there. The question "which
+// message, and who edited it" gets asked days afterwards.
+
+test('the verdict line is greppable next to the refusal it belongs to', async () => {
+  const { formatRebaseVerdict } = await import('@/lib/saveRefusalLog');
+  const line = formatRebaseVerdict({
+    at: Date.UTC(2026, 11, 15, 7, 17, 24),
+    convoId: 'c1', being: 'Навигатор',
+    outcome: 'refused',
+    why: 'the conversation changed on disk while this turn ran (message 3b1f6f6f-0ccf was edited)',
+  });
+  // Same leading columns as the refusal line, so one `grep convo=c1` returns
+  // the pair and `sort` keeps them in order.
+  assert.match(line, /^2026-12-15T07:17:24\.000Z convo=c1 being=Навигатор /);
+  assert.match(line, /rebase=refused/);
+  // The id has to survive the whitespace squeeze — it is the whole point of
+  // keeping the reason rather than a bare "refused".
+  assert.match(line, /3b1f6f6f-0ccf_was_edited/);
+  assert.ok(!/\t/.test(line) && line.split('\n').length === 1, 'one tab-free line');
+});
+
+test('a verdict with no reason still names its outcome', async () => {
+  const { formatRebaseVerdict } = await import('@/lib/saveRefusalLog');
+  for (const outcome of ['retried', 'merged', 'refused'] as const) {
+    const line = formatRebaseVerdict({ at: 0, convoId: 'c', outcome });
+    assert.match(line, new RegExp(`rebase=${outcome} why=-$`));
+  }
+});
+
+test('the runner writes the verdict, and reads the prefix from one place', () => {
+  // The route RECOGNISES the sentence runTurnForQueue prints. A second copy of
+  // that literal in the reader would be two strings nobody keeps in step — and
+  // the reader would go quiet, not loud, when they drifted.
+  const rebase = readFileSync('src/lib/saveRebase.ts', 'utf8');
+  assert.match(rebase, /export const SAVE_REFUSED_PREFIX = 'refused: ';/);
+  const turn = readFileSync('src/lib/runTurnForQueue.ts', 'utf8');
+  assert.ok(!/`refused: \$\{/.test(turn), 'the literal came back into runTurnForQueue');
+  assert.ok(turn.split('SAVE_REFUSED_PREFIX').length - 1 >= 3, 'both reports use the constant');
+  const tick = readFileSync('src/app/api/runner/tick/route.ts', 'utf8');
+  assert.match(tick, /appendRebaseVerdict\(/);
+  assert.match(tick, /SAVE_REFUSED_PREFIX/);
+});

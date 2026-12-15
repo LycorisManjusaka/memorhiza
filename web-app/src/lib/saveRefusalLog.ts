@@ -88,3 +88,46 @@ export function formatSaveRefusal(r: SaveRefusal): string {
     verdict,
   ].join(' ');
 }
+
+/**
+ * The line this file was missing: what the RETRY decided.
+ *
+ * MEASURED 2026-12-15, reading this very log for a refusal reported from
+ * パイロット's house: 3,564 lines, and `was edited` appears in exactly 0 of
+ * them. `formatSaveRefusal` records that a save was refused and who else had
+ * written — but the verdict that decides whether the turn survives is taken
+ * later, in runTurnForQueue, by `planRebase`. It reaches the screen ("1 came
+ * back — another screen saved first / refused: message <id> was edited") and
+ * nowhere else. The screen is read once, by whoever is standing in front of
+ * it; the question "WHICH message, and who edited it" is asked days later.
+ *
+ * That is this file's own header applied one layer further out — a diagnostic
+ * that does not survive to the moment it is read is the same as not having
+ * one — so the fix is the same shape: write the verdict down.
+ *
+ * The reason string carries the message id already, so a `grep convo=<id>` now
+ * returns the refusal and its outcome as two adjacent lines.
+ */
+export type RebaseVerdict = {
+  at: number;
+  convoId: string;
+  being?: string | null;
+  /**
+   * `retried`    the other writer only re-saved; the turn wrote again.
+   * `merged`     history changed AROUND the turn; its changes were laid on top.
+   * `refused`    not safe to build on — the turn is lost and `why` says why.
+   */
+  outcome: 'retried' | 'merged' | 'refused';
+  /** Present on `refused`. Already in a person's words, id included. */
+  why?: string | null;
+};
+
+export function formatRebaseVerdict(v: RebaseVerdict): string {
+  return [
+    new Date(v.at).toISOString(),
+    `convo=${col(v.convoId)}`,
+    `being=${col(v.being)}`,
+    `rebase=${v.outcome}`,
+    `why=${col(v.why)}`,
+  ].join(' ');
+}

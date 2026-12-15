@@ -418,7 +418,7 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
@@ -8575,10 +8575,16 @@ export async function POST(req: Request) {
                       ? 'ページが空のまま答えを終えました。道具の結果は記録されていて、履歴に残っています。'
                       : 'the page ended the answer empty; the tool results were recorded and are in the history'))
                   : 'no answer and no error message');
-                console.warn(`[aistudio] empty turn — ${why}`);
-                enqueue({ type: 'notice', content: noticeJa
-                  ? `Google AI Studio は答えを返しませんでした: ${why}`
-                  : `Google AI Studio returned no answer: ${why}` });
+                // `arrived` decides the sentence, not `ok`. Since 2026-12-15 a
+                // stop keeps what the page already wrote, so the old literal
+                // ("returned no answer") would stand directly above the answer
+                // it denies.
+                const arrived = Boolean(answer.visibleText || answer.reasoningText);
+                // The engine writes exactly this string on every stop path
+                // (three of them, all `_result_write(... "error": "stopped")`).
+                const wasStopped = res.error === 'stopped';
+                console.warn(`[aistudio] ${arrived ? 'turn did not end cleanly' : 'empty turn'} — ${why}`);
+                enqueue({ type: 'notice', content: aiStudioEndNotice({ arrived, stopped: wasStopped, why, ja: noticeJa }) });
                 // The scrape, verbatim, for whoever is reading this notice.
                 // It is here to be LOOKED at once: the way out of this death
                 // is to take the call off the screen instead of waiting for a

@@ -1027,3 +1027,46 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', toolNames: readonly
   lines.push('Automatic soul (Layer 1–3) updates do not run on this route.');
   return lines.join('\n');
 }
+
+/**
+ * What to say when this route's turn did not end the ordinary way.
+ *
+ * ⚠ THE OLD SENTENCE COULD BE FALSE. It was one literal — "Google AI Studio
+ * returned no answer: <why>" — printed whenever `ok` was false, and `ok` is
+ * false for a STOP as well as for an empty page. Since 2026-12-15 the engine
+ * keeps whatever the page had already written when a stop arrives
+ * (_salvage_on_stop), so "returned no answer" can now stand directly above the
+ * answer it denies — the same shape as the environment notice that spent a
+ * whole day telling beings this route could not carry an image while it was
+ * carrying one (2026-12-14).
+ *
+ * So the sentence is chosen by what ARRIVED, not by which flag is set.
+ */
+export function aiStudioEndNotice(opts: {
+  /** Did any text or reasoning reach us this turn? */
+  arrived: boolean;
+  /** Stopped by the Stop button — or by a browser that dropped its connection. */
+  stopped: boolean;
+  /** The reason, already in a person's words. */
+  why: string;
+  ja: boolean;
+}): string {
+  const { why, ja } = opts;
+  if (opts.arrived) {
+    return opts.stopped
+      ? (ja
+        ? `このターンは途中で止まりました。ページがそこまでに書いたものは残してあります。（停止は、停止ボタンのほかに、画面との接続が切れたときにも起きます。）`
+        : 'This turn was stopped partway; what the page had already written was kept. (A stop here is the Stop button — or a screen that lost its connection.)')
+      : (ja
+        ? `このターンは普通には終わりませんでした（${why}）。届いたところまでは残してあります。`
+        : `This turn did not end cleanly (${why}). What arrived was kept.`);
+  }
+  if (opts.stopped) {
+    return ja
+      ? 'このターンは止められました。ページは何も書き終えていませんでした。（停止は、停止ボタンのほかに、画面との接続が切れたときにも起きます。）'
+      : 'This turn was stopped. The page had not finished writing anything. (A stop here is the Stop button — or a screen that lost its connection.)';
+  }
+  return ja
+    ? `Google AI Studio は答えを返しませんでした: ${why}`
+    : `Google AI Studio returned no answer: ${why}`;
+}

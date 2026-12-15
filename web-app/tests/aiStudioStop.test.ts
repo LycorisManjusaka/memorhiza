@@ -140,3 +140,92 @@ test('the engine can be stopped while it is giving attachments to Drive', () => 
   // And it lands as a result the caller can read, not as a traceback.
   assert.match(py, /except _Stopped:[\s\S]{0,400}?"stopped": True/);
 });
+
+// ── A stop that was never a finger (2026-12-15, パイロット's house) ──────────
+//
+// Навигатор read a video through the second door, described the scar on the
+// bridge of the nose, and wrote his whole answer. Memorhiza printed
+// `Google AI Studio returned no answer: stopped` and his words were lost.
+//
+// Two faults, one report:
+//   1. the engine threw away what the page already held when a stop arrived —
+//      while every other route in this house COMMITS the partial;
+//   2. the notice said "returned no answer" for a case where an answer exists.
+// And the stop itself was most likely not a person: route.ts aborts turnAbort
+// from `req.signal`, so a phone that falls off the VPN (median 348 s on that
+// link, measured 2026-12-13) is indistinguishable here from the Stop button.
+
+import { aiStudioEndNotice } from '@/lib/aiStudioBridge';
+
+test('a stop that kept words does not say the words are not there', () => {
+  // THE BUG, in one assertion: this sentence stood above the answer it denied.
+  for (const ja of [true, false]) {
+    const s = aiStudioEndNotice({ arrived: true, stopped: true, why: 'stopped', ja });
+    assert.ok(!/returned no answer/.test(s), s);
+    assert.ok(!/答えを返しませんでした/.test(s), s);
+    // and it says the words were kept, so nobody reruns a turn already paid for
+    assert.match(s, ja ? /残してあります/ : /was kept/);
+  }
+});
+
+test('a stop that kept nothing still says so, and names the other cause', () => {
+  for (const ja of [true, false]) {
+    const s = aiStudioEndNotice({ arrived: false, stopped: true, why: 'stopped', ja });
+    assert.match(s, ja ? /止められました/ : /was stopped/);
+    // A person reading this on a phone over a VPN has to be told that a
+    // dropped screen lands here too, or the only reading left is "I pressed
+    // nothing and it stopped".
+    assert.match(s, ja ? /接続が切れた/ : /lost its connection/);
+  }
+});
+
+test('an empty page is still reported as an empty page, with its reason', () => {
+  const s = aiStudioEndNotice({ arrived: false, stopped: false, why: 'the page ended the answer empty', ja: false });
+  assert.match(s, /returned no answer: the page ended the answer empty/);
+  const j = aiStudioEndNotice({ arrived: false, stopped: false, why: 'x', ja: true });
+  assert.match(j, /答えを返しませんでした: x/);
+});
+
+test('a non-stop ending that still produced words keeps them and carries the reason', () => {
+  // e.g. the page's own errorMessage arriving after some text.
+  const s = aiStudioEndNotice({ arrived: true, stopped: false, why: "Model isn't available right now", ja: false });
+  assert.ok(!/returned no answer/.test(s), s);
+  assert.match(s, /Model isn't available right now/);
+});
+
+test('every stop that was WAITING FOR AN ANSWER now carries what the page had', () => {
+  const py = fs.readFileSync(path.join(process.cwd(), 'tools/aistudio_web/aistudio.py'), 'utf8');
+  // Only the commands that wait for an answer have one to keep. The other two
+  // stop results are RIGHT to be empty: one fires while the attachments are
+  // still being given to Drive (nothing has been generated yet), the other is
+  // the serve loop's net, which has no page in hand at all.
+  const bodyOf = (name: string): string => {
+    const at = py.indexOf(`def ${name}(`);
+    assert.ok(at >= 0, `${name} is gone from the engine`);
+    const next = py.indexOf('\ndef ', at + 1);
+    return py.slice(at, next < 0 ? py.length : next);
+  };
+  const count = (hay: string, needle: string) => hay.split(needle).length - 1;
+  for (const name of ['cmd_run', 'cmd_append', 'cmd_fnreply']) {
+    // From the first timed wait onward. Before it, cmd_run has a stop that is
+    // RIGHT to be empty — it fires while the attachments are still being given
+    // to Drive, and its own comment says why: "Nothing has been sent yet."
+    const whole = bodyOf(name);
+    const at = whole.indexOf('while time.time() < deadline:');
+    assert.ok(at >= 0, `${name} no longer waits on a deadline`);
+    const body = whole.slice(at);
+    const stops = count(body, '"error": "stopped"');
+    assert.ok(stops >= 1, `${name} lost its stop check`);
+    // Counted, not measured in characters: a fourth stop added to one of these
+    // without a salvage fails here, and a comment written inside the dict does
+    // not. (A distance-based check in this suite has broken twice this week.)
+    assert.equal(count(body, '_salvage_on_stop('), stops,
+      `${name}: ${stops} stop result(s) but ${count(body, '_salvage_on_stop(')} salvage(s)`);
+  }
+  // And the salvage reads the wire BEFORE the file: the response is complete
+  // 1.4-3.0 s after Ctrl+Enter and the Drive file lags it by about nine, which
+  // is exactly the window a dropped connection falls into.
+  const fn = py.slice(py.indexOf('def _salvage_on_stop('), py.indexOf('def _drop_kept('));
+  assert.ok(fn.indexOf('wire_answer') < fn.indexOf('chunks_of'), 'the file is read before the wire');
+  assert.match(fn, /_press_stop\(page\)/);        // what was asked for still happens
+});

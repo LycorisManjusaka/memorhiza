@@ -71,7 +71,7 @@ import type { TurnHandoffPlan, TurnEventPayload } from '@/lib/turnEvents';
 import { applyDescriptions } from '@/lib/applyDescriptions';
 import { describeProviderError } from '@/lib/providerErrors';
 import { promotePendingMarker, type ResolvedMarker } from '@/lib/firstOriginal';
-import { planRebase, mergeTurnOnto } from '@/lib/saveRebase';
+import { planRebase, mergeTurnOnto, SAVE_REFUSED_PREFIX } from '@/lib/saveRebase';
 import { undeliveredNotice } from '@/lib/undeliveredInjection';
 import { noticeLanguage } from '@/lib/noticeLanguage';
 import { WAKE_PURPOSE } from '@/lib/wakeSchedule';
@@ -1457,7 +1457,7 @@ export async function runTurnForQueue(
             // `rebaseRefusal` names WHICH of the three refusals this was; the
             // literal is the fallback for a conflict reported before the rebase
             // ran at all.
-            ? `refused: ${rebaseRefusal ?? 'the conversation changed on disk while this turn ran'}`
+            ? `${SAVE_REFUSED_PREFIX}${rebaseRefusal ?? 'the conversation changed on disk while this turn ran'}`
             : `save failed: ${String(r.error || 'unknown')}`,
           consumedIds: saved ? consumedIds : [],
         };
@@ -1691,7 +1691,7 @@ export async function runTurnForQueue(
       return {
         ok: false, stage: 'save',
         reason: result.conflict
-          ? `refused: ${rebaseRefusal ?? 'the conversation changed on disk while this turn ran'}`
+          ? `${SAVE_REFUSED_PREFIX}${rebaseRefusal ?? 'the conversation changed on disk while this turn ran'}`
           : `save failed: ${String(result.error || 'unknown')}`,
         // A handoff pass that cannot save has still spent the first pass's
         // answer, which IS on disk — so the batch stays consumed.

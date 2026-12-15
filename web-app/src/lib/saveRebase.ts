@@ -68,6 +68,16 @@ export function sameMessageSpine(a: unknown, b: unknown): boolean {
   return true;
 }
 
+/**
+ * The head of the sentence a refused turn reports.
+ *
+ * One literal, three readers: runTurnForQueue prints it twice, and the runner
+ * route has to RECOGNISE it to write the verdict into save_refusals.log. A
+ * fourth copy living in the reader would be two strings nobody keeps in step —
+ * and the reader would go quiet, not loud, when they drifted.
+ */
+export const SAVE_REFUSED_PREFIX = 'refused: ';
+
 /** What `planRebase` decided, and why — the reason is for a person to read. */
 export type RebasePlan =
   /**

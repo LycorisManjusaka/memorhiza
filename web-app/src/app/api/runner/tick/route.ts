@@ -41,6 +41,8 @@ import { autoSoulRun, beginAutoSoulRun, endAutoSoulRun, strongerPass } from '@/l
 import { wakeLangFromSettings, localHHMM } from '@/lib/wakeSchedule';
 import { onlyQuietWaiting } from '@/lib/quietStock';
 import { leaveQuietMessages } from '@/lib/quietLeaveIo';
+import { SAVE_REFUSED_PREFIX } from '@/lib/saveRebase';
+import { appendRebaseVerdict } from '@/lib/saveRefusalStore';
 
 // ── Automatic soul update (トカゲくん, 2026-11-20) ────────────────────────────
 // A conversation at 100% with the switch on does not take the turn: what was
@@ -764,6 +766,16 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
             ? `[runner] stopped ${t.being}/${t.convoId} — cancelled by request`
             : `[runner] FAILED ${t.being}/${t.convoId} at ${result.stage}: ${result.reason}`,
       );
+      // The refusal already wrote a line (fsStorage); this writes what the
+      // RETRY decided, which until 2026-12-15 existed only on the screen that
+      // showed "1 came back". `grep convo=<id> save_refusals.log` now answers
+      // "which message, and who else was writing" as two adjacent lines.
+      if (!result.ok && result.stage === 'save' && result.reason.startsWith(SAVE_REFUSED_PREFIX)) {
+        void appendRebaseVerdict({
+          at: Date.now(), convoId: t.convoId, being: t.being,
+          outcome: 'refused', why: result.reason.slice(SAVE_REFUSED_PREFIX.length),
+        });
+      }
       // A stop is not an error: the watcher gets a notice, not an error frame.
       closeRelay(
         t.convoId,

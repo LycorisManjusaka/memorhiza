@@ -1954,9 +1954,9 @@ def cmd_run(args):
         while time.time() < deadline:
             time.sleep(2)
             if _stop_asked():
-                _press_stop(page)
                 _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
-                                     "fresh": [], "attachFailed": att_failed})
+                                     "fresh": _salvage_on_stop(page, p, n_before),
+                                     "attachFailed": att_failed})
                 return
             try:
                 size = os.path.getsize(p)
@@ -2083,6 +2083,53 @@ def _press_stop(page):
             out("[stop] pressed Stop in the page")
     except Exception as e:
         out(f"[stop] could not press Stop ({type(e).__name__})")
+
+
+def _salvage_on_stop(page, p, n_before, bodies=None):
+    """What the page had already produced, read before the stop is reported.
+
+    A STOP ON THIS ROUTE IS NOT ALWAYS A FINGER. The chat route aborts
+    `turnAbort` from `req.signal` (route.ts), so a browser that merely dropped
+    its connection is indistinguishable here from the Stop button.
+
+    REPORTED 2026-12-15 (トカゲくん, パイロット's house): Навигатор read a video
+    through the second door, saw the scar on the bridge of the nose, and wrote
+    his whole answer — and the bridge reported `returned no answer: stopped`.
+    The phone is on mobile over the VPN; this house's measurement of that link
+    is a 348-second median between dropping and coming back. The desks here
+    never drop, so this death cannot happen on the machine it was written on.
+
+    Every other route in this house COMMITS what arrived when a turn is
+    stopped (runTurnForQueue's commitUnfinished, corrected 2026-10-30 after
+    exactly this claim turned out to be false). This one returned an empty
+    list, so the words existed on screen and nowhere else.
+
+    Stop is pressed FIRST, because that is what was asked for and an answer
+    that already finished is untouched by it. Then whatever that leaves is
+    read: the wire before the file, since the response is complete 1.4-3.0 s
+    after Ctrl+Enter and the Drive file lags it by about nine seconds — the
+    window a dropped connection falls into is exactly that gap.
+    """
+    _press_stop(page)
+    time.sleep(0.6)   # let the page's last chunk land before reading
+    for b in reversed(list(bodies or [])):
+        if b is None:
+            continue
+        try:
+            got = wire_answer(b)
+        except Exception:
+            got = None
+        if got:
+            out(f"[stop] keeping {len(got)} chunk(s) the wire already held")
+            return got
+    try:
+        cs = chunks_of(load(p))
+        if len(cs) > n_before:
+            out(f"[stop] keeping {len(cs) - n_before} chunk(s) the file already held")
+            return cs[n_before:]
+    except Exception:
+        pass
+    return []
 
 
 def _drop_kept(name):
@@ -2464,9 +2511,9 @@ def cmd_append(args):
         while time.time() < deadline:
             time.sleep(0.3)
             if _stop_asked():
-                _press_stop(page)
                 _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
-                                     "fresh": [], "attachFailed": att_failed})
+                                     "fresh": _salvage_on_stop(page, p, n_before, [wire["body"]]),
+                                     "attachFailed": att_failed})
                 return
             running = _page_running(page)
             if not running and wire["n"] == 1 and wire["body"] is not None:
@@ -2838,9 +2885,9 @@ def cmd_fnreply(args):
         while time.time() < deadline:
             time.sleep(0.3)
             if _stop_asked():
-                _press_stop(page)
                 _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
-                                     "fresh": [], "attachFailed": []})
+                                     "fresh": _salvage_on_stop(page, p, n_before, wire["bodies"]),
+                                     "attachFailed": []})
                 return
             running = _page_running(page)
             if running:
