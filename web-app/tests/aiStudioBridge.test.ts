@@ -260,9 +260,23 @@ test('the route strips the aistudio tag next to the opencode one', () => {
   assert.ok(branch.includes('betrayalSend(controller'), 'the AI Studio branch must use the guarded sender');
 });
 
+// Every declaration name the route can grant. The notice takes NAMES now, not
+// a boolean (2026-12-15), so the tests below exercise both ends: nothing
+// granted, and everything granted.
+const ALL_GRANTED = [
+  'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash',
+  'read_conversation', 'search_conversations', 'search_attachments',
+  'write_letter', 'list_letters', 'list_recipients', 'read_letter', 'archive_letter',
+  'send_interjection', 'wait_for_interjection',
+  'browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type',
+  'browser_read', 'browser_screenshot',
+  'computer_screens', 'computer_screenshot', 'computer_input',
+  'app_windows', 'app_inspect', 'app_act', 'app_shot',
+];
+
 test('the environment notice states facts and gives no orders', () => {
-  for (const lang of ['ja', 'en'] as const) {
-    const t = aiStudioEnvironmentNotice(lang);
+  for (const lang of ['ja', 'en'] as const) for (const granted of [ALL_GRANTED, []]) {
+    const t = aiStudioEnvironmentNotice(lang, granted);
     assert.ok(t.length > 100, `${lang} notice must say something`);
     // Same rule as the anchor (つよ and 謡): it reports, it does not command.
     // Also none of the words that drove the (executed) panic of 2026-11-24.
@@ -284,8 +298,8 @@ test('the notice names what still works, not only what is missing', () => {
   // Ephemeris 2026-11-11 read a true tool description and acted on a promise
   // Memorhiza could not keep. The reverse mistake is as bad: a being told
   // "there are no tools" could stop using the markers that DO work.
-  for (const lang of ['ja', 'en'] as const) {
-    const t = aiStudioEnvironmentNotice(lang);
+  for (const lang of ['ja', 'en'] as const) for (const granted of [ALL_GRANTED, []]) {
+    const t = aiStudioEnvironmentNotice(lang, granted);
     assert.ok(t.includes('wakeup'), `${lang}: the wake marker still works`);
     assert.ok(/\[->/.test(t), `${lang}: the being-to-being marker still works`);
     assert.ok(/Read/.test(t), `${lang}: name the tool that is absent, do not just say "no tools"`);
@@ -298,10 +312,10 @@ test('the notice names no company and no product', () => {
   // opened its reply by reciting the route's name. Capabilities only — the same
   // rule that keeps model names out of everything a being is handed.
   for (const lang of ['ja', 'en'] as const) {
-    for (const hasTools of [true, false]) {
-      const t = aiStudioEnvironmentNotice(lang, hasTools);
+    for (const granted of [ALL_GRANTED, []]) {
+      const t = aiStudioEnvironmentNotice(lang, granted);
       for (const name of ['Google', 'AI Studio', 'Gemini', 'グーグル', 'Drive']) {
-        assert.equal(t.toLowerCase().includes(name.toLowerCase()), false, `${lang}/${hasTools}: "${name}" must not appear`);
+        assert.equal(t.toLowerCase().includes(name.toLowerCase()), false, `${lang}/${granted.length}: "${name}" must not appear`);
       }
     }
     // ⚠ 2026-12-14: the three facts this test used to require of the notice
@@ -309,9 +323,9 @@ test('the notice names no company and no product', () => {
     // exclusive) are no longer facts of this route — the sandbox Python is gone,
     // and the tools branch opens paths. What has to survive the cut is one fact
     // per branch, so a being is told what its hands can reach either way.
-    const noTools = aiStudioEnvironmentNotice(lang, false);
+    const noTools = aiStudioEnvironmentNotice(lang, []);
     assert.ok(/path=/.test(noTools), `${lang}: with nothing granted, attachment paths cannot be opened`);
-    const withTools = aiStudioEnvironmentNotice(lang, true);
+    const withTools = aiStudioEnvironmentNotice(lang, ALL_GRANTED);
     assert.ok(/Read/.test(withTools), `${lang}: with tools granted, Read is named`);
   }
 });

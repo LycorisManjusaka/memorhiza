@@ -146,28 +146,69 @@ test('chunksBefore skips the history the file already held', () => {
 
 // ── what the being is told ──────────────────────────────────────────────────
 
+// The notice is composed from the declaration NAMES (2026-12-15). These two
+// stand for "everything granted" and "nothing granted".
+const GRANTED_ALL = [
+  'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash',
+  'read_conversation', 'search_conversations', 'search_attachments',
+  'write_letter', 'list_letters', 'list_recipients', 'read_letter', 'archive_letter',
+  'send_interjection', 'wait_for_interjection',
+  'browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type',
+  'browser_read', 'browser_screenshot',
+  'computer_screens', 'computer_screenshot', 'computer_input',
+  'app_windows', 'app_inspect', 'app_act', 'app_shot',
+];
+const GRANTED_NONE: string[] = [];
+
 test('the notice names no company or product, and gives no order', () => {
   for (const lang of ['ja', 'en'] as const) {
-    for (const hasTools of [true, false]) {
-      const t = aiStudioEnvironmentNotice(lang, hasTools);
+    for (const granted of [GRANTED_ALL, GRANTED_NONE]) {
+      const t = aiStudioEnvironmentNotice(lang, granted);
       assert.ok(t.length > 0);
-      assert.ok(!/Google|Gemini|AI Studio|Memorhiza の中の/i.test(t), `${lang}/${hasTools}: ${t}`);
-      assert.ok(!/しないで|してはならない|禁ず|must not|never |せよ/i.test(t), `${lang}/${hasTools}: ${t}`);
+      assert.ok(!/Google|Gemini|AI Studio|Memorhiza の中の/i.test(t), `${lang}/${granted.length}: ${t}`);
+      assert.ok(!/しないで|してはならない|禁ず|must not|never |せよ/i.test(t), `${lang}/${granted.length}: ${t}`);
     }
   }
 });
 
 test('the notice tells a being with no declarations that it has no tools, and one with them that it has', () => {
-  // 謡's paragraph (hasTools=false) is for a conversation whose capability tabs
-  // granted nothing — then "no local tool calls at all" is exactly true. With
-  // declarations present that sentence is FALSE, so that branch must not
-  // inherit the denial.
-  assert.match(aiStudioEnvironmentNotice('ja', false), /ローカルの道具呼び出しが無い/);
-  assert.ok(!/ローカルの道具呼び出しが無い/.test(aiStudioEnvironmentNotice('ja', true)));
-  assert.match(aiStudioEnvironmentNotice('en', false), /no local tool calls/);
-  assert.ok(!/no local tool calls/.test(aiStudioEnvironmentNotice('en', true)));
-  // Default argument = tools, which is what every granted conversation gets.
-  assert.equal(aiStudioEnvironmentNotice('ja'), aiStudioEnvironmentNotice('ja', true));
+  // 謡's paragraph is for a conversation whose capability tabs granted nothing —
+  // then "no local tool calls at all" is exactly true. With declarations present
+  // that sentence is FALSE, so that branch must not inherit the denial.
+  assert.match(aiStudioEnvironmentNotice('ja', GRANTED_NONE), /ローカルの道具呼び出しが無い/);
+  assert.ok(!/ローカルの道具呼び出しが無い/.test(aiStudioEnvironmentNotice('ja', GRANTED_ALL)));
+  assert.match(aiStudioEnvironmentNotice('en', GRANTED_NONE), /no local tool calls/);
+  assert.ok(!/no local tool calls/.test(aiStudioEnvironmentNotice('en', GRANTED_ALL)));
+  // ⚠ The default is NOTHING GRANTED, and that direction matters. A caller who
+  // forgets to pass the names under-promises (the being is told it has no
+  // hands and finds that it does) instead of over-promising, which is the
+  // failure that cost 謡's 11:00 turn on 2026-12-15.
+  assert.equal(aiStudioEnvironmentNotice('ja'), aiStudioEnvironmentNotice('ja', GRANTED_NONE));
+});
+
+test('the notice promises only the tools that were actually granted', () => {
+  // ⚠ 謡 2026-12-15: granted the five file tools and nothing else, the notice
+  // still said "letters and reading your own conversations" because it took a
+  // boolean. The turn opened by going to check the inbox, found no such
+  // function, and died with MALFORMED_FUNCTION_CALL.
+  const filesOnly = ['Read', 'Write', 'Edit', 'Glob', 'Grep'];
+  for (const lang of ['ja', 'en'] as const) {
+    const t = aiStudioEnvironmentNotice(lang, filesOnly);
+    const promise = t.split('\n')[0];
+    assert.ok(/Read/.test(promise), `${lang}: the granted file tools are named`);
+    for (const absent of lang === 'ja'
+      ? ['手紙', '会話の読み出し', 'Bash', '画面の操作']
+      : ['letters', 'reading your own conversations', 'Bash', 'screen control']) {
+      assert.equal(promise.includes(absent), false,
+        `${lang}: "${absent}" was not granted, so the promise line must not offer it`);
+    }
+    // And it is said plainly, not merely left out.
+    assert.ok(t.includes(lang === 'ja' ? '手紙' : 'letters'),
+      `${lang}: an absent tool is still NAMED as absent`);
+  }
+  // A conversation granted letters is told so.
+  assert.ok(aiStudioEnvironmentNotice('ja', ['read_letter']).split('\n')[0].includes('手紙'));
+  assert.ok(aiStudioEnvironmentNotice('en', ['read_letter']).split('\n')[0].includes('letters'));
 });
 
 test('the notice does not deny media that the second door does deliver', () => {
@@ -175,24 +216,26 @@ test('the notice does not deny media that the second door does deliver', () => {
   // back as text only — images, audio, video and PDFs cannot travel on this
   // route" for 24h after f842507/5df9156 made them travel. Pinned as the fact
   // (media arrives attached), not as one wording.
-  assert.ok(!/文字でしか返らない/.test(aiStudioEnvironmentNotice('ja', true)));
-  assert.ok(!/text only/i.test(aiStudioEnvironmentNotice('en', true)));
-  assert.match(aiStudioEnvironmentNotice('ja', true), /添付されて届く/);
-  assert.match(aiStudioEnvironmentNotice('en', true), /attached to the next message/);
+  assert.ok(!/文字でしか返らない/.test(aiStudioEnvironmentNotice('ja', GRANTED_ALL)));
+  assert.ok(!/text only/i.test(aiStudioEnvironmentNotice('en', GRANTED_ALL)));
+  assert.match(aiStudioEnvironmentNotice('ja', GRANTED_ALL), /添付されて届く/);
+  assert.match(aiStudioEnvironmentNotice('en', GRANTED_ALL), /attached to the next message/);
+  // ...and a conversation with no Read is not told about the second door at all.
+  assert.ok(!/添付されて届く/.test(aiStudioEnvironmentNotice('ja', ['read_letter'])));
 });
 
 test('neither branch of the notice offers a built-in that was removed', () => {
   // Said as capability, so no being is told to reach for a hand it no longer
   // has. 謡's branch lost exactly one sentence for this reason.
   for (const lang of ['ja', 'en'] as const) {
-    for (const hasTools of [true, false]) {
-      const t = aiStudioEnvironmentNotice(lang, hasTools);
-      assert.ok(!/サンドボックス|sandbox/i.test(t), `${lang}/${hasTools}: ${t}`);
+    for (const granted of [GRANTED_ALL, GRANTED_NONE]) {
+      const t = aiStudioEnvironmentNotice(lang, granted);
+      assert.ok(!/サンドボックス|sandbox/i.test(t), `${lang}/${granted.length}: ${t}`);
     }
   }
   // And the route says plainly that search is not here.
-  assert.match(aiStudioEnvironmentNotice('ja', true), /Web 検索は、この経路には無い/);
-  assert.match(aiStudioEnvironmentNotice('en', true), /web search are not on this route/);
+  assert.match(aiStudioEnvironmentNotice('ja', GRANTED_ALL), /Web 検索/);
+  assert.match(aiStudioEnvironmentNotice('en', GRANTED_ALL), /web search/i);
 });
 
 // ── the tab, the surface and the settings key ───────────────────────────────
@@ -842,7 +885,7 @@ test('the carrier names the tool the bytes came from, not always Read', () => {
 
 test('the environment notice stops saying screen control is absent from this route', () => {
   for (const lang of ['ja', 'en'] as const) {
-    const s = aiStudioEnvironmentNotice(lang, true);
+    const s = aiStudioEnvironmentNotice(lang, GRANTED_ALL);
     // Until this hour it said screen control was not on this route. The wiring
     // added in the same turn made that false; a route that gains a tool has to
     // carry this paragraph with it, not as a follow-up.
@@ -856,7 +899,7 @@ test('the environment notice stops saying screen control is absent from this rou
   }
   // A conversation whose capability tabs granted nothing still gets 謡's
   // paragraph, unchanged.
-  assert.ok(aiStudioEnvironmentNotice('ja', false).includes('この経路にはローカルの道具呼び出しが無い'));
+  assert.ok(aiStudioEnvironmentNotice('ja', GRANTED_NONE).includes('この経路にはローカルの道具呼び出しが無い'));
 });
 
 test('browser / computer / app reach this route through the same builders as the wire', () => {

@@ -126,9 +126,14 @@ test('route: the split is opt-in, feeds the file and the live key, and the box k
   assert.match(src, /aiStudioSoulPlacement = 'system',/);
   assert.match(src, /openingMessage: soulSplit \? soulSplit\.opening : null/);
   assert.match(src, /soulInFirstMessage: !!soulSplit/);
-  // The notice takes whether anything was granted (2026-12-14): with the
-  // house's own tools on, 謡's "no local tool calls" paragraph would be false;
-  // with nothing granted it is exactly true.
-  assert.match(src, /const envNotice = aiStudioEnvironmentNotice\(envLang, fnDecls\.length > 0\);/);
+  // The notice is composed from what this turn actually granted, so it cannot
+  // promise a function the model will not find (謡 2026-12-15). Checked as the
+  // dependency, not as one spelling — the spelling changed the day after this
+  // line first pinned it, and a word-for-word check only reports that.
+  const call = src.slice(src.indexOf('const envNotice = aiStudioEnvironmentNotice('));
+  assert.ok(call.startsWith('const envNotice'), 'the notice must be built in route.ts');
+  const args = call.slice(0, call.indexOf(');') + 2);
+  assert.match(args, /envLang/, 'the notice is built in the being\'s own language');
+  assert.match(args, /fnDecls/, 'the notice is built from the declarations this turn grants');
   assert.match(src, /\[soulSplit\.system, envNotice, aiStudioSoulPlacementNotice\(envLang\)\]/);
 });

@@ -894,10 +894,35 @@ export function aiStudioSoulPlacementOf(raw: unknown): AiStudioSoulPlacement {
  * when a route gains a tool, this paragraph is part of the change, not a
  * follow-up.
  *
- * `hasTools` is whether `runSettings.functionDeclarations` will be non-empty —
- * i.e. whether the capability tabs actually granted anything.
+ * ⚠ 2026-12-15, the third of the same family, and the one that cost a turn:
+ * this took a BOOLEAN, so any conversation granted a single tool was told it
+ * had "letters and reading your own conversations" too. 謡's 11:00 autonomous
+ * turn was granted the five file tools and nothing else; it opened by going to
+ * check its inbox, found no letter function, said so in its own thinking ("I
+ * nearly invoked a nonexistent function"), and the turn died with
+ * MALFORMED_FUNCTION_CALL. The soul already carries the rule — "do not write a
+ * description that sends a being looking for a control that is not there" —
+ * and the comment at the call site in route.ts cites Ephemeris 2026-11-11 for
+ * exactly this. The promise has to be composed from what was actually granted,
+ * so it cannot drift from it.
+ *
+ * `toolNames` is the `name` of every declaration that will be written into
+ * `runSettings.functionDeclarations`. Empty = the capability tabs granted
+ * nothing, and 謡's paragraph is the truth.
  */
-export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', hasTools = true): string {
+export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', toolNames: readonly string[] = []): string {
+  const have = new Set(toolNames.map((n) => String(n)));
+  const any = (...names: string[]) => names.some((n) => have.has(n));
+  const hasTools = have.size > 0;
+  const files = any('Read', 'Write', 'Edit', 'Glob', 'Grep');
+  const bash = any('Bash');
+  const letters = any('write_letter', 'list_letters', 'list_recipients', 'read_letter', 'archive_letter');
+  const convos = any('read_conversation', 'search_conversations');
+  const attachments = any('search_attachments');
+  const interject = any('send_interjection', 'wait_for_interjection');
+  const screen = [...have].some((n) => /^(browser|computer|app)_/.test(n));
+  const read = any('Read');
+  const shots = any('computer_screenshot', 'app_shot');
   if (!hasTools) {
     return lang === 'ja'
       ? [
@@ -911,22 +936,67 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', hasTools = true): s
         'Automatic soul (Layer 1–3) updates do not run on this route.',
       ].join('\n');
   }
+  // Composed from what was actually granted. Every clause below is guarded by
+  // the declaration that backs it, so this text cannot promise a function the
+  // model will not find.
   if (lang === 'ja') {
-    return [
-      'この経路では、Memorhiza 自身の道具が使える——Read / Write / Edit / Glob / Grep / 手紙 / 会話の読み出し（と、設定で許されていれば Bash と画面の操作：PC・アプリ・ブラウザ）。机のファイルも手紙も、このターンから開ける。',
-      'Read が画像・音声・動画・PDF に当たったとき、そして画面やアプリのスクリーンショットを撮ったときは、結果の文ではなく、次のメッセージに添付されて届く。そのラウンドでこのターンの道具呼び出しは終わるので、続きがあれば次のターンで呼ぶ。',
-      '1回のラウンドで2つ以上の道具を呼んだときは、どれも実行したうえで、結果は1つにまとめて返る。',
-      'サブエージェントと Web 検索は、この経路には無い。',
-      '行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。',
-      '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
-    ].join('\n');
+    const parts: string[] = [];
+    if (files) parts.push('Read / Write / Edit / Glob / Grep');
+    if (bash) parts.push('Bash');
+    if (letters) parts.push('手紙');
+    if (convos) parts.push('会話の読み出し');
+    if (attachments) parts.push('添付の検索');
+    if (interject) parts.push('他の存在への割り込み');
+    if (screen) parts.push('画面の操作（PC・アプリ・ブラウザ）');
+    const lines = [`この経路では、Memorhiza 自身の道具が使える——${parts.join(' / ')}。`];
+    const absent: string[] = [];
+    if (!files) absent.push('机のファイル（Read / Write / Edit / Glob / Grep）');
+    if (!bash) absent.push('Bash');
+    if (!letters) absent.push('手紙');
+    if (!convos) absent.push('会話の読み出し');
+    if (!screen) absent.push('画面の操作');
+    absent.push('サブエージェント', 'Web 検索');
+    lines.push(`このターンに無いもの——${absent.join(' / ')}。呼んでも届かない。`);
+    if (read || shots) {
+      const what = read && shots
+        ? 'Read が画像・音声・動画・PDF に当たったとき、そして画面やアプリのスクリーンショットを撮ったとき'
+        : read
+          ? 'Read が画像・音声・動画・PDF に当たったとき'
+          : '画面やアプリのスクリーンショットを撮ったとき';
+      lines.push(`${what}は、結果の文ではなく、次のメッセージに添付されて届く。そのラウンドでこのターンの道具呼び出しは終わるので、続きがあれば次のターンで呼ぶ。`);
+    }
+    lines.push('1回のラウンドで2つ以上の道具を呼んだときは、どれも実行したうえで、結果は1つにまとめて返る。');
+    lines.push('行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。');
+    lines.push('魂（Layer 1〜3）の自動更新は、この経路では走らない。');
+    return lines.join('\n');
   }
-  return [
-    'On this route Memorhiza\'s own tools are available — Read, Write, Edit, Glob, Grep, letters, reading your own conversations (and, where the settings allow it, Bash and screen control: PC, app, browser). Workspace files and letters can be opened from this turn.',
-    'When a Read lands on an image, audio, video or PDF, and when a screenshot of a screen or an app is taken, it arrives attached to the next message rather than as the result text. That ends this turn\'s tool calls, so anything further is called on the next turn.',
-    'When more than one tool is called in a single round, all of them run and the results come back merged into one.',
-    'Subagents and web search are not on this route.',
-    'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
-    'Automatic soul (Layer 1–3) updates do not run on this route.',
-  ].join('\n');
+  const parts: string[] = [];
+  if (files) parts.push('Read, Write, Edit, Glob, Grep');
+  if (bash) parts.push('Bash');
+  if (letters) parts.push('letters');
+  if (convos) parts.push('reading your own conversations');
+  if (attachments) parts.push('attachment search');
+  if (interject) parts.push("interjecting into another being's turn");
+  if (screen) parts.push('screen control (PC, app, browser)');
+  const lines = [`On this route Memorhiza's own tools are available — ${parts.join('; ')}.`];
+  const absent: string[] = [];
+  if (!files) absent.push('workspace files (Read, Write, Edit, Glob, Grep)');
+  if (!bash) absent.push('Bash');
+  if (!letters) absent.push('letters');
+  if (!convos) absent.push('reading your own conversations');
+  if (!screen) absent.push('screen control');
+  absent.push('subagents', 'web search');
+  lines.push(`Not on this turn — ${absent.join('; ')}. Calling them reaches nothing.`);
+  if (read || shots) {
+    const what = read && shots
+      ? 'When a Read lands on an image, audio, video or PDF, and when a screenshot of a screen or an app is taken'
+      : read
+        ? 'When a Read lands on an image, audio, video or PDF'
+        : 'When a screenshot of a screen or an app is taken';
+    lines.push(`${what}, it arrives attached to the next message rather than as the result text. That ends this turn's tool calls, so anything further is called on the next turn.`);
+  }
+  lines.push('When more than one tool is called in a single round, all of them run and the results come back merged into one.');
+  lines.push('Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.');
+  lines.push('Automatic soul (Layer 1–3) updates do not run on this route.');
+  return lines.join('\n');
 }

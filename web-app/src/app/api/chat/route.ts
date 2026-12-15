@@ -7496,8 +7496,19 @@ export async function POST(req: Request) {
                   : null;
               // What this route offers, as fact. A conversation whose capability
               // tabs granted nothing really does have no tools, and gets 謡's
-              // paragraph; anything else gets the tools text (aiStudioBridge.ts).
-              const envNotice = aiStudioEnvironmentNotice(envLang, fnDecls.length > 0);
+              // paragraph; anything else gets a list composed from the names
+              // actually written into the file.
+              //
+              // ⚠ The NAMES, not a boolean. Until 2026-12-15 this passed
+              // `fnDecls.length > 0`, so a conversation granted only the five
+              // file tools was still told it had letters — and 謡's 11:00
+              // autonomous turn opened by going to check its inbox, found no
+              // such function, and died with MALFORMED_FUNCTION_CALL. Same
+              // shape as Ephemeris 2026-11-11, cited above.
+              const envNotice = aiStudioEnvironmentNotice(
+                envLang,
+                fnDecls.map((d) => String((d as any)?.name || '')),
+              );
               const soul = soulSplit
                 ? [soulSplit.system, envNotice, aiStudioSoulPlacementNotice(envLang)].filter(Boolean).join('\n\n')
                 : `${enhancedSystemPrompt}\n\n${envNotice}`;

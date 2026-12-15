@@ -161,9 +161,20 @@ test('an envelope matches by exact name, never by prefix', () => {
 
 test('the turn creates the being\'s conversation file and says so', () => {
   const route = read('src/app/api/chat/route.ts');
-  // The window grew on 2026-12-08: the live-session plan now sits between the
-  // lock and the envelope. The order asserted below is unchanged.
-  const branch = route.slice(route.indexOf('if (useAiStudio) {'), route.indexOf('if (useAiStudio) {') + 18000);
+  // ⚠ The window used to be a fixed 18,000 characters from the branch head,
+  // and it broke on 2026-12-15 because a COMMENT was added inside it — the
+  // instrument failed on a distance the change itself wrote, while the order
+  // it checks was untouched. Each of these three calls appears exactly once in
+  // the file (asserted below), so the order can be read without a window.
+  // ...searched FROM the branch head: `if (useOpenCodeGo) {` also appears
+  // ~119k characters EARLIER in the file, and a bare indexOf for it returns
+  // that one and slices an empty string.
+  const head = route.indexOf('if (useAiStudio) {');
+  const branch = route.slice(head, route.indexOf('if (useOpenCodeGo) {', head));
+  assert.ok(branch.length > 10000, 'the branch body must actually be in the slice');
+  for (const once of ['await acquireAiStudioBrowser(', 'await ensureAiStudioEnvelope({', 'await runAiStudioOnce({']) {
+    assert.equal(route.split(once).length - 1, 1, `${once} must appear exactly once for this order check to mean anything`);
+  }
   // Inside the lock (it drives the same one browser) and before the Run.
   // Matched WITH the awaited call shape, not on the bare name: a break-check
   // that replaced the call with `ensureAiStudioEnvelopeX(...)` behind a stub
