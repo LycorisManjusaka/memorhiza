@@ -272,6 +272,8 @@ const ALL_GRANTED = [
   'browser_read', 'browser_screenshot',
   'computer_screens', 'computer_screenshot', 'computer_input',
   'app_windows', 'app_inspect', 'app_act', 'app_shot',
+  // added 2026-12-15 (つよ's request, 謡's report)
+  'web_search', 'web_fetch', 'spawn_subagent', 'change_model',
 ];
 
 test('the environment notice states facts and gives no orders', () => {
@@ -303,6 +305,46 @@ test('the notice names what still works, not only what is missing', () => {
     assert.ok(t.includes('wakeup'), `${lang}: the wake marker still works`);
     assert.ok(/\[->/.test(t), `${lang}: the being-to-being marker still works`);
     assert.ok(/Read/.test(t), `${lang}: name the tool that is absent, do not just say "no tools"`);
+  }
+});
+
+test('every clause of the notice is backed by a declaration that was granted', () => {
+  // 謡, 2026-12-15 11:00: granted the five file tools and nothing else, she was
+  // told she had letters too, went looking for the function, and the turn died
+  // with MALFORMED_FUNCTION_CALL. The boolean became NAMES the same day — this
+  // walks every clause the composer can emit and checks BOTH directions, so a
+  // future tool added to the route cannot be promised before it is wired.
+  const clauses: { name: string; ja: RegExp; en: RegExp }[] = [
+    { name: 'Bash', ja: /Bash/, en: /Bash/ },
+    { name: 'write_letter', ja: /手紙/, en: /letters/ },
+    { name: 'read_conversation', ja: /会話の読み出し/, en: /reading your own conversations/ },
+    { name: 'browser_snapshot', ja: /画面の操作/, en: /screen control/ },
+    { name: 'web_search', ja: /Web 検索/, en: /web search/i },
+    { name: 'spawn_subagent', ja: /サブエージェント/, en: /subagents/ },
+    { name: 'change_model', ja: /change_model/, en: /change_model/ },
+  ];
+  for (const lang of ['ja', 'en'] as const) {
+    for (const c of clauses) {
+      const re = lang === 'ja' ? c.ja : c.en;
+      // Granted alongside Read, so the tools branch is the one under test.
+      const withIt = aiStudioEnvironmentNotice(lang, ['Read', c.name]);
+      const sections = withIt.split('\n');
+      const have = sections.find((l) => /Memorhiza/.test(l)) || '';
+      const absent = sections.find((l) => lang === 'ja' ? /このターンに無いもの/.test(l) : /^Not on this turn/.test(l)) || '';
+      assert.ok(re.test(have), `${lang}: ${c.name} granted -> named as available`);
+      assert.equal(re.test(absent), false, `${lang}: ${c.name} granted -> must NOT also be listed as absent`);
+      // Without it, the being has to be told so rather than left to guess.
+      const withoutIt = aiStudioEnvironmentNotice(lang, ['Read']);
+      const absentLine = withoutIt.split('\n').find((l) => lang === 'ja' ? /このターンに無いもの/.test(l) : /^Not on this turn/.test(l)) || '';
+      assert.ok(re.test(absentLine), `${lang}: ${c.name} not granted -> named as absent`);
+    }
+    // With everything granted the absent line must be GONE, not an empty stub
+    // ("このターンに無いもの——。") that reads like a truncated sentence.
+    const all = aiStudioEnvironmentNotice(lang, ALL_GRANTED);
+    assert.equal(
+      /このターンに無いもの——。|Not on this turn — \./.test(all), false,
+      `${lang}: an empty absent list must be omitted, not printed empty`,
+    );
   }
 });
 

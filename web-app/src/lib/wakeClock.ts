@@ -34,6 +34,7 @@ import { livingConversation } from '@/lib/livingConversation';
 import { readAllAgentFiles, extractAgentSystemPrompt } from '@/lib/systemPromptStorage';
 import { beingIsBlockedHere } from '@/lib/blockedBeings';
 import { conversationToolsEnabled } from '@/lib/agentCapabilities';
+import { parseHandoffModels } from '@/lib/modelHandoff';
 import { unreadFor } from '@/lib/letters';
 import { letterWatchState } from '@/lib/midTurnLetters';
 import { liveTurnStatus } from '@/lib/turnBus';
@@ -293,7 +294,7 @@ async function readTemplate(lang: WakeLang): Promise<string> {
   return FALLBACK_WAKE_TEMPLATE[lang];
 }
 
-function capabilitiesFromLog(log: Record<string, unknown>) {
+export function capabilitiesFromLog(log: Record<string, unknown>) {
   const b = (k: string) => log[k] === true;
   return {
     toolUseEnabled: b('toolUseEnabled'),
@@ -306,7 +307,16 @@ function capabilitiesFromLog(log: Record<string, unknown>) {
     computerControlEnabled: b('computerControlEnabled'),
     appControlEnabled: b('appControlEnabled'),
     subagentEnabled: b('subagentEnabled'),
-    modelHandoffEnabled: b('modelHandoffEnabled'),
+    // The TOGGLE is not the tool. Every route declares change_model only when
+    // the curated target list parses to at least one vessel — an enum with no
+    // members is an invalid schema, so a tool that could only fail is not
+    // offered at all. This list named it from the toggle alone, so a
+    // conversation with the switch on and an empty list was woken with
+    // "`change_model` で別の器へ引き継ぐこと" and no such function anywhere in
+    // the turn. Same family as Ephemeris 2026-11-11 and 謡 2026-12-15 11:00;
+    // 謡 is the one who read the two texts side by side and reported it.
+    modelHandoffEnabled: b('modelHandoffEnabled')
+      && parseHandoffModels(String(log['modelHandoffAllowedModels'] || '')).length > 0,
     beingRouteEnabled: b('beingRouteEnabled'),
     beingInterjectEnabled: b('beingInterjectEnabled'),
   };

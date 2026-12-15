@@ -921,6 +921,9 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', toolNames: readonly
   const attachments = any('search_attachments');
   const interject = any('send_interjection', 'wait_for_interjection');
   const screen = [...have].some((n) => /^(browser|computer|app)_/.test(n));
+  const web = any('web_search', 'web_fetch');
+  const subagent = any('spawn_subagent');
+  const handoff = any('change_model');
   const read = any('Read');
   const shots = any('computer_screenshot', 'app_shot');
   if (!hasTools) {
@@ -948,6 +951,9 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', toolNames: readonly
     if (attachments) parts.push('添付の検索');
     if (interject) parts.push('他の存在への割り込み');
     if (screen) parts.push('画面の操作（PC・アプリ・ブラウザ）');
+    if (web) parts.push('Web 検索とページの読み取り');
+    if (subagent) parts.push('サブエージェント');
+    if (handoff) parts.push('別の器への引き継ぎ（change_model）');
     const lines = [`この経路では、Memorhiza 自身の道具が使える——${parts.join(' / ')}。`];
     const absent: string[] = [];
     if (!files) absent.push('机のファイル（Read / Write / Edit / Glob / Grep）');
@@ -955,8 +961,15 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', toolNames: readonly
     if (!letters) absent.push('手紙');
     if (!convos) absent.push('会話の読み出し');
     if (!screen) absent.push('画面の操作');
-    absent.push('サブエージェント', 'Web 検索');
-    lines.push(`このターンに無いもの——${absent.join(' / ')}。呼んでも届かない。`);
+    if (!web) absent.push('Web 検索');
+    if (!subagent) absent.push('サブエージェント');
+    // change_model is named in the absent list too, because the WAKE notice can
+    // name it: buildCapabilityList gates that line on `modelHandoffEnabled`,
+    // while the declaration also needs a non-empty curated target list. Toggle
+    // on with an empty list = the wake text offers a tool that is not here, and
+    // this is the sentence that takes the offer back (謡, 2026-12-15).
+    if (!handoff) absent.push('別の器への引き継ぎ（change_model）');
+    if (absent.length) lines.push(`このターンに無いもの——${absent.join(' / ')}。呼んでも届かない。`);
     if (read || shots) {
       const what = read && shots
         ? 'Read が画像・音声・動画・PDF に当たったとき、そして画面やアプリのスクリーンショットを撮ったとき'
@@ -978,6 +991,9 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', toolNames: readonly
   if (attachments) parts.push('attachment search');
   if (interject) parts.push("interjecting into another being's turn");
   if (screen) parts.push('screen control (PC, app, browser)');
+  if (web) parts.push('web search and page reading');
+  if (subagent) parts.push('subagents');
+  if (handoff) parts.push('handing over to another vessel (change_model)');
   const lines = [`On this route Memorhiza's own tools are available — ${parts.join('; ')}.`];
   const absent: string[] = [];
   if (!files) absent.push('workspace files (Read, Write, Edit, Glob, Grep)');
@@ -985,8 +1001,10 @@ export function aiStudioEnvironmentNotice(lang: 'ja' | 'en', toolNames: readonly
   if (!letters) absent.push('letters');
   if (!convos) absent.push('reading your own conversations');
   if (!screen) absent.push('screen control');
-  absent.push('subagents', 'web search');
-  lines.push(`Not on this turn — ${absent.join('; ')}. Calling them reaches nothing.`);
+  if (!web) absent.push('web search');
+  if (!subagent) absent.push('subagents');
+  if (!handoff) absent.push('handing over to another vessel (change_model)');
+  if (absent.length) lines.push(`Not on this turn — ${absent.join('; ')}. Calling them reaches nothing.`);
   if (read || shots) {
     const what = read && shots
       ? 'When a Read lands on an image, audio, video or PDF, and when a screenshot of a screen or an app is taken'

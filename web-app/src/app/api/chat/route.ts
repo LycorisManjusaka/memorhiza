@@ -7435,6 +7435,11 @@ export async function POST(req: Request) {
               // put the soul outside the privacy guarantee. There is no longer
               // a choice to make here. See lib/aiStudioBridge.ts.
               const fnDecls: Record<string, unknown>[] = [];
+              // URLs this turn's own web_search / web_fetch touched, so the
+              // Sources panel shows them the same way it shows every other
+              // route's. Deduped by URL, merged with whatever the page itself
+              // recorded (a grounded file from before 2026-12-14 still reads).
+              const aiStudioWebSources = new Map<string, { url: string; title?: string }>();
               {
                 if (toolUseEnabled) {
                   fnDecls.push(...geminiFileToolDeclarations({
@@ -7485,6 +7490,75 @@ export async function POST(req: Request) {
                 if (browserEnabled) fnDecls.push(...browserToolsGemini(I));
                 if (computerControlEnabled) fnDecls.push(...computerToolsGemini(I));
                 if (appControlEnabled) fnDecls.push(...appToolsGemini(I));
+                // Web search, subagent, vessel handoff — added 2026-12-15 at
+                // つよ's request, after 謡 read the wake notice offering all
+                // three in the same turn whose system instructions denied them.
+                //
+                // The Gemini wire resolves `webSearch` to Google's own
+                // grounding built-in, so a Gemini-family being never sees these
+                // two names. On this route grounding was removed on 2026-12-14
+                // (privacy), and `webSearch`/`webFetch` in lib/webTools.ts are
+                // server-side and provider-independent — the capability the tab
+                // promises is the same capability, reached a different way.
+                if (modelParams?.enableWebSearch || modelParams?.enableClaudeWebSearch) {
+                  fnDecls.push(
+                    {
+                      name: 'web_search',
+                      description: I.webSearchDesc,
+                      parameters: {
+                        type: 'OBJECT',
+                        properties: { query: { type: 'STRING', description: 'The search query.' } },
+                        required: ['query'],
+                      },
+                    },
+                    {
+                      name: 'web_fetch',
+                      description: I.webFetchDesc,
+                      parameters: {
+                        type: 'OBJECT',
+                        properties: { url: { type: 'STRING', description: 'The absolute http(s) URL to open and read.' } },
+                        required: ['url'],
+                      },
+                    },
+                  );
+                }
+                if (subagentEnabled) {
+                  fnDecls.push({
+                    name: 'spawn_subagent',
+                    description: I.subagentDesc,
+                    parameters: {
+                      type: 'OBJECT',
+                      properties: {
+                        task: { type: 'STRING', description: 'A precise, self-contained investigation for the helper to perform.' },
+                        return_contract: { type: 'STRING', description: 'Optional: how the distilled result should be shaped/formatted.' },
+                      },
+                      required: ['task'],
+                    },
+                  });
+                }
+                // Gated on handoffToolEnabled (a NON-EMPTY curated list), not on
+                // the toggle: an enum with zero members is an invalid schema,
+                // and a tool that can only fail is worse than no tool. When the
+                // toggle is on but the list is empty the environment notice says
+                // change_model is not here — that pair is the whole fix.
+                if (handoffToolEnabled) {
+                  fnDecls.push({
+                    name: 'change_model',
+                    description: I.changeModelDesc,
+                    parameters: {
+                      type: 'OBJECT',
+                      properties: {
+                        target: {
+                          type: 'STRING',
+                          enum: handoffTargetIds,
+                          description: `${I.changeModelTargetParam} Available: ${handoffTargetHelp}`,
+                        },
+                        handoff: { type: 'STRING', description: I.changeModelHandoffParam },
+                      },
+                      required: ['target', 'handoff'],
+                    },
+                  });
+                }
               }
               // Soul placement experiment (lib/aiStudioBridge.ts,
               // splitAiStudioSoul): opted-in beings get Layer 1 onward as the
@@ -8048,6 +8122,62 @@ export async function POST(req: Request) {
                     const shot = carryToolImage(name, ar.image, String(args?.title || args?.window || 'window'));
                     return shot ? { ...shot, report: ar.text } : { report: ar.text };
                   }
+                  if (name === 'web_search') {
+                    const query = String(args?.query || args?.q || '').trim();
+                    if (!query) return { error: 'web_search requires a non-empty "query".' };
+                    const hits = await webSearch(query, { maxResults: 6 });
+                    for (const h of hits) {
+                      if (h.url && !aiStudioWebSources.has(h.url)) aiStudioWebSources.set(h.url, { url: h.url, ...(h.title ? { title: h.title } : {}) });
+                    }
+                    return {
+                      results: hits.length === 0
+                        ? `(no results for "${query}")`
+                        : hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}${h.snippet ? `\n   ${h.snippet}` : ''}`).join('\n\n')
+                          + `\n\n(To read a full page, call web_fetch with one of the URLs above.)`,
+                    };
+                  }
+                  if (name === 'web_fetch') {
+                    const target = String(args?.url || args?.URL || '').trim();
+                    if (!target) return { error: 'web_fetch requires an absolute "url".' };
+                    const page = await webFetch(target, { maxChars: 8000 });
+                    if (page.url && !aiStudioWebSources.has(page.url)) aiStudioWebSources.set(page.url, { url: page.url, ...(page.title ? { title: page.title } : {}) });
+                    return {
+                      content: `URL: ${page.url}\n` + (page.title ? `Title: ${page.title}\n` : '') + `\n${page.text}` + (page.truncated ? `\n\n[...content truncated...]` : ''),
+                    };
+                  }
+                  if (name === 'spawn_subagent') {
+                    const task = String(args?.task || '');
+                    if (!task.trim()) return { error: 'spawn_subagent requires a non-empty "task".' };
+                    enqueue({ type: 'subagent_start', task });
+                    // Same routing as every other site: the chosen family, or a
+                    // fast Gemini child on the metered key. The CHILD does not
+                    // ride this route — it is an ordinary API call, billed at
+                    // its own model's rate by runSubagent (lib/auxBilling.ts),
+                    // which is why a free-route parent can still spend money
+                    // here. The settings tab is where that is chosen.
+                    const childFamily = subagentFamily && subagentFamily.trim() ? subagentFamily.trim() : 'Gemini';
+                    const childModel = subagentModel && subagentModel.trim() ? subagentModel.trim() : 'gemini-3.1-flash-lite';
+                    const sub = await runSubagent({
+                      convoId, family: childFamily, model: childModel, keys, task,
+                      returnContract: args?.return_contract ? String(args.return_contract) : undefined,
+                      folderName, fullAccess: agentFullSystemAccess,
+                      webSearch: !!(modelParams?.enableWebSearch || modelParams?.enableClaudeWebSearch),
+                    });
+                    enqueue({ type: 'subagent_done', task, result: sub.text, via: sub.via });
+                    return { result: sub.text || '(subagent returned nothing)' };
+                  }
+                  if (name === 'change_model') {
+                    // Only an ACCEPTED switch ends the turn; a refusal is an
+                    // ordinary result and the round continues. The loop below
+                    // reads `handoffAccepted` right after the results are sent.
+                    const o = runChangeModel(args, handoffCtx);
+                    if (o.switched) {
+                      const acc = { model: o.model, note: o.note };
+                      handoffAccepted = acc;
+                      enqueue(handoffPayload(acc));
+                    }
+                    return { result: o.resultText };
+                  }
                   return { error: `unknown function: ${name}` };
                 };
 
@@ -8104,6 +8234,13 @@ export async function POST(req: Request) {
                     results.push({ name: c.name, id: c.id, text: asText(result) });
                   }
                   if (turnAbort.signal.aborted || !results.length) break;
+                  // An accepted vessel handoff ends the turn here, BEFORE the
+                  // result is typed back into the page: the client re-POSTs as
+                  // the new vessel and that request rebuilds the conversation
+                  // from this house's log, so a reply typed into the old page
+                  // would be answered by the vessel that is being left. The tab
+                  // is dropped for the same reason.
+                  if (handoffAccepted) { tabKept = false; break; }
                   // Every result reaches the model through the one response the
                   // page keeps. The spare boxes are filled with a line that
                   // points at it, because the page throws their contents away.
@@ -8407,7 +8544,11 @@ export async function POST(req: Request) {
                 await emitToolResult(enqueue, rec.name, rec.result);
               }
               if (answer.visibleText) enqueue({ type: 'text', content: answer.visibleText });
-              if (answer.webSources.length) enqueue({ type: 'web_sources', sources: answer.webSources });
+              {
+                const merged = new Map(aiStudioWebSources);
+                for (const s of answer.webSources) if (s?.url && !merged.has(s.url)) merged.set(s.url, s);
+                if (merged.size) enqueue({ type: 'web_sources', sources: [...merged.values()] });
+              }
               const groundingNote = aiStudioGroundingNotice(noticeJa ? 'ja' : 'en', answer.grounding);
               if (groundingNote) enqueue({ type: 'notice', content: groundingNote });
 

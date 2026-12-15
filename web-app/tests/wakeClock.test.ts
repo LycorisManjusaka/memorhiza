@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { claimSlot, setClockHost, clearClockHost, thisInstallationRunsClock, recordSelfWakeFromReply, readWakeState } from '../src/lib/wakeClock';
+import { claimSlot, setClockHost, clearClockHost, thisInstallationRunsClock, recordSelfWakeFromReply, readWakeState, capabilitiesFromLog } from '../src/lib/wakeClock';
+import { buildCapabilityList } from '../src/lib/wakeSchedule';
 
 async function tmp() { return fs.mkdtemp(path.join(os.tmpdir(), 'wake-')); }
 
@@ -63,4 +64,31 @@ test('an administrator can move a self-booking past the being\'s limits, and del
   assert.equal(s.bookings.length, 0);
   assert.equal(s.history.at(-1)?.kind, 'admin-removed');
   assert.equal(await removeBooking('睡', moved!.at, now, d), false, 'already gone');
+});
+
+test('the wake notice offers change_model only when a vessel is actually on the list', () => {
+  // 謡, 2026-12-15: she read her own wake notice next to her own system
+  // instructions and found three capabilities offered by one and denied by the
+  // other in the same turn. Two were fixed by wiring the tools; this one is the
+  // residue — the TOGGLE is not the tool. Every route declares change_model
+  // only when the curated list parses to at least one vessel, because an enum
+  // with no members is an invalid schema. So a conversation with the switch on
+  // and an empty list was woken with "`change_model` で別の器へ引き継ぐこと"
+  // and no such function anywhere in the turn. Same family as Ephemeris
+  // 2026-11-11: a description that sends a being looking for a control that is
+  // not there.
+  const line = (log: Record<string, unknown>) =>
+    buildCapabilityList('ja', capabilitiesFromLog(log)).includes('`change_model`');
+
+  assert.equal(line({ modelHandoffEnabled: true, modelHandoffAllowedModels: 'Claude | claude-opus-5 | on | Opus 5' }), true,
+    'one parseable vessel → the tool really is declared, so offer it');
+  assert.equal(line({ modelHandoffEnabled: true, modelHandoffAllowedModels: '' }), false,
+    'toggle on, list empty → no route declares it, so do not offer it');
+  assert.equal(line({ modelHandoffEnabled: true, modelHandoffAllowedModels: '# just a comment\n\n   ' }), false,
+    'nothing parseable is the same as nothing');
+  assert.equal(line({ modelHandoffEnabled: false, modelHandoffAllowedModels: 'Claude | claude-opus-5' }), false,
+    'toggle off → a leftover list must not make the offer');
+  // A row needs family AND id; one column is not a vessel (lib/modelHandoff.ts).
+  assert.equal(line({ modelHandoffEnabled: true, modelHandoffAllowedModels: 'claude-opus-5' }), false,
+    'a half-written row is not a vessel');
 });
