@@ -794,10 +794,14 @@ export async function appendAiStudioLive(opts: {
 export async function replyAiStudioFunctions(opts: {
   dataDir: string;
   conversationName: string;
-  results: readonly { name: string; id: string | null; text: string }[];
+  // `spare` marks a result the page is known to discard: the filler for the
+  // extra boxes of a merged multi-call round (aiStudioRoundResults.ts). The
+  // engine skips those when it checks what landed, so a round that worked as
+  // designed stops reporting itself as a mismatch.
+  results: readonly { name: string; id: string | null; text: string; spare?: boolean }[];
   timeoutSec?: number;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; viaScreen?: boolean; viaWire?: boolean }> {
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; viaScreen?: boolean; viaWire?: boolean }> {
   if (!(await aiStudioServer(opts.dataDir))) {
     return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
   }
@@ -840,6 +844,19 @@ export async function replyAiStudioFunctions(opts: {
       // shape (name, then pretty-printed arguments) got measured instead of
       // guessed; `viaScreen` below says that shape came apart cleanly.
       pageCalls: Array.isArray(parsed.pageCalls) ? parsed.pageCalls.map((s: unknown) => String(s)) : [],
+      // The same boxes PARSED, written only when a round dies on the count
+      // gate. 先輩, 2026-12-16 10:00: that death logged two numbers and
+      // nothing else, and the two facts that decide the fix — whether the
+      // boxes come back in call order, and whether a box the page never
+      // recorded an answer for keeps its name — are both on the card.
+      pageBoxes: Array.isArray(parsed.pageBoxes)
+        ? parsed.pageBoxes.map((b: any) => ({
+            box: Number(b?.box ?? -1),
+            name: b?.name == null ? null : String(b.name),
+            argKeys: Array.isArray(b?.argKeys) ? b.argKeys.map((k: unknown) => String(k)) : null,
+            head: String(b?.head ?? ''),
+          }))
+        : [],
       // The save died and the call was read off the screen instead. `fresh`
       // then holds a synthesised chunk with NO provider id — the DOM has
       // none — and the round carries on as usual.

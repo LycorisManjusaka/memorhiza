@@ -2864,6 +2864,42 @@ _ICONS = {"function", "download", "content_copy", "expand_less", "expand_more",
           "more_vert", "close", "edit", "refresh"}
 
 
+def _describe_fn_boxes(page):
+    """One line per box the page is still waiting on — for a FAILED round.
+
+    Written 2026-12-16, after 先輩's 10:00 turn died on the count gate below
+    with nothing in the log but two numbers ("waiting on 3 ... but 2 prepared").
+    Round 1 that turn answered three calls through one merged response, which
+    is the design; what is NOT known is why round 2 then saw three boxes. Two
+    questions decide the fix and neither can be answered from a count:
+
+      · do the boxes come back in the order the calls were made?
+      · does a box the page never recorded a response for keep its name?
+
+    Both are readable off the card — `_parse_card` already pulls the name and
+    the arguments — so rather than hold the browser for a probe, the next real
+    death writes the answer itself. This runs on the failure path only.
+    """
+    rows = []
+    for i, b in enumerate(_usable_fn_boxes(page)):
+        best = ""
+        for up in range(1, 9):
+            try:
+                node = b.locator("xpath=" + "/".join([".."] * up))
+                t = (node.inner_text() or "").strip()
+            except Exception:
+                break
+            if len(t) > len(best):
+                best = t
+            if _parse_card(best)[0]:
+                break
+        nm, ar = _parse_card(best)
+        rows.append({"box": i, "name": nm,
+                     "argKeys": sorted(ar.keys()) if isinstance(ar, dict) else None,
+                     "head": re.sub(r"\s+", " ", best)[:200]})
+    return rows
+
+
 def _parse_card(text):
     """(name, args) for one function-call card's text, or (None, None).
 
@@ -2948,12 +2984,24 @@ def cmd_fnreply(args):
     already "saved": the box is disabled and no Send button appears (measured
     twice, 2026-12-12 and 2026-12-13).
 
-    --results is a JSON file: {"results":[{"name":..,"id":..,"text":..}, ...]}
-    in the order the calls were read. Boxes are matched to results BY POSITION,
-    which is an assumption and not a measurement — nothing in the DOM ties a box
-    to a call id. So after sending, the file is read back and each answered
-    call's recorded response is compared with what was meant for it; a mismatch
-    is reported rather than left to look like a clean round.
+    --results is a JSON file: {"results":[{"name":..,"id":..,"text":..,
+    "spare":..}, ...]} in the order the calls were read. Boxes are matched to
+    results BY POSITION, which is an assumption and not a measurement.
+
+    ⚠ This used to read "nothing in the DOM ties a box to a call id", given as
+    the reason position was the only way. Corrected 2026-12-16: the card holds
+    the function's NAME and its ARGUMENTS, and `_parse_card` has been reading
+    both since 2026-12-13 — in this same file. What was never found is the
+    provider's call *id*, which is a narrower claim than the one written, and
+    the written one made a whole axis look closed. Name+args is a tie, and a
+    round with two calls of different names could be paired by it. What that
+    still would not settle is the ORDER the page records against, so this
+    stays positional until `_describe_fn_boxes` brings back a real failure.
+
+    After sending, the file is read back and each answered call's recorded
+    response is compared with what was meant for it; a mismatch is reported
+    rather than left to look like a clean round. Results marked `spare` are
+    skipped there — the page discarding them is the design, not a fault.
 
     Anything that makes the kept tab untrustworthy fails the round. There is no
     needRebuild here: rebuilding the conversation would re-ask the model and
@@ -2964,10 +3012,15 @@ def cmd_fnreply(args):
     name = os.path.basename(p)
     ent = (_SERVE or {}).get("pages", {}).get(name)
 
-    def fail(why, mismatch=None):
+    def fail(why, mismatch=None, page_boxes=None):
         out(f"[fnreply] {why}")
+        # NOT `pageCalls`: that key already carries the widest TEXT around each
+        # box (strings, from _page_pending_calls, read after a blank tail).
+        # These are parsed rows. One key holding two shapes is a reader that
+        # cannot be written.
         _result_write(args, {"ok": False, "error": why, "fresh": [],
-                             "attachFailed": [], "mismatch": mismatch or []})
+                             "attachFailed": [], "mismatch": mismatch or [],
+                             "pageBoxes": page_boxes or []})
 
     try:
         with open(args.results, "r", encoding="utf-8") as fh:
@@ -3044,9 +3097,22 @@ def cmd_fnreply(args):
             _drop_kept(name)
             return fail("the page is not waiting for a function response")
         if len(usable) != len(results):
+            # Do not fail on two numbers. 先輩, 2026-12-16 10:00: round 1 ran
+            # three calls through one merged response (the design), round 2
+            # came back to three boxes against two results, and the log held
+            # nothing that could tell a carried-over box from a fresh one.
+            seen = _describe_fn_boxes(page)
+            for row in seen:
+                out(f"[fnreply]   box {row['box']}: name={row['name']!r} "
+                    f"args={row['argKeys']} | {row['head'][:120]}")
+            out("[fnreply]   prepared: "
+                + ", ".join(f"{r.get('name')}({len(str(r.get('text') or ''))}c"
+                            + (",spare" if r.get("spare") else "") + ")"
+                            for r in results))
             _drop_kept(name)
             return fail(f"the page is waiting on {len(usable)} function response(s) "
-                        f"but {len(results)} result(s) were prepared")
+                        f"but {len(results)} result(s) were prepared",
+                        page_boxes=seen)
 
         for b, r in zip(usable, results):
             text = str(r.get("text") or "")
@@ -3264,6 +3330,15 @@ def cmd_fnreply(args):
         for r in results:
             rid = r.get("id")
             if not rid:
+                continue
+            # A spare is the line that points at the merged response; the page
+            # throwing it away IS the design (aiStudioRoundResults.ts). Before
+            # 2026-12-16 every multi-call round reported its spares here as
+            # "no response recorded" — 先輩's 10:00 turn logged "⚠ 2 result(s)
+            # did not land on their own call" for a round that worked exactly
+            # as built. A warning that fires on the normal case is read as
+            # noise, and then the real one is read as noise too.
+            if r.get("spare"):
                 continue
             hit = next((a for a in answered if a["id"] == rid), None)
             if hit is None:

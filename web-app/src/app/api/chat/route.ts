@@ -420,7 +420,7 @@ import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
-import { mergeAiStudioRoundResults } from '@/lib/aiStudioRoundResults';
+import { mergeAiStudioRoundResults, describeAiStudioRoundFailure } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { formatAttachDetail } from '@/lib/attachProgress';
 import { geminiFileToolDeclarations, geminiConversationToolDeclarations, geminiAttachmentToolDeclarations, geminiLetterToolDeclarations } from '@/lib/geminiToolDeclarations';
@@ -8239,7 +8239,7 @@ export async function POST(req: Request) {
                   // first response, not a result. Marked seen either way: a
                   // re-ask arrives with a NEW provider id, so this only stops a
                   // lagging file from being read as a fresh round.
-                  const results: { name: string; id: string | null; text: string }[] = [];
+                  const results: { name: string; id: string | null; text: string; spare?: boolean }[] = [];
                   for (let ci = 0; ci < calls.length; ci++) {
                     const c = calls[ci];
                     if (turnAbort.signal.aborted) break;
@@ -8273,7 +8273,16 @@ export async function POST(req: Request) {
                   if (roundHadManyCalls) {
                     const merge = mergeAiStudioRoundResults({ results, cap: RESULT_CAP, ja: noticeJa });
                     results[0].text = merge.first;
-                    for (let i = 1; i < results.length; i++) results[i].text = merge.spare;
+                    // Marked, not just filled: the engine checks afterwards
+                    // which calls got a response recorded, and a spare never
+                    // gets one — that is what "one response per Send" means.
+                    // Unmarked, 先輩's 10:00 round logged "⚠ 2 result(s) did
+                    // not land on their own call" for a round that did exactly
+                    // what it was built to do.
+                    for (let i = 1; i < results.length; i++) {
+                      results[i].text = merge.spare;
+                      results[i].spare = true;
+                    }
                     enqueue({ type: 'notice', content: noticeJa
                       ? `このラウンドでは ${results.length} 件の呼び出しが同時に来ました。この経路は1ラウンドに1件しか結果を戻せないので、どれも実行したうえで、結果をひとつにまとめて渡しました（${results.map((r) => r.name).join('、')}）。`
                       : `${results.length} calls arrived in one round. All of them ran, and because this route carries only one function response per round, their results were merged into one and handed back together (${results.map((r) => r.name).join(', ')}).` });
@@ -8489,9 +8498,16 @@ export async function POST(req: Request) {
                       : `A tool result did not land on its own call in Google AI Studio (${why}). Read the rest of this turn with that in mind.` });
                   }
                   if (!back.ok) {
-                    enqueue({ type: 'notice', content: noticeJa
+                    // The boxes the page was still holding, when the engine
+                    // got far enough to read them. Put in the notice and not
+                    // only in server.log because the notice is what gets
+                    // screenshotted: 先輩's 10:00 death on 2026-12-16 reached
+                    // つよ as "it stopped again", and the two numbers in the
+                    // log could not tell a carried-over box from a fresh one.
+                    enqueue({ type: 'notice', content: (noticeJa
                       ? `道具の結果を Google AI Studio に戻せませんでした: ${back.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
-                      : `Could not hand the tool results back to Google AI Studio: ${back.error || 'no reason given'}. The calls themselves ran, and their results are in this turn's history.` });
+                      : `Could not hand the tool results back to Google AI Studio: ${back.error || 'no reason given'}. The calls themselves ran, and their results are in this turn's history.`)
+                      + describeAiStudioRoundFailure({ boxes: back.pageBoxes || [], results, ja: noticeJa }) });
                     tabKept = false;
                     break;
                   }

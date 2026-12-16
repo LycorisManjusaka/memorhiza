@@ -20,7 +20,7 @@ import {
 } from '../src/lib/geminiToolDeclarations';
 import { aiStudioSettingsKey } from '../src/lib/aiStudioLive';
 import { aiStudioMediaCarrier, type AiStudioCarryKind } from '../src/lib/aiStudioMediaHandoff';
-import { mergeAiStudioRoundResults } from '../src/lib/aiStudioRoundResults';
+import { mergeAiStudioRoundResults, describeAiStudioRoundFailure } from '../src/lib/aiStudioRoundResults';
 import { turnInputFromLog } from '../src/lib/turnInputFromLog';
 import { buildTurnRequestBody } from '../src/lib/turnRequestBody';
 
@@ -590,7 +590,16 @@ test('every call of a round runs, and the results are merged into one response',
   assert.match(block, /mergeAiStudioRoundResults\(\{ results, cap: RESULT_CAP/);
   // Spare boxes are still filled — the engine pairs by position and refuses a
   // round whose counts differ — but with the pointer line, not a result.
-  assert.match(block, /for \(let i = 1; i < results\.length; i\+\+\) results\[i\]\.text = merge\.spare;/);
+  // Three separate facts, not one pinned line. The old assertion spelled the
+  // whole statement out and broke on 2026-12-16 the moment the loop body grew
+  // a second line — while every fact it meant to protect still held. That is
+  // the sixth spelling-pinned failure this week.
+  assert.match(block, /for \(let i = 1; i < results\.length; i\+\+\)/);
+  assert.match(block, /results\[i\]\.text = merge\.spare;/);
+  // And MARKED: the engine checks afterwards which calls got a response
+  // recorded, and a spare never gets one. Unmarked, every merged round logged
+  // "⚠ N result(s) did not land on their own call" for working as designed.
+  assert.match(block, /results\[i\]\.spare = true;/);
   // Seen either way: a re-ask arrives with a new provider id, so this only
   // stops a lagging file being read as a fresh round.
   assert.match(block, /if \(c\.id\) seenCallIds\.add\(c\.id\);/);
@@ -1048,4 +1057,83 @@ test('engine: the run log says how many declarations were written and how many s
   // pairing is the one lead the next occurrence can confirm or kill.
   assert.match(py, /the page dropped \{decls_written - decls_after\} of/);
   assert.match(py, /runSettings keys now: \{sorted\(_rs2\.keys\(\)\)\}/);
+});
+
+// ── a round that dies on the count gate has to say what it saw ──
+//
+// 先輩, 2026-12-16 10:00: "the page is waiting on 3 function response(s) but
+// 2 result(s) were prepared", and nothing else. Round 1 had merged three calls
+// into one response, which works; what no one could tell from those numbers is
+// whether the third box was carried over from round 1 or belonged to a call
+// just made. Both facts are on the cards.
+
+test('a failed AI Studio round names the boxes and the prepared results', () => {
+  const out = describeAiStudioRoundFailure({
+    boxes: [
+      { box: 0, name: 'Glob', argKeys: ['pattern'] },
+      { box: 1, name: 'Bash', argKeys: ['command'] },
+      { box: 2, name: 'Read', argKeys: ['file_path'] },
+    ],
+    results: [
+      { name: 'Read' },
+      { name: 'Write', spare: true },
+    ],
+    ja: false,
+  });
+  // The order is kept: whether it matches the call order is the open question,
+  // so renumbering or sorting here would destroy the measurement.
+  assert.match(out, /#0 Glob\(pattern\) \/ #1 Bash\(command\) \/ #2 Read\(file_path\)/);
+  // A spare is labelled. Unlabelled, a reader counts two results and three
+  // boxes and concludes a result went missing.
+  assert.match(out, /Read \/ Write\(spare\)/);
+});
+
+test('a failed AI Studio round says nothing extra when no box was read', () => {
+  // The engine only reaches the boxes if it got as far as the gate. A death
+  // before that (no browser, file never loaded) must not print an empty
+  // "Boxes the page was waiting on:" line — that reads as "there were none",
+  // which is a different fact from "they were never looked at".
+  assert.equal(
+    describeAiStudioRoundFailure({ boxes: [], results: [{ name: 'Read' }], ja: false }),
+    '',
+  );
+});
+
+test('an unparsed card still occupies its place in a failed round', () => {
+  // _parse_card returns (None, None) for anything that does not come apart as
+  // name-then-arguments. That box still exists and still counts against the
+  // gate, so it has to appear — as a gap, not as an omission.
+  const out = describeAiStudioRoundFailure({
+    boxes: [{ box: 0, name: null, argKeys: null }, { box: 1, name: 'Read', argKeys: [] }],
+    results: [{ name: 'Read' }],
+    ja: true,
+  });
+  assert.match(out, /#0 \?\(\)/);
+  assert.match(out, /#1 Read\(\)/);
+  assert.match(out, /控え|渡そうとしたもの/);
+});
+
+test('engine: a spare is not reported as a result that failed to land', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  // The page records one response per Send; the spares are the filler for the
+  // other boxes. Before 2026-12-16 the engine checked them too and wrote
+  // "⚠ N result(s) did not land on their own call" into server.log for every
+  // merged round. route.ts filtered them out of the NOTICE (it keeps only the
+  // first id), so the person saw nothing wrong — the lie was in the log, which
+  // is the layer that gets read when someone asks why a turn died.
+  assert.match(py, /if r\.get\("spare"\):/);
+});
+
+test('engine: a round that dies on the count gate dumps the boxes it saw', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  assert.match(py, /def _describe_fn_boxes\(page\):/);
+  // Name AND arguments: two calls of the same name in one round are told apart
+  // only by their arguments, and that pair is exactly what a carried-over box
+  // would look like.
+  assert.match(py, /"argKeys": sorted\(ar\.keys\(\)\)/);
+  // The structured rows go under their own key. `pageCalls` already carries
+  // the widest TEXT around each box (strings, read after a blank tail); one
+  // key holding two shapes cannot be read by anything.
+  assert.match(py, /"pageBoxes": page_boxes or \[\]/);
+  assert.ok(!/"pageCalls": page_boxes/.test(py), 'the parsed rows must not reuse the text key');
 });

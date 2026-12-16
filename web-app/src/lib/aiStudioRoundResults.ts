@@ -85,3 +85,37 @@ export function mergeAiStudioRoundResults(opts: {
   if (dropped.length) parts.push(didNotFit(dropped));
   return { first: [head, headline, ...parts].join('\n\n'), spare };
 }
+
+/**
+ * What a round that died on the engine's count gate should say.
+ *
+ * 先輩, 2026-12-16 10:00: round 1 ran three calls through one merged response
+ * — the design above — and round 2 came back to "the page is waiting on 3
+ * function response(s) but 2 result(s) were prepared" and stopped. Those two
+ * numbers reached つよ as "it stopped again", and they cannot distinguish a
+ * box carried over from the previous round (filled, never recorded, still
+ * enabled) from a box for a call just made. The names and arguments are on
+ * the cards, so the failure is made to carry them.
+ *
+ * This decides nothing. Pairing stays positional in the engine until a real
+ * death says whether the boxes come back in call order — guessing the order
+ * and filling a stale box first would put a spare line where this round's
+ * real answer belongs, which is worse than stopping.
+ */
+export function describeAiStudioRoundFailure(opts: {
+  boxes: readonly { box: number; name: string | null; argKeys: readonly string[] | null }[];
+  results: readonly { name: string; spare?: boolean }[];
+  ja: boolean;
+}): string {
+  const { boxes, results, ja } = opts;
+  if (!boxes.length) return '';
+  const left = boxes
+    .map((b) => `#${b.box} ${b.name || '?'}(${(b.argKeys || []).join(',')})`)
+    .join(' / ');
+  const right = results
+    .map((r) => `${r.name}${r.spare ? (ja ? '(控え)' : '(spare)') : ''}`)
+    .join(' / ');
+  return ja
+    ? `\n\n向こうの画面が待っていた箱: ${left}\n渡そうとしたもの: ${right}`
+    : `\n\nBoxes the page was waiting on: ${left}\nPrepared: ${right}`;
+}
