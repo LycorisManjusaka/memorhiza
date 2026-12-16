@@ -337,11 +337,21 @@ export async function stageAiStudioMedia(
   const written: string[] = [];
   // The stop button has to reach HERE. The route rebuilds the whole conversation
   // every turn, so this runs once per message and writes every attachment the
-  // conversation has ever carried; with full-size images that is minutes of pure
-  // byte-copying in which nothing looked at the signal, so Stop did nothing and
-  // the only way out was killing Memorhiza (ふわふわ, 2026-12-13). Checked at entry
-  // as well as per file: a message with no media writes nothing, and the entry
-  // check is what makes the caller's loop over hundreds of them responsive.
+  // conversation has ever carried, and nothing in here looked at the signal, so
+  // Stop did nothing and the only way out was killing Memorhiza (ふわふわ,
+  // 2026-12-13). Checked at entry as well as per file: a message with no media
+  // writes nothing, and the entry check is what makes the caller's loop over
+  // hundreds of them responsive.
+  //
+  // ⚠ RETRACTED 2026-12-16 — the sentence that stood here said "with full-size
+  // images that is minutes of pure byte-copying". MEASURED that day: one 800 KB
+  // attachment costs 1.13 ms (0.17 decode + 0.35 sha + 0.60 write), so 272 of
+  // them cost 0.3 s and even full-size ones are seconds, not minutes. The
+  // minutes are ALL in the engine, where one file waits on Drive for an id
+  // (resolve_attachment step 3, up to `wait` seconds each). The stop check here
+  // is still right and still needed — it was the second of the two stop points
+  // fixed that day — but it is not where the time goes, and a reader sizing up
+  // "the attachment stage is slow" would have started in the wrong file.
   const undo = async () => { for (const f of written) { try { await unlink(f); } catch { /* fine */ } } };
   const stopIfAsked = async () => {
     if (!signal?.aborted) return;
