@@ -422,6 +422,7 @@ import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, 
 import { aiStudioMediaCarrier, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
+import { formatAttachDetail } from '@/lib/attachProgress';
 import { geminiFileToolDeclarations, geminiConversationToolDeclarations, geminiAttachmentToolDeclarations, geminiLetterToolDeclarations } from '@/lib/geminiToolDeclarations';
 import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
 import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
@@ -7774,6 +7775,7 @@ export async function POST(req: Request) {
                 }
               }
 
+              let attachStartedAt: number | null = null;
               res = await runAiStudioOnce({
                 dataDir: MEMORHIZA_DATA_DIR,
                 conversationName: String(folderName || ''),
@@ -7786,7 +7788,30 @@ export async function POST(req: Request) {
                 boxWaitSec: env.created ? 420 : undefined,
                 keep,
                 signal: turnAbort.signal,
+                // "<being> is handing the attachments to Drive · 3/27 · ~2 min
+                // left". Asked for by トカゲくん 2026-12-16 in the busy row and
+                // NOT as another amber banner; the row's own sub-line is amber
+                // but belongs to the row, which is the thing he pointed at.
+                // The engine only reports when a message actually carries
+                // attachments, so a normal turn never sees this.
+                onProgress: (p) => {
+                  if (p.what !== 'attach') return;
+                  // The clock starts at the engine's own "0/N", not at this
+                  // call: before that it is cloning the envelope and waiting on
+                  // Drive, and counting those seconds against the first file
+                  // would make the first estimate several times too large.
+                  if (attachStartedAt === null || p.done <= 0) attachStartedAt = Date.now();
+                  const detail = formatAttachDetail(
+                    { done: p.done, total: p.total, elapsedMs: Date.now() - attachStartedAt },
+                    noticeJa,
+                  );
+                  enqueue({ type: 'tool_activity', tool: 'hand the attachments to Google Drive', name: 'attach_media', detail });
+                },
               });
+              // Back to "thinking": the stage is over and the wait that follows
+              // is the model's, which this row would otherwise still blame on
+              // the attachments.
+              enqueue({ type: 'tool_activity', tool: null, name: null });
               for (const l of res.log) console.log(`[aistudio] ${l}`);
               // Only the audio session's own reason for a kept tab is announced.
               // Function calling keeps it too, for the length of this one turn.

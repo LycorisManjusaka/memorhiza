@@ -729,6 +729,13 @@ def resolve_placeholders(args, obj, wait=90):
     """
     cs = chunks_of(obj)
     done, failed = 0, []
+    # Counted before the loop so the caller's row can say "0/27" the moment the
+    # stage begins. Measured 2026-12-16: writing the bytes to disk costs ~1 ms
+    # per file, so everything a person waits for happens in THIS loop — one file
+    # can sit in resolve_attachment for up to `wait` seconds waiting on Drive.
+    total = sum(1 for c in cs if isinstance(c, dict) and PLACEHOLDER in c)
+    if total:
+        progress("attach", 0, total)
     for i, c in enumerate(cs):
         if not isinstance(c, dict) or PLACEHOLDER not in c:
             continue
@@ -752,6 +759,10 @@ def resolve_placeholders(args, obj, wait=90):
                      "role": "user"}
             out(f"[attach] FAILED {name}: {why}")
             failed.append({"name": name, "error": why})
+        # A failure counts as progress: the row would otherwise stall on the
+        # number of the last one that worked, which reads as "stuck" when the
+        # loop is in fact still going through the other two hundred.
+        progress("attach", done + len(failed), total)
     return done, failed
 
 
@@ -786,6 +797,36 @@ class _TabCtx:
             self._page.close()
         except Exception:
             pass
+
+
+def progress(what, done, total):
+    """Tell the caller how far a long loop has got. Harmless when nobody listens.
+
+    NOT through out(): inside --serve, out() also appends to the log that goes
+    back in res_<id>.json, and a message with 272 attachments would put 272
+    lines there for Memorhiza to print to its own console. The line on stdout is
+    for the one-shot path (lib/aiStudioRun.ts reads child stdout line by line
+    and does NOT keep these); the file is for the server path, where the caller
+    is another process already polling this directory every 200 ms.
+    """
+    try:
+        print(f"[progress] {what} {done}/{total}", flush=True)
+    except Exception:
+        pass
+    sv = globals().get("_SERVE")
+    getter = sv.get("progress_path") if sv else None
+    try:
+        p = getter() if getter else None
+    except Exception:
+        p = None
+    if not p:
+        return
+    try:
+        with open(p + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump({"what": what, "done": done, "total": total}, fh)
+        os.replace(p + ".tmp", p)
+    except OSError:
+        pass            # a counter is never worth failing a turn for
 
 
 class _NoStop:
@@ -3294,7 +3335,7 @@ def cmd_serve(args):
     d = os.path.abspath(args.serve)
     os.makedirs(d, exist_ok=True)
     for f in os.listdir(d):
-        if f.startswith(("req_", "res_", "stop_")) or f == "quit":
+        if f.startswith(("req_", "res_", "stop_", "prog_")) or f == "quit":
             try:
                 os.remove(os.path.join(d, f))
             except OSError:
@@ -3304,7 +3345,11 @@ def cmd_serve(args):
     # `pw` and `headless` are here only so browser() can re-launch the context
     # if the browser dies under us — see the TargetClosedError note there.
     _SERVE = {"ctx": ctx, "pages": {}, "log": None, "pw": pw, "headless": bool(getattr(args, "headless", False)),
-              "stop": lambda: bool(current["id"]) and os.path.exists(os.path.join(d, "stop_" + current["id"]))}
+              "stop": lambda: bool(current["id"]) and os.path.exists(os.path.join(d, "stop_" + current["id"])),
+              # Where a long loop reports how far it has got, for the caller
+              # that is already polling this directory for res_<id>.json.
+              "progress_path": lambda: (os.path.join(d, "prog_" + current["id"] + ".json")
+                                        if current["id"] else None)}
     info = os.path.join(d, "server.json")
     with open(info + ".tmp", "w", encoding="utf-8") as fh:
         json.dump({"pid": os.getpid(), "startedAt": int(time.time() * 1000)}, fh)
@@ -3386,6 +3431,11 @@ def cmd_serve(args):
                 out("[x] " + traceback.format_exc()[-1500:])
                 code = 1
             log, _SERVE["log"] = _SERVE["log"], None
+            # Before current["id"] is cleared, so the path is still computable.
+            try:
+                os.remove(os.path.join(d, f"prog_{rid}.json"))
+            except OSError:
+                pass
             current["id"] = None
             res = os.path.join(d, f"res_{rid}.json")
             with open(res + ".tmp", "w", encoding="utf-8") as fh:

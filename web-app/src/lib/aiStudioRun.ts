@@ -24,6 +24,13 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, unlink, stat, rename, readdir, open as fsOpen } from 'node:fs/promises';
 import path from 'node:path';
 import { aiStudioLiveFileName, parseAiStudioLiveSession, type AiStudioLiveSession } from './aiStudioLive';
+import { parseProgressLine } from './attachProgress';
+
+/**
+ * "The engine is 3 files into 27." Reported while a command runs, for the
+ * loading row; nothing durable depends on it, so a throw here is swallowed.
+ */
+export type EngineProgress = (p: { what: string; done: number; total: number }) => void;
 
 // ENGINE and STATE are two folders (2026-12-05, 津代).
 //
@@ -504,7 +511,7 @@ export async function acquireAiStudioBrowser(
  * lib/shellTool.ts carries the same note), so the tree is killed explicitly.
  */
 function spawnTool(
-  dataDir: string, argv: string[], signal?: AbortSignal,
+  dataDir: string, argv: string[], signal?: AbortSignal, onProgress?: EngineProgress,
 ): Promise<{ code: number | null; log: string[] }> {
   const log: string[] = [];
   return new Promise((resolve, reject) => {
@@ -515,7 +522,13 @@ function spawnTool(
       try { spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }); } catch { /* best effort */ }
     };
     signal?.addEventListener('abort', onAbort, { once: true });
-    child.stdout?.on('data', (b) => { for (const l of String(b).split('\n')) if (l.trim()) log.push(l.trimEnd()); });
+    child.stdout?.on('data', (b) => { for (const l of String(b).split('\n')) if (l.trim()) {
+      // `[progress] attach 3/27` goes to the caller's row, NOT into the log:
+      // 272 attachments would be 272 lines the route prints to its console.
+      const p = parseProgressLine(l);
+      if (p) { try { onProgress?.(p); } catch { /* a counter never fails a turn */ } continue; }
+      log.push(l.trimEnd());
+    } });
     child.stderr?.on('data', (b) => { for (const l of String(b).split('\n')) if (l.trim()) log.push(l.trimEnd()); });
     child.on('error', (e) => finish(() => reject(e)));
     child.on('close', (code) => {
@@ -614,14 +627,21 @@ let reqCounter = 0;
  * twice is worse than saying so.
  */
 export async function runEngine(
-  dataDir: string, argv: string[], signal?: AbortSignal,
+  dataDir: string, argv: string[], signal?: AbortSignal, onProgress?: EngineProgress,
 ): Promise<{ code: number | null; log: string[] }> {
   const srv = await aiStudioServer(dataDir);
-  if (!srv) return spawnTool(dataDir, argv, signal);
+  if (!srv) return spawnTool(dataDir, argv, signal, onProgress);
   const dir = serveDir(dataDir);
   const rid = `${Date.now()}_${process.pid}_${++reqCounter}`;
   const reqFile = path.join(dir, `req_${rid}.json`);
   const resFile = path.join(dir, `res_${rid}.json`);
+  // The server writes its counter here; this loop is already awake every 200 ms
+  // for the result, so reading it costs one stat per tick and needs no second
+  // channel. The engine's own stdout is NOT readable from here — it goes to
+  // server.log, which is why the one-shot path above reads lines and this one
+  // reads a file.
+  const progFile = path.join(dir, `prog_${rid}.json`);
+  let lastProgress = '';
   await writeFile(`${reqFile}.tmp`, JSON.stringify({ argv }), 'utf8');
   await rename(`${reqFile}.tmp`, reqFile);
   let stopSent = false;
@@ -634,6 +654,20 @@ export async function runEngine(
     if (signal?.aborted && !stopSent) {
       stopSent = true;
       try { await writeFile(path.join(dir, `stop_${rid}`), '', 'utf8'); } catch { /* fine */ }
+    }
+    if (onProgress) {
+      try {
+        const raw = await readFile(progFile, 'utf8');
+        // Only on change: the row would otherwise be re-sent five times a
+        // second for the whole minute one attachment can spend inside Drive.
+        if (raw !== lastProgress) {
+          lastProgress = raw;
+          const p = JSON.parse(raw);
+          if (p && Number.isFinite(p.done) && Number.isFinite(p.total)) {
+            onProgress({ what: String(p.what || 'attach'), done: Number(p.done), total: Number(p.total) });
+          }
+        }
+      } catch { /* not there yet, or half-written — the next tick re-reads it */ }
     }
     if (!pidAlive(srv.pid)) {
       // Gone. If it never picked the request up, nothing was sent and a fresh
@@ -884,6 +918,12 @@ export async function runAiStudioOnce(opts: {
    */
   keep?: boolean;
   signal?: AbortSignal;
+  /**
+   * How far the attachment stage has got. A message with hundreds of files
+   * spends minutes in there (トカゲくん, パイロット家, 2026-12-16) with nothing on
+   * screen but the bouncing dots.
+   */
+  onProgress?: EngineProgress;
 }): Promise<AiStudioRunOutcome & { kept?: boolean }> {
   const dir = workDir(opts.dataDir);
   await mkdir(dir, { recursive: true });
@@ -923,7 +963,7 @@ export async function runAiStudioOnce(opts: {
       '--timeout', String(timeoutSec),
       '--box-wait', String(boxWaitSec),
       ...(opts.keep ? ['--keep'] : []),
-    ], opts.signal);
+    ], opts.signal, opts.onProgress);
     const code = ran.code;
     log.push(...ran.log);
 

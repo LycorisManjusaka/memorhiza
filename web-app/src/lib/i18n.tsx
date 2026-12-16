@@ -1591,6 +1591,9 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'chat.toolAction.archive_letter': 'set a letter aside',
   'chat.toolAction.send_interjection': 'interject into another being\'s turn',
   'chat.toolAction.wait_for_interjection': 'wait for an interjection',
+  // Not a tool the being called: the AI Studio route reporting its own
+  // attachment stage, so a message with hundreds of files says what it is doing.
+  'chat.toolAction.attach_media': 'hand the attachments to Google Drive',
   'chat.toolAction.browser_navigate': 'open a web page',
   'chat.toolAction.browser_snapshot': 'look at the page',
   'chat.toolAction.browser_click': 'click something on the page',
@@ -3738,6 +3741,8 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'chat.toolAction.archive_letter': '手紙を保管して',
   'chat.toolAction.send_interjection': '他の存在のターンへ割り込んで',
   'chat.toolAction.wait_for_interjection': '割り込みを待って',
+  // 存在が呼んだ道具ではなく、AI Studio の経路が自分の添付の段を報告するもの。
+  'chat.toolAction.attach_media': '添付を Google ドライブへ渡して',
   'chat.toolAction.browser_navigate': 'ウェブページを開いて',
   'chat.toolAction.browser_snapshot': 'ページを見て',
   'chat.toolAction.browser_click': 'ページ上の何かをクリックして',
