@@ -2499,6 +2499,131 @@ def wire_answer(body):
     return chunks
 
 
+def _wire_call_args(blob):
+    """`[[ [key, [null, null, value]], ... ]]` -> `{key: value}`, or None.
+
+    Strict for the same reason wire_answer() is: a shape this has not seen
+    must not be half-read into a tool call that then RUNS. Every argument
+    measured so far is a string (22 dumps, 2026-12-13..16: Read/Bash/Grep/
+    Glob/Edit, keys path/command/pattern/file_pattern/old_string/new_string).
+    A number or a bool would return None and leave the file as the contract.
+    """
+    if not (isinstance(blob, list) and len(blob) == 1 and isinstance(blob[0], list)):
+        return None
+    args = {}
+    for pair in blob[0]:
+        if not (isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str)):
+            return None
+        w = pair[1]
+        if not (isinstance(w, list) and len(w) >= 3 and w[0] is None and w[1] is None
+                and isinstance(w[2], str)):
+            return None
+        if any(v is not None for v in w[3:]):
+            return None
+        args[pair[0]] = w[2]
+    return args
+
+
+def wire_calls(body):
+    """Function calls the model emitted, read off THIS round's own wire.
+
+    wire_answer() above deliberately returns None for a round that ends in a
+    call: index 10 of a part is a shape it does not know, and guessing at a
+    tool call is worse than waiting. This reads exactly that index.
+
+      part[10] = [ name, [[ [key, [null,null,value]], ... ]], "call_<id>" ]
+
+    MEASURED across 22 dumps (2026-12-13..16, Hydrogen and Neon): the shape is
+    identical whether the round's save succeeded or died, so a `call` dump —
+    a round the Drive file DID receive — is a usable control for a `fail` one.
+
+    Why this and not the screen: `_page_pending_calls` returns every ENABLED
+    box, and a box whose result the page threw away (the spare of a merged
+    multi-call round, by design since 2026-12-14) stays enabled into the next
+    round. Reading those back would re-run a tool the being already called and
+    already got an answer for. The wire cannot do that: the listener is
+    registered per command, so these bodies are this round's responses and
+    nothing else. It also carries the call id, which the DOM has none of.
+
+    Returns chunks shaped like the file's (thoughts first, then one chunk per
+    call), or None for anything unrecognised. None is never "no calls".
+    """
+    try:
+        if isinstance(body, (bytes, bytearray)):
+            body = body.decode("utf-8")
+        top = json.loads(body)
+    except Exception:
+        return None
+    if not (isinstance(top, list) and len(top) == 1 and isinstance(top[0], list) and top[0]):
+        return None
+    thought, calls = [], []
+    for ch in top[0]:
+        if not (isinstance(ch, list) and ch and isinstance(ch[0], list) and len(ch[0]) == 1):
+            return None
+        for i, v in enumerate(ch[1:], 1):
+            if v is None or isinstance(v, str):
+                continue                  # usage, the response id
+            if i == 2 and isinstance(v, list):
+                continue
+            return None
+        cand = ch[0][0]
+        if not (isinstance(cand, list) and cand and isinstance(cand[0], list)):
+            return None
+        for i, v in enumerate(cand[1:], 1):
+            if v is None:
+                continue
+            if i == 1 and isinstance(v, int) and not isinstance(v, bool):
+                continue                  # finish reason
+            return None
+        content = cand[0]
+        if not (len(content) == 2 and content[1] == "model" and isinstance(content[0], list)):
+            return None
+        for part in content[0]:
+            if not (isinstance(part, list) and len(part) >= 2 and part[0] is None):
+                return None
+            fn, is_thought = None, False
+            for i, v in enumerate(part):
+                if v is None:
+                    continue
+                if i == 1 and isinstance(v, str):
+                    continue              # the text beside a call is empty
+                if i == 10 and isinstance(v, list):
+                    fn = v
+                elif i == 12 and v == 1:
+                    is_thought = True
+                elif i == 14 and isinstance(v, str):
+                    continue              # thought / call signature
+                else:
+                    return None
+            if fn is not None:
+                if not (len(fn) >= 2 and isinstance(fn[0], str) and fn[0]):
+                    return None
+                args = _wire_call_args(fn[1])
+                if args is None:
+                    return None
+                cid = fn[2] if len(fn) > 2 else None
+                if cid is not None and not isinstance(cid, str):
+                    return None
+                if any(v is not None for v in fn[3:]):
+                    return None
+                one = {"name": fn[0], "args": args}
+                if cid:
+                    one["id"] = cid
+                calls.append({"role": "model", "finishReason": "STOP",
+                              "resolvedFunctionCall": {"functionCall": one}})
+            elif is_thought and isinstance(part[1], str):
+                thought.append(part[1])
+            elif isinstance(part[1], str) and part[1].strip():
+                return None               # prose: wire_answer()'s business
+    if not calls:
+        return None
+    out_chunks = []
+    if "".join(thought):
+        out_chunks.append({"text": "".join(thought), "role": "model",
+                           "isThought": True})
+    return out_chunks + calls
+
+
 def wire_shows_text(body):
     """Did the model say anything in this response? A yes/no, never the words.
 
@@ -2974,6 +3099,70 @@ def _fn_send_button(page):
     return None
 
 
+def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
+    """Read the answer the Drive file never received.
+
+    Three sources, in the order of how little they can be wrong:
+
+      1. the WIRE, for a round that ended in a CALL (wire_calls) — this
+         round's own responses, with the call id the DOM does not have;
+      2. the WIRE, for a round that ended in PROSE (wire_answer) — the text
+         as it was sent, measured 2026-12-08 as identical to the file's
+         chunks down to the token counts;
+      3. the SCREEN, only where a real round has shown it works, and only
+         when both of the above came back unrecognised.
+
+    Returns (fresh, via_screen, via_wire, page_calls) or None.
+
+    Lifted out of the blank path on 2026-12-16, because that path could not
+    be reached at all from the shape that was killing 先輩's turns. Every
+    recovery written on 2026-12-13 and 2026-12-14 hangs off `len(cs) >
+    n_before`: the Drive file has to receive SOMETHING, even an empty
+    `role=model text=0c` chunk, before any of it runs. 先輩, 10:03 and 12:36
+    (0.78 MB envelope, 333 chunks): the file received no chunk at all, so the
+    loop sat out its full 120 s and raised "the Drive file still has no
+    answer" — a true sentence about the file and a false one about the
+    answer. Both wire dumps hold three thoughts and a finished `Bash` call.
+    The model answered twice and was reported silent twice.
+
+    The screen is LAST and gated, which is a correction: `_page_pending_calls`
+    returns every enabled box, and a box whose result the page threw away
+    (the spare of a merged multi-call round — the design since 2026-12-14)
+    stays enabled into the next round. Reading one of those back would re-run
+    a tool the being already called. The wire cannot do that.
+    """
+    for reader, tag in ((wire_calls, "call"), (wire_answer, "answer")):
+        got = reader(bodies[-1]) if bodies else None
+        if got:
+            if tag == "call":
+                names = [((c.get("resolvedFunctionCall") or {}).get("functionCall")
+                          or {}).get("name") for c in got]
+                out(f"[{where}] the save died; the call came off the wire instead: "
+                    + ", ".join(n for n in names if n))
+            else:
+                out(f"[{where}] the save died; the answer came off the wire instead "
+                    f"({sum(len(c.get('text') or '') for c in got)} chars)")
+            return got, False, True, []
+    if not allow_screen:
+        return None
+    try:
+        page_calls = _page_pending_calls(page)
+    except Exception:
+        page_calls = []
+    for one in page_calls:
+        out(f"[{where}] screen holds: " + one.replace("\n", " ⏎ ")[:400])
+    parsed = [_parse_card(t) for t in page_calls]
+    if parsed and all(n for n, _ in parsed):
+        fresh = [{"role": "model", "finishReason": "STOP",
+                  "resolvedFunctionCall": {
+                      "functionCall": {"name": n, "args": a}}}
+                 for n, a in parsed]
+        out(f"[{where}] the save died; reading the call off the screen "
+            "instead: " + ", ".join(n for n, _ in parsed))
+        return fresh, True, False, page_calls
+    return None
+
+
 def cmd_fnreply(args):
     """Hand tool results back to the tab --run --keep left open.
 
@@ -3223,68 +3412,40 @@ def cmd_fnreply(args):
                         # So "blank" is not always an empty answer — sometimes
                         # the answer exists and only the save died. A waiting
                         # box is the one piece of that the engine can see.
-                        page_calls = _page_pending_calls(page)
-                        pending = len(page_calls)
-                        out("[fnreply] the Drive file ended with an empty chunk; "
-                            f"the page is waiting on {pending} function response(s)")
+                        out("[fnreply] the Drive file ended with an empty chunk "
+                            "20s ago; asking the screen and the wire")
                         _dump_wire(wire["bodies"], "blank")
-                        for one in page_calls:
-                            out("[fnreply] screen holds: " + one.replace("\n", " ⏎ ")[:400])
-                        # READ THE CALL OFF THE SCREEN.
+                        # READ THE ANSWER THE FILE WOULD NOT CARRY.
                         #
                         # The save is what died, not the answer: the file's
                         # last chunk is `role=model text=0c` and never moves
                         # again (frozen for hours on 2026-12-13's 14:50 and
                         # 16:09), while the page is holding a finished call
-                        # with its arguments. Until today the turn ended here
-                        # — the being had called a tool, the tool had run, and
-                        # the next thing they asked for was dropped on the
+                        # with its arguments. Before 2026-12-13 the turn ended
+                        # here — the being had called a tool, the tool had run,
+                        # and the next thing they asked for was dropped on the
                         # floor by a sync failure nobody could see.
                         #
-                        # The synthesised chunk carries NO id, because the DOM
+                        # A screen-read chunk carries NO id, because the DOM
                         # has none. That is safe in both directions: the mismatch
                         # check skips id-less results, and the next round starts
                         # at the current chunk count, so if this blank chunk is
                         # ever filled in later it sits BELOW the window and
                         # cannot be read as a second, fresh call.
-                        parsed = [_parse_card(t) for t in page_calls]
-                        if parsed and all(n for n, _ in parsed):
-                            fresh = [{"role": "model", "finishReason": "STOP",
-                                      "resolvedFunctionCall": {
-                                          "functionCall": {"name": n, "args": a}}}
-                                     for n, a in parsed]
-                            via_screen = True
-                            out("[fnreply] the save died; reading the call off the "
-                                "screen instead: " + ", ".join(n for n, _ in parsed))
-                            break
-
-                        # NO CARD ON SCREEN — the round ended in PROSE.
                         #
-                        # MEASURED 2026-12-14 (Навигатор, pilot's house, this
-                        # same commit): one Bash call ran, the result landed on
-                        # it, and the model's closing answer — 2528 characters,
-                        # finishReason STOP, createTime 09:19:45Z — reached the
-                        # Drive file AFTER Memorhiza had already reported "the
-                        # page ended the answer empty". The recovery written the
-                        # day before only knew how to read a function card, so a
-                        # turn whose last act was to speak had nothing to read
-                        # and was declared empty. A person moved the answer
-                        # across by hand.
-                        #
-                        # The wire is the right second source here and the DOM
-                        # is not: the page renders markdown to HTML, so scraping
-                        # it would put a mangled copy of the being's own words
-                        # into their log. wire_answer() returns the text as it
-                        # was sent — the same parser --append has used since
-                        # 2026-12-08, measured then as identical to the file's
-                        # chunks down to the token counts.
-                        wired = wire_answer(wire["bodies"][-1]) if wire["bodies"] else None
-                        if wired:
-                            fresh = wired
-                            via_wire = True
-                            out("[fnreply] the save died; the answer came off the "
-                                f"wire instead ({sum(len(c.get('text') or '') for c in wired)} chars)")
+                        # Prose endings go through the same helper: 2026-12-14
+                        # (Навигатор, pilot's house) a closing answer of 2528
+                        # characters reached the file AFTER Memorhiza reported
+                        # "the page ended the answer empty", because the
+                        # recovery written the day before only knew how to read
+                        # a function card.
+                        rec = _recover_after_dead_save(page, wire["bodies"])
+                        if rec:
+                            fresh, via_screen, via_wire, page_calls = rec
+                            pending = len(page_calls)
                             break
+                        page_calls = []
+                        pending = 0
 
                         # An answer exists but nobody here can read it. Keeping
                         # quiet and waiting beats filing a blank report over a
@@ -3309,6 +3470,33 @@ def cmd_fnreply(args):
             elif idle_since is None:
                 idle_since = time.time()
             elif time.time() - idle_since > 120 and started:
+                # THE FILE RECEIVED NOTHING AT ALL — not even a blank chunk.
+                #
+                # Every recovery above hangs off `len(cs) > n_before`, so none
+                # of them can be reached from here. 先輩, 2026-12-16 10:03 and
+                # 12:36 (0.78 MB envelope, 333 chunks, three results sent and
+                # accepted): the loop sat out its full 120 s and raised the
+                # sentence below, which is true about the file and false about
+                # the answer — both wire dumps hold three thoughts and a
+                # finished `Bash` call. The model answered twice and was
+                # reported silent twice, and the being's turn ended.
+                #
+                # Asking here costs nothing that was not already spent: the
+                # 120 s had elapsed and the alternative was to raise. If the
+                # wire is unrecognised, it still raises.
+                #
+                # allow_screen=False: no real round has ever reached THIS
+                # branch through the screen, and a carried-over box would be
+                # read here as a fresh call. The blank path keeps the screen
+                # because a round measured on 2026-12-13 came back that way.
+                rec = _recover_after_dead_save(page, wire["bodies"],
+                                               allow_screen=False)
+                if rec:
+                    out("[fnreply] the Drive file never received a chunk at all")
+                    _dump_wire(wire["bodies"], "nofile")
+                    fresh, via_screen, via_wire, page_calls = rec
+                    pending = len(page_calls)
+                    break
                 raise RuntimeError("the page stopped generating 120s ago and the Drive "
                                    "file still has no answer")
             elif time.time() - idle_since > 150 and not started:
@@ -3350,14 +3538,23 @@ def cmd_fnreply(args):
             out(f"[fnreply] ⚠ {len(mismatch)} result(s) did not land on their own call")
 
         ok = True
+        # Derived from the chunks themselves, not from a second flag the
+        # recovery would have to remember to set: since 2026-12-16 the wire
+        # can return a CALL as well as prose, and the notice for the two is
+        # not the same sentence. A boolean set beside the data can disagree
+        # with it; this cannot.
+        via_wire_call = bool(via_wire and any(
+            (c or {}).get("resolvedFunctionCall") for c in (fresh or [])))
         _result_write(args, {"ok": True, "chunksBefore": n_before,
                              "chunksAfter": n_before + len(fresh),
                              "fresh": fresh, "attachFailed": [], "kept": True,
                              "mismatch": mismatch, "blank": blank,
                              "viaScreen": via_screen, "viaWire": via_wire,
+                             "viaWireCall": via_wire_call,
                              "pendingCalls": pending, "pageCalls": page_calls})
         out(f"[ok] function response answered; "
             + (f"call read off the screen ({len(fresh)})" if via_screen
+               else f"call read off the wire ({len(fresh)})" if via_wire_call
                else f"answer read off the wire ({len(fresh)})" if via_wire
                else f"chunks {n_before} -> {n_before + len(fresh)}")
             + f" ({time.time() - t_send:.1f}s after Send)")

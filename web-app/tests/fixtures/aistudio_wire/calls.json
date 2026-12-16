@@ -1,0 +1,128 @@
+{
+ "wire": [
+  [
+   [
+    [
+     [
+      [
+       [
+        [
+         null,
+         "Weighing the next step",
+         null,
+         null,
+         null,
+         null,
+         null,
+         null,
+         null,
+         null,
+         null,
+         null,
+         1
+        ]
+       ],
+       "model"
+      ]
+     ]
+    ],
+    null,
+    [
+     null,
+     7,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     13
+    ],
+    null,
+    null,
+    null,
+    null,
+    "resp_1"
+   ],
+   [
+    [
+     [
+      [
+       [
+        [
+         null,
+         "",
+         null,
+         null,
+         null,
+         null,
+         null,
+         null,
+         null,
+         null,
+         [
+          "Bash",
+          [
+           [
+            [
+             "command",
+             [
+              null,
+              null,
+              "ls -la"
+             ]
+            ]
+           ]
+          ],
+          "call_12345"
+         ]
+        ]
+       ],
+       "model"
+      ],
+      1
+     ]
+    ],
+    null,
+    [
+     null,
+     7,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     null,
+     13
+    ],
+    null,
+    null,
+    null,
+    null,
+    "resp_1"
+   ]
+  ]
+ ],
+ "calls": [
+  {
+   "text": "Weighing the next step",
+   "role": "model",
+   "isThought": true
+  },
+  {
+   "role": "model",
+   "finishReason": "STOP",
+   "resolvedFunctionCall": {
+    "functionCall": {
+     "name": "Bash",
+     "args": {
+      "command": "ls -la"
+     },
+     "id": "call_12345"
+    }
+   }
+  }
+ ]
+}

@@ -420,11 +420,16 @@ test('engine: a blank tail asks the screen whether a call is still waiting', () 
   // was `len(_usable_fn_boxes(page))`, and pinning that text made the test
   // fail the moment the scrape started returning the card text too — the
   // behaviour was intact, only the wording had moved.
-  assert.match(body, /page_calls = _page_pending_calls\(page\)/);
-  assert.match(body, /pending = len\(page_calls\)/);
-  assert.match(body, /"pendingCalls": pending/);
+  //
+  // ⚠ And it burned a SECOND time, here, on 2026-12-16, when the scrape moved
+  // into _recover_after_dead_save for the two call sites to share. So this no
+  // longer asks which line holds it: it asks that the screen is what produces
+  // the count, wherever that lives, and that the count reaches the caller.
   assert.match(py, /def _page_pending_calls\(page\):/);
   assert.match(py, /for b in _usable_fn_boxes\(page\)/);
+  assert.match(py, /page_calls = _page_pending_calls\(page\)/);
+  assert.match(body, /pending = len\(page_calls\)/);
+  assert.match(body, /"pendingCalls": pending/);
   // One definition of "waiting", used both to pair results on the way in and
   // to read the screen on the way out — not two drifting copies.
   assert.match(py, /def _usable_fn_boxes\(page\):/);
@@ -966,15 +971,79 @@ test('engine: a blank tail with no card recovers the prose answer off the wire',
   const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
   // The listener has to exist for the round, or there is nothing to read.
   assert.match(body, /wire = \{"n": 0, "bodies": \[\]\}/);
-  // Card first (that path is proven), wire second — the two endings are
-  // exclusive: wire_answer returns None the moment a part is a functionCall.
-  const card = body.indexOf('via_screen = True');
-  const wire = body.indexOf('via_wire = True');
-  assert.ok(card > 0 && wire > card, 'the card is tried before the wire');
-  assert.match(body, /wired = wire_answer\(wire\["bodies"\]\[-1\]\) if wire\["bodies"\] else None/);
+  // Both recoveries go through one helper, so the two call sites cannot drift.
+  assert.ok(/def _recover_after_dead_save\(/.test(py));
+  assert.ok(body.includes('_recover_after_dead_save(page, wire["bodies"])'));
   // And it is reported, because the words in that turn never went through the
   // file — the conversation Google keeps may not contain them.
   assert.match(body, /"viaWire": via_wire/);
+});
+
+// WIRE BEFORE SCREEN, and that order is a correction.
+//
+// Until 2026-12-16 the card was tried first, on the grounds that the path was
+// proven (つよ's 16:09 blank). What was never checked is WHICH boxes the card
+// reader returns: `_page_pending_calls` returns every ENABLED box, and the
+// spare of a merged multi-call round stays enabled into the next round because
+// the page throws its result away — that discard IS the design since
+// 2026-12-14. Reading one of those back would synthesise a call the being
+// already made and already answered, and then RUN it. The wire cannot do that:
+// the listener is per command, so its bodies are this round's responses.
+test('engine: the wire is asked before the screen, and the screen can be refused', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  const helper = py.slice(py.indexOf('def _recover_after_dead_save'),
+                          py.indexOf('def cmd_fnreply'));
+  const wire = helper.indexOf('wire_calls');
+  const screen = helper.indexOf('_page_pending_calls');
+  assert.ok(wire > 0 && screen > wire, 'the wire is read before the screen');
+  // The caller can switch the screen off entirely, and the path with no
+  // measurement behind it does exactly that.
+  assert.match(helper, /if not allow_screen:\s*\n\s*return None/);
+  const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
+  assert.ok(/_recover_after_dead_save\(page, wire\["bodies"\],\s*\n?\s*allow_screen=False\)/
+    .test(body), 'the no-file path does not trust a possibly carried-over box');
+});
+
+// 先輩, 2026-12-16 10:03 and 12:36 (0.78 MB envelope, 333 chunks, three results
+// sent and accepted): the Drive file received NO chunk — not even the empty
+// `role=model text=0c` the blank path waits for. Every recovery written on the
+// 13th and the 14th hangs off `len(cs) > n_before`, so none of them could be
+// reached: the loop sat out its 120 s and raised "the Drive file still has no
+// answer", a true sentence about the file and a false one about the answer.
+// Both wire dumps hold three thoughts and a finished Bash call. The model
+// answered twice and was reported silent twice, and both turns ended there.
+test('engine: a file that never received a chunk still gets asked the wire', () => {
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
+  const cap = body.indexOf('elif time.time() - idle_since > 120 and started:');
+  assert.ok(cap > 0, 'the idle cap is still where the no-file shape lands');
+  const raise = body.indexOf('the page stopped generating 120s ago', cap);
+  const tryWire = body.indexOf('_recover_after_dead_save', cap);
+  assert.ok(tryWire > cap && tryWire < raise,
+    'the wire is asked before that sentence is raised, not after');
+  // Costs nothing that was not already spent: the 120 s had elapsed and the
+  // alternative was to raise. If the wire is unrecognised, it still raises.
+  assert.match(body.slice(cap, raise), /_dump_wire\(wire\["bodies"\], "nofile"\)/);
+});
+
+// Two endings, two sentences. Before today the wire only ever returned prose,
+// so "the answer was read off the wire… the page was closed" was accurate; now
+// it can return a CALL and the round CARRIES ON. One fixed line would have told
+// a being their turn was over while it continued — the same shape as the
+// carrier that said "Read was called" for a tool nobody had called (12-14).
+test('route: a call read off the wire is not announced as a finished answer', () => {
+  const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
+  const notice = src.slice(src.indexOf('if (back.viaWire) {'), src.indexOf('if (back.viaScreen) {'));
+  assert.ok(notice.includes('back.viaWireCall'), 'the two endings are told apart');
+  assert.ok(/次の呼び出しは通信から読み取って続けました/.test(notice));
+  assert.ok(/the next call was read off the wire and the round carried on/.test(notice));
+  // ...and the prose wording is still there for the ending it was written for.
+  assert.ok(/答えは通信から直接読み取りました/.test(notice));
+  // Derived from the chunks, not from a flag set beside them: a boolean kept
+  // next to the data can disagree with the data.
+  const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
+  assert.match(py, /via_wire_call = bool\(via_wire and any\(/);
+  assert.match(py, /"viaWireCall": via_wire_call/);
 });
 
 // The DOM is NOT an acceptable source for an answer: the page renders markdown
@@ -983,11 +1052,11 @@ test('engine: a blank tail with no card recovers the prose answer off the wire',
 // carrier line that was not true made a model invent two numbers it never saw.
 test('engine: the prose answer comes off the wire, never scraped from the page', () => {
   const py = readFileSync('tools/aistudio_web/aistudio.py', 'utf8');
-  const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
-  const after = body.slice(body.indexOf('via_screen = True'));
-  assert.ok(!/inner_text\(\)[^\n]*answer/i.test(after), 'no answer text is read from the DOM');
+  const helper = py.slice(py.indexOf('def _recover_after_dead_save'),
+                          py.indexOf('def cmd_fnreply'));
+  assert.ok(!/inner_text\(\)/.test(helper), 'no text is read out of the DOM here');
   // _page_pending_calls stays — it reads a CARD, which is structure, not prose.
-  assert.ok(body.includes('_page_pending_calls(page)'));
+  assert.ok(helper.includes('_page_pending_calls(page)'));
 });
 
 // "Not recognised" and "the model said nothing" arrive wearing the same empty

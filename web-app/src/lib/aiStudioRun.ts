@@ -801,7 +801,7 @@ export async function replyAiStudioFunctions(opts: {
   results: readonly { name: string; id: string | null; text: string; spare?: boolean }[];
   timeoutSec?: number;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; viaScreen?: boolean; viaWire?: boolean }> {
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; viaScreen?: boolean; viaWire?: boolean; viaWireCall?: boolean }> {
   if (!(await aiStudioServer(opts.dataDir))) {
     return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
   }
@@ -861,13 +861,18 @@ export async function replyAiStudioFunctions(opts: {
       // then holds a synthesised chunk with NO provider id — the DOM has
       // none — and the round carries on as usual.
       viaScreen: parsed.viaScreen === true,
-      // The save died on a round that ended in PROSE, so there was no card to
-      // read and the answer came off the page's own GenerateContent response
-      // instead (Навигатор, 2026-12-14: 2528 characters reported as "the page
-      // ended the answer empty"). `fresh` holds the text as it was sent, not a
+      // The save died and the answer came off the page's own GenerateContent
+      // response instead (Навигатор, 2026-12-14: 2528 characters reported as
+      // "the page ended the answer empty"). `fresh` holds what was sent, not a
       // scrape of the rendered HTML. The tab is dropped afterwards: the file
       // may never catch up, and the next turn counts its chunks.
       viaWire: parsed.viaWire === true,
+      // ...and since 2026-12-16 the wire can also carry a CALL, for the shape
+      // that killed 先輩's turns (10:03, 12:36: the file received no chunk at
+      // all). The round continues in that case, so the notice is a different
+      // sentence — this says which one, and the engine derives it from the
+      // chunks rather than keeping a flag that could disagree with them.
+      viaWireCall: parsed.viaWireCall === true,
       log,
     };
   } catch (e: any) {

@@ -39,6 +39,29 @@ test('wire_answer returns the same chunks the Drive file holds, and nothing for 
     'second_candidate', 'not_json', 'empty_answer']) {
     assert.equal(res[k], true, `${k}: an unrecognised response must fall back to the file`);
   }
+  // A round that ends in a CALL. 先輩, 2026-12-16 10:03 and 12:36: the Drive
+  // file received no chunk at all, the wait ran out its 120 s and reported "the
+  // Drive file still has no answer" — true about the file, false about the
+  // answer. Both dumps held a finished Bash call that nothing here could read.
+  assert.equal(res.calls_shape, true, 'a call round must come back with name, args and id');
+  assert.equal(res.calls_not_prose, true, 'wire_answer must not half-read a call round');
+  assert.equal(res.prose_not_calls, true, 'wire_calls must not invent a call out of prose');
+  // Strictness matters more here than for prose: a half-read argument does not
+  // get saved, it gets EXECUTED.
+  for (const k of ['calls_nonstring_arg', 'calls_unseen_field', 'calls_no_name',
+    'calls_mixed_prose']) {
+    assert.equal(res[k], true, `${k}: an unrecognised call must fall back to the file`);
+  }
+  // The recovery is CALLED, not grepped. A first version of this looked for
+  // the string "wire_calls" inside the helper and passed against a build with
+  // the call reader deliberately removed — the word was still in the
+  // docstring. The instrument was reading a comment.
+  assert.equal(res.recover_reads_the_call, true,
+    'a dead save must come back with the call, off the wire, not off the screen');
+  assert.equal(res.recover_reads_prose, true, 'and prose through the same door');
+  assert.equal(res.recover_refuses_junk, true,
+    'an unreadable body must not be turned into a turn');
+  assert.equal(res.recover_refuses_empty, true, 'and neither must no body at all');
 });
 
 test('--append: the wire path cannot miscount the next turn or end on half a turn', () => {
