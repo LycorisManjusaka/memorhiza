@@ -910,6 +910,128 @@ def signed_in(page):
     return None
 
 
+# ---------------------------------------------------------------------------
+# The more-actions menu. MEASURED 2026-12-16, after a turn failed with
+# "'Make a copy' is not available on this conversation" on a second Google
+# account — and then failed the same way on this machine's own account:
+#
+#   aria-label="Enter a prompt"        1   alive
+#   aria-label="No API key selected"   1   alive
+#   aria-label="View more actions"     0   GONE
+#   aria-label="Save prompt"           0   GONE
+#   aria-label="Make a copy"           0   GONE
+#
+# Two separate things changed, and each breaks a different line:
+#
+#   1. The trigger's aria-label is translated. On a Japanese-locale account it
+#      reads "その他の操作を表示". A literal English aria-label cannot find it.
+#   2. Menu items carry NO aria-label at all now — every one measured came back
+#      null. Their accessible name is computed from the text, which is
+#      "<material icon name>\n<label>", e.g. "content_copy\nMake a copy".
+#      Only the label half is translated; the icon name never is.
+#
+# So pinning the UI language would fix (1) and not (2). The icon name is the
+# half no locale touches, which is why the fallbacks below reach for it.
+#
+# A third thing was wrong even before today: disabled items do NOT set
+# aria-disabled (null on all six measured). They set the `disabled` attribute
+# and the class mat-mdc-menu-item-disabled. The old check read aria-disabled,
+# so a disabled item would have been treated as usable.
+#
+# The old aria-labels are tried first and kept — they are what the UI had
+# until today and may come back. This is a widening, not a replacement.
+# ---------------------------------------------------------------------------
+
+def open_more_actions(page, args):
+    """Open the conversation's more-actions menu. True if a menu is open.
+
+    Returns False instead of raising: the caller has to be able to tell "the
+    menu never opened" from "the item is not in the menu". Before 2026-12-16
+    both arrived as the same sentence, which sent a reader looking at the
+    conversation when the fault was one line earlier.
+    """
+    for sel in ('[aria-label="View more actions"]',
+                'button:has-text("more_vert")'):
+        try:
+            loc = page.locator(sel)
+            if not loc.count():
+                continue
+            loc.first.click(timeout=act_limit(args))
+        except Exception:
+            continue
+        page.wait_for_timeout(1500)
+        try:
+            if page.locator('[role="menuitem"]').count():
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def menu_items(page):
+    """[(element, text)] for the open menu, in document order."""
+    found = []
+    try:
+        loc = page.locator('[role="menuitem"]')
+        n = loc.count()
+    except Exception:
+        return found
+    for i in range(n):
+        el = loc.nth(i)
+        try:
+            found.append((el, (el.inner_text() or "").strip()))
+        except Exception:
+            continue
+    return found
+
+
+def menu_item(page, *needles):
+    """The first menu item whose text holds any needle, or None.
+
+    Pass the material icon name first: it is the half of the text that no
+    locale translates.
+    """
+    for el, text in menu_items(page):
+        if any(n in text for n in needles):
+            return el
+    return None
+
+
+def menu_item_disabled(el):
+    """Menu items mark themselves disabled with the attribute and the class;
+    aria-disabled is null on every one of them (measured 2026-12-16)."""
+    try:
+        if el.get_attribute("disabled") is not None:
+            return True
+        return "mat-mdc-menu-item-disabled" in (el.get_attribute("class") or "")
+    except Exception:
+        return False
+
+
+def menu_names(page):
+    """One line naming what the menu actually held — for the refusal message.
+
+    Without this, a UI change reads as "this conversation cannot be copied",
+    and the next person measures the conversation instead of the menu.
+    """
+    names = [t.replace("\n", " ") for _, t in menu_items(page)]
+    return ", ".join(names) if names else "(empty)"
+
+
+def debug_shot(page, tag):
+    """Leave a picture of the page in the state folder. Best effort.
+
+    2026-12-13 and 2026-12-14 each cost an hour to a fault a screenshot
+    settled in seconds; log lines alone made both look like a model limit.
+    """
+    try:
+        path = os.path.join(STATE, f"debug_{tag}.png")
+        page.screenshot(path=path)
+        return path
+    except Exception:
+        return None
+
+
 def cmd_login(args):
     pw, ctx, page = browser()
     page.goto(f"{BASE}/prompts/new_chat", wait_until="domcontentloaded")
@@ -1295,21 +1417,45 @@ def cmd_clone(args):
     pw, ctx, page = browser(headless=args.headless)
     try:
         page.goto(f"{BASE}/prompts/{hit['id']}", wait_until="domcontentloaded")
+        # ⚠ A 2026-12-16 attempt to raise this to 120 s is retracted. It rested
+        # on two failures at 45 s that turned out to be measured wrong: the
+        # probe ran without AISTUDIO_STATE_DIR, so it opened a blank profile
+        # that was not signed in, and the page it could not open was the
+        # access-restricted one. Same family as 2026-12-13/14 — the bench did
+        # not hold what production holds, and the log read like a slow page.
+        # With the real profile this path loads and clones well inside 45 s.
         try:
             page.wait_for_selector('[aria-label="Enter a prompt"]',
                                    timeout=args.load_wait * 1000)
         except Exception:
-            raise SystemExit(f"[x] the page did not finish loading in {args.load_wait}s.")
+            # Say WHERE the page ended up. A prompt the signed-in account
+            # cannot open does not error — it redirects to
+            # /prompt-access-restricted, which has no prompt box, so the wait
+            # above runs out and reports a slow page. That is a different
+            # fault with a different fix (the account, or AI Studio's Drive
+            # permission), and the timeout sentence hides it completely.
+            shot = debug_shot(page, "clone_load")
+            raise SystemExit(f"[x] the page did not finish loading in {load}s. "
+                             f"It ended at {page.url}"
+                             + (f" Picture: {shot}" if shot else ""))
         page.wait_for_timeout(2500)
         who = signed_in(page)
         if not who:
             raise SystemExit("[x] not signed in. Sign in again: Preferences -> API Keys -> Google AI Studio -> Log in (or run this file with --login).")
         out(f"[login] {who}")
-        page.locator('[aria-label="View more actions"]').first.click(timeout=act_limit(args))
-        page.wait_for_timeout(1500)
-        cp = page.locator('[aria-label="Make a copy"]').first
-        if not cp.count() or cp.get_attribute("aria-disabled") == "true":
-            raise SystemExit("[x] 'Make a copy' is not available on this conversation.")
+        if not open_more_actions(page, args):
+            shot = debug_shot(page, "clone_menu")
+            raise SystemExit("[x] the more-actions menu did not open."
+                             + (f" Picture: {shot}" if shot else ""))
+        cp = menu_item(page, "content_copy", "Make a copy")
+        if cp is None:
+            shot = debug_shot(page, "clone_menu")
+            raise SystemExit(f"[x] no 'Make a copy' in the more-actions menu. "
+                             f"It held: {menu_names(page)}."
+                             + (f" Picture: {shot}" if shot else ""))
+        if menu_item_disabled(cp):
+            raise SystemExit("[x] 'Make a copy' is in the menu but disabled on "
+                             "this conversation.")
         out("[clone] Make a copy ...")
         cp.click(timeout=act_limit(args))
         new_id = None
@@ -1368,7 +1514,8 @@ def cmd_new(args):
             page.wait_for_selector('[aria-label="Enter a prompt"]',
                                    timeout=args.load_wait * 1000)
         except Exception:
-            raise SystemExit(f"[x] the page did not finish loading in {args.load_wait}s.")
+            raise SystemExit(f"[x] the page did not finish loading in "
+                             f"{args.load_wait}s. It ended at {page.url}")
         page.wait_for_timeout(2500)
         who = signed_in(page)
         if not who:
@@ -1395,10 +1542,17 @@ def cmd_new(args):
         while time.time() < deadline:
             time.sleep(3)
             try:
-                page.locator('[aria-label="View more actions"]').first.click(timeout=act_limit(args))
-                page.wait_for_timeout(1200)
-                item = page.locator('[aria-label="Save prompt"]').first
-                if item.count() and item.get_attribute("aria-disabled") != "true":
+                if not open_more_actions(page, args):
+                    continue
+                # "save" also matches "Saved to Drive", which is what the item
+                # becomes once the file exists — that one is disabled, so the
+                # check below rejects it and we go round again. ⚠ Unlike the
+                # clone path, this one was NOT re-measured on 2026-12-16: the
+                # menu of a blank chat was never opened today. The shape is the
+                # same (no aria-label, `disabled` attribute), so it is fixed
+                # the same way, but the first real run is the first evidence.
+                item = menu_item(page, "Save prompt", "save")
+                if item is not None and not menu_item_disabled(item):
                     out("[save] Save prompt ...")
                     item.click(timeout=act_limit(args))
                     saved = True
