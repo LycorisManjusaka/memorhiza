@@ -329,7 +329,14 @@ const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenera
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: userName, style: newStyle || null }),
       });
-    } catch { /* the 30s poll will reconcile if this fails */ }
+    } catch { /* ⚠ RETRACTED 2026-12-16: this used to say "the 30s poll will
+                 reconcile if this fails". There is no 30s poll — it was
+                 removed on 2026-11-20 (see the 'storage' listener above), so
+                 nothing reconciles. Same as handleCharaSelect: this browser's
+                 own state is already written to localStorage, so the screen
+                 and the next message are right; only the shared mirror missed
+                 it, which means the voice changer keeps speaking the previous
+                 style until the next successful pick. */ }
   };
 
   const [isDragging, setIsDragging] = useState(false);

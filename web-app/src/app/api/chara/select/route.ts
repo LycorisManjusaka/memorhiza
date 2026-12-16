@@ -21,9 +21,23 @@ export const dynamic = 'force-dynamic';
  * An identity with no voice at all is selectable — that is the point of the
  * voice being optional. It simply won't be spoken.
  *
- * This is the ONLY writer of the selection. The voice changer re-reads the same
- * file on every utterance, so a pick made in any conversation window takes
- * effect everywhere at once, including in the spoken voice.
+ * This is the ONLY writer of the selection, and it is only ever called by a
+ * HUMAN ACT: the speaker dropdown or the style dropdown in InputArea. Opening a
+ * window does not reach here — bootstrap only GETs /api/chara/current, and only
+ * when that browser's localStorage is empty. So the mirror moves when somebody
+ * picks, and then stays where the last picker left it until somebody picks
+ * again. Nothing puts it back.
+ *
+ * ⚠ RETRACTED 2026-12-16. This used to end: "so a pick made in any conversation
+ * window takes effect everywhere at once, including in the spoken voice." Half
+ * of that died on 2026-11-20 — the voice changer and the VRChat/Live pipeline
+ * do read this file on every utterance, so the SPOKEN half is still true, but
+ * other browsers' DISPLAY is deliberately no longer affected (they answer from
+ * their own localStorage; see lib/browserIdentity.ts).
+ *
+ * ⚠ Note for anyone chasing "why does the mirror say someone else": a STYLE
+ * pick writes the name too (handleStyleSelect sends `name: userName`), so the
+ * mirror can move without anyone touching the speaker dropdown.
  */
 export async function POST(req: Request) {
   try {
