@@ -5,6 +5,7 @@ import { Plus, Trash2, Lock } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { fetchJsonSafe } from '@/lib/fetchJson';
 import IdentityVoicePicker, { IdentityVoiceValue } from './IdentityVoicePicker';
+import IdentityQuirksPanel from './IdentityQuirksPanel';
 import {
   type SpeakerCatalogs, emptyCatalogs, normalizeCatalogs, catalogFor, ttsEngineByNum,
 } from '@/lib/ttsEngineCatalog';
@@ -262,6 +263,15 @@ export default function UserIdentityEditor() {
                 starting={starting}
                 startMsg={startMsg}
               />
+              {/* Keyed by the identity NAME, so the panel only appears once the
+                  identity has one. A quirk saved under "" would be unreachable
+                  from the voice changer, which looks the key up by name. */}
+              {rule.name.trim() && (
+                <IdentityQuirksPanel
+                  name={rule.name.trim()}
+                  allNames={rules.map(r => r.name.trim()).filter(Boolean)}
+                />
+              )}
             </div>
           );
         })}

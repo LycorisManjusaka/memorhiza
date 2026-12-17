@@ -416,6 +416,26 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'useridentity.err.duplicate': 'Duplicate identity name: "{name}"',
   'useridentity.err.saveFailed': 'Save failed.',
 
+  // ── Preferences → User Identity → speech quirks ──────────────────────────
+  'quirks.toggle': 'Speech quirks',
+  'quirks.intro':
+    'Rewrites applied to this identity\'s recognised speech just before synthesis — manner of speaking, not voice. Left is a regular expression (Python\'s re), right is the replacement. Stored in local_data/voicechanger/quirks.json under this identity\'s NAME, so it survives changing the voice or the engine.',
+  'quirks.loading': 'Loading…',
+  'quirks.empty': 'Nothing set yet.',
+  'quirks.patternPh': 'find (regex)',
+  'quirks.replPh': 'replace with',
+  'quirks.add': 'Add row',
+  'quirks.save': 'Save',
+  'quirks.remove': 'Remove this row',
+  'quirks.saved': 'Saved.',
+  'quirks.err.saveFailed': 'Save failed.',
+  'quirks.restart':
+    'Note: the voice changer reads this file once at startup. Restart it for a change to take effect.',
+  'quirks.warn':
+    "Your browser could not compile this pattern ({reason}). The engine is Python's re, which may accept it — saving is not blocked.",
+  'quirks.unshown':
+    'This file holds {n} key(s) that cannot be shown here: {keys}. They are the older forms (engine_index) or belong to a renamed/deleted identity. Nothing was removed — open the file directly if you need them.',
+
   // ── Preferences → Other ──────────────────────────────────────────────────
   'settings.other.heading': 'Other',
   'settings.removeTimestamps.label': 'Remove timestamps from new AI messages',
@@ -2637,6 +2657,26 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'useridentity.err.emptyName': 'すべての識別に名前が必要です。',
   'useridentity.err.duplicate': '識別名が重複しています：「{name}」',
   'useridentity.err.saveFailed': '保存に失敗しました。',
+
+  // ── Preferences → User Identity → speech quirks ──────────────────────────
+  'quirks.toggle': '言い回し',
+  'quirks.intro':
+    'この識別で話すとき、合成の直前に本文を書き換えます。「私」→「あたし」のような、声ではなく口調の調整です。左が正規表現（Python の re）、右が置換後の文字列。保存先は local_data/voicechanger/quirks.json で、キーはこの識別の名前です — 声やエンジンを変えても残ります。',
+  'quirks.loading': '読み込み中…',
+  'quirks.empty': 'まだ何も登録されていません。',
+  'quirks.patternPh': '探す（正規表現）',
+  'quirks.replPh': '置き換える',
+  'quirks.add': '行を追加',
+  'quirks.save': '保存',
+  'quirks.remove': 'この行を削除',
+  'quirks.saved': '保存しました。',
+  'quirks.err.saveFailed': '保存に失敗しました。',
+  'quirks.restart':
+    '※ ボイスチェンジャーは起動時にこのファイルを一度だけ読みます。変更を反映するには再起動してください。',
+  'quirks.warn':
+    'この正規表現はブラウザでは解釈できませんでした（{reason}）。実際に使うのは Python の re なので、そちらでは有効かもしれません — 保存は妨げません。',
+  'quirks.unshown':
+    'このファイルには、ここに表示できないキーが {n} 件あります：{keys}。古い形式（engine_番号 など）か、削除・改名された識別のものです。消していないので、必要ならファイルを直接開いてください。',
 
   // ── Preferences → Other ──────────────────────────────────────────────────
   'settings.other.heading': 'その他',

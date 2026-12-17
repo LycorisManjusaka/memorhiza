@@ -149,18 +149,40 @@ if (-not (Test-Path $dataDir)) {
 }
 if (Test-Path $defaultsDataDir) {
   # Seed only files that don't already exist -- never overwrite a real local_data.
+  #
+  # Per FILE, recursively -- not per top-level entry. Until 2026-12-17 the loop
+  # walked only the top level and copied whole directories: once local_data/X/
+  # existed for ANY reason, nothing inside defaults/local_data/X/ could ever be
+  # delivered, and $copied simply did not increase. A default placed one level
+  # down would be silently withheld from every machine that had the folder --
+  # the kind of silent truncation that reads as "nothing to seed" when the real
+  # answer is "seven files were skipped".
   $copied = 0
-  Get-ChildItem $defaultsDataDir | ForEach-Object {
-    $target = Join-Path $dataDir $_.Name
-    if (-not (Test-Path $target)) {
-      Copy-Item -Path $_.FullName -Destination $dataDir -Recurse
-      $copied++
+  $skipped = 0
+  $defaultsPrefix = (Resolve-Path $defaultsDataDir).Path.TrimEnd('\', '/')
+  Get-ChildItem $defaultsDataDir -Recurse -File | ForEach-Object {
+    $rel = $_.FullName.Substring($defaultsPrefix.Length).TrimStart('\', '/')
+    $target = Join-Path $dataDir $rel
+    if (Test-Path $target) {
+      $skipped++
+      return
     }
+    $targetDir = Split-Path $target -Parent
+    if (-not (Test-Path $targetDir)) {
+      New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+    }
+    Copy-Item -Path $_.FullName -Destination $target
+    $copied++
   }
   if ($copied -gt 0) {
     Write-Host "  Seeded $copied file(s) from defaults (existing local_data files were left untouched)."
   } else {
     Write-Host "  local_data already present -- nothing seeded (existing files untouched)."
+  }
+  # Say what was withheld. A silent skip count is how "I seeded everything"
+  # becomes indistinguishable from "I seeded nothing because it all existed".
+  if ($skipped -gt 0) {
+    Write-Host "  $skipped default file(s) already existed and were left as they are."
   }
 } else {
   Write-Host "  No defaults/local_data found in the repo -- local_data left empty. Memorhiza creates" -ForegroundColor Yellow

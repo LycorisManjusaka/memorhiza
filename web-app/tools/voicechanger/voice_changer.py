@@ -76,8 +76,13 @@ class QuirksManager:
 
     The legacy index key is only a reader concession: it points at whatever
     character sits in that slot today, which is exactly the instability the rest
-    of this rewrite removes. Renaming the key to the identity is a one-line edit
-    in quirks.json and makes it permanent.
+    of this rewrite removes.
+
+    Since 2026-12-17 the file has an editor — Memorhiza's Preferences → User
+    Identity, one collapsible panel per identity — and it writes the FIRST form
+    only. Both older forms are still read here, and the editor neither rewrites
+    nor deletes them; it reports how many it found. Moving an old key is still a
+    rename in quirks.json, or re-entering the rules under the identity.
     """
 
     def __init__(self):
@@ -86,23 +91,15 @@ class QuirksManager:
 
     def _load(self):
         if not self.file_path.exists():
-            default = {
-                "coeiroink_3": {
-                    "(?<![公滅無営])私(?![物有生立鉄事信欲服邸見営利怨心])": "あたし",
-                    "でしょう": "っしょ",
-                    "でしょ": "っしょ"
-                },
-                "voicevox_24": {
-                    "//": "ふわふわ姉ちゃん用（変更なしならこのまま）"
-                },
-                "voicevox_4": {
-                    "(?<![公滅無営])私(?![物有生立鉄事信欲服邸見営利怨心])": "あたくし"
-                },
-                "voicevox_15": {
-                    "(?<![公滅無営])私(?![物有生立鉄事信欲服邸見営利怨心])": "わし",
-                    "の([？\\?]*)$": "のう\\1"
-                }
-            }
+            # EMPTY, deliberately. Until 2026-12-17 this seeded four entries —
+            # 「私」→「わし」, 「でしょう」→「っしょ」, and a comment reading
+            # 「ふわふわ姉ちゃん用」 — keyed by slot index. They were this
+            # house's own people. Every other machine that ever started the
+            # voice changer received them: someone else's manner of speaking,
+            # attached by NUMBER to whichever character happened to sit in
+            # that slot on their install. Quirks are now written from
+            # Preferences → User Identity, keyed by identity name.
+            default = {}
             with open(self.file_path, 'w', encoding='utf-8') as f:
                 json.dump(default, f, ensure_ascii=False, indent=2)
             return default
