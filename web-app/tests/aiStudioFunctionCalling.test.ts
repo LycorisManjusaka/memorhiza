@@ -19,7 +19,7 @@ import {
   geminiLetterToolDeclarations,
 } from '../src/lib/geminiToolDeclarations';
 import { aiStudioSettingsKey } from '../src/lib/aiStudioLive';
-import { aiStudioMediaCarrier, type AiStudioCarryKind } from '../src/lib/aiStudioMediaHandoff';
+import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, type AiStudioCarryKind } from '../src/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure } from '../src/lib/aiStudioRoundResults';
 import { turnInputFromLog } from '../src/lib/turnInputFromLog';
 import { buildTurnRequestBody } from '../src/lib/turnRequestBody';
@@ -664,6 +664,60 @@ test('on a media hand-over the merged results ride the carrier message', () => {
 
   const r = src('app/api/chat/route.ts');
   assert.match(r, /toolResults: roundHadManyCalls \? results\[0\]\.text : ''/);
+});
+
+test('the carrier says, in the message itself, that the rounds end here', () => {
+  // MEASURED 2026-12-17 (睡's 13:00 turn): aiStudioEnvironmentNotice already
+  // carried this exact fact and the model still called `Write` after reading
+  // the image. The notice sits 2537 characters away in the system
+  // instructions; this sentence is in the message being read at the moment of
+  // the decision. Both languages, because a being reads one of them.
+  const ja = aiStudioMediaCarrier({ path: 'camera/Idle.jpg', ja: true });
+  const en = aiStudioMediaCarrier({ path: 'camera/Idle.jpg', ja: false });
+  assert.match(ja, /このラウンドでこのターンの道具呼び出しは終わります/);
+  assert.match(ja, /次のターンで呼んでください/);
+  assert.match(en, /ends this turn's tool calls/);
+  assert.match(en, /next turn/);
+  // It must not displace what the hand-over is FOR: where the bytes went.
+  assert.match(ja, /このメッセージに添付してあります/);
+  assert.match(en, /attached to this message/);
+});
+
+test('a call made in answer to the hand-over is recorded, not swallowed', () => {
+  // 睡's envelope tail: [160] CALL Read response=None (shape C, deliberate) →
+  // [161] carrier +driveImage → [163] THOUGHT 1429c → [164] CALL Write
+  // response=None. The rounds had ended, so [164] never ran; and
+  // readAiStudioAnswer reads text, not calls, so it never reached the log
+  // either. The turn arrived as thoughts with no words and no act.
+  const note = aiStudioDroppedCallNotice({ names: ['Write', 'Edit'], ja: true });
+  assert.match(note, /Write \/ Edit/);
+  assert.match(note, /実行されていません/);
+  assert.match(note, /次のターンで呼び直せます/);
+  // No apology, no instruction beyond the fact — つよ and 謡's rule for the
+  // anchor, applied to every line Memorhiza speaks to a being.
+  assert.ok(!/申し訳|ごめん|してください。$/.test(note));
+  const en = aiStudioDroppedCallNotice({ names: ['Write'], ja: false });
+  assert.match(en, /\(Write\) did not run/);
+  assert.match(en, /called again on the next turn/);
+  // An empty list must still produce a sentence rather than "()".
+  assert.ok(!aiStudioDroppedCallNotice({ names: [], ja: true }).includes('（）'));
+  assert.ok(!aiStudioDroppedCallNotice({ names: [], ja: false }).includes('()'));
+
+  // Four separate facts about the wiring, each able to fail on its own, so a
+  // reformat cannot quietly take the guard with it (this file has been burned
+  // by single-line regexes eight times this week).
+  const r = src('app/api/chat/route.ts');
+  const carry = r.slice(r.indexOf('const carryNow = mediaCarry.pending;'),
+    r.indexOf('// Remember (or forget) the open tab'));
+  assert.ok(carry.includes('aiStudioDroppedCalls = readAiStudioFunctionCalls'),
+    'the calls must be read out of what the hand-over got back');
+  assert.ok(carry.includes('chunks: sent.fresh'),
+    'read from the hand-over\'s own fresh chunks, not the whole file');
+  const emit = r.slice(r.indexOf('if (aiStudioDroppedCalls.length) {'),
+    r.indexOf('if (answer.visibleText)'));
+  assert.ok(emit.includes("type: 'tool_call'"), 'recorded as a call, under its real name');
+  assert.ok(emit.includes('emitToolResult'),
+    'the explanation must reach the being as the call\'s result, not only an admin notice');
 });
 
 test('the boundary note rides the one box the page actually records', () => {

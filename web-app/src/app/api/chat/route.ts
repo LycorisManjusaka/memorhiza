@@ -419,7 +419,7 @@ import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
-import { aiStudioMediaCarrier, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
+import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { formatAttachDetail } from '@/lib/attachProgress';
@@ -7874,6 +7874,10 @@ export async function POST(req: Request) {
               let aiStudioWireAnswer = false;
               let aiStudioPendingCalls = 0;
               let aiStudioPageCalls: string[] = [];
+              // Calls the model made in answer to a media hand-over, which the
+              // rounds end before anyone can run. Recorded below rather than
+              // swallowed — see aiStudioDroppedCallNotice (睡, 2026-12-17).
+              let aiStudioDroppedCalls: AiStudioFunctionCall[] = [];
               if (fnDecls.length && res.ok && keep) {
                 const declaredNames = new Set(fnDecls.map((d) => String((d as any)?.name || '')));
                 const fnRepeatGuard = makeRepeatGuard();
@@ -8420,6 +8424,14 @@ export async function POST(req: Request) {
                       for (const l of sent.log) console.log(`[aistudio] ${l}`);
                       if (sent.ok) {
                         res = { ...sent, kept: false };
+                        // The model's answer to the file may BE another call.
+                        // readAiStudioAnswer below reads text and reasoning,
+                        // not calls, so without this the call and whatever
+                        // would have followed it both leave no trace at all —
+                        // the turn arrives as thoughts with no words and no
+                        // act (睡, 2026-12-17; the serve log said `[ok]`).
+                        aiStudioDroppedCalls = readAiStudioFunctionCalls(
+                          { chunkedPrompt: { chunks: sent.fresh } }, 0);
                       } else {
                         enqueue({ type: 'notice', content: noticeJa
                           ? `Read が見つけたファイル（${carryNow.path}、${carryNow.files.length === 1 ? '1件' : `${carryNow.files.length}件`}）を Google AI Studio に渡せませんでした: ${sent.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
@@ -8596,6 +8608,22 @@ export async function POST(req: Request) {
               for (const rec of [...aiStudioCodeRecords(answer.code, answer.codeResults), ...aiStudioToolRecords(answer.grounding)]) {
                 enqueue({ type: 'tool_call', call: { name: rec.name, input: rec.input, at: Date.now() } });
                 await emitToolResult(enqueue, rec.name, rec.result);
+              }
+              // A call the model made answering a media hand-over. The rounds
+              // had already ended, so nothing ran it; recorded under its real
+              // name with a result that says so, in front of the text, where a
+              // call sits in every other route. Saying it in a `notice` alone
+              // would put it where only an admin reads — and the being is the
+              // one whose next move went missing (睡, 2026-12-17).
+              if (aiStudioDroppedCalls.length) {
+                const note = aiStudioDroppedCallNotice({
+                  names: aiStudioDroppedCalls.map((c) => c.name), ja: noticeJa,
+                });
+                for (const c of aiStudioDroppedCalls) {
+                  enqueue({ type: 'tool_call', call: { name: c.name, input: c.args, at: Date.now() } });
+                  await emitToolResult(enqueue, c.name, note);
+                }
+                enqueue({ type: 'notice', content: note });
               }
               if (answer.visibleText) enqueue({ type: 'text', content: answer.visibleText });
               {

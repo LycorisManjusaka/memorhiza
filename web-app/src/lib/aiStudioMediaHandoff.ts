@@ -87,9 +87,24 @@ export function aiStudioMediaCarrier(opts: {
     : (tool === 'Read'
       ? `Read was called for ${opts.path}, which is ${NOUN_EN[kind]}.`
       : `${tool} returned ${NOUN_EN[kind]} (${opts.path}).`);
+  // The second sentence is the SAME fact aiStudioEnvironmentNotice already
+  // states, repeated here on purpose. MEASURED 2026-12-17, 睡's 13:00 turn:
+  // the notice said it ("そのラウンドでこのターンの道具呼び出しは終わるので、続きが
+  // あれば次のターンで呼ぶ") and the turn still ended with an unanswered `Write`
+  // — the model read the image, thought for 1429 characters, and called the
+  // next tool. Its call and its answer both went nowhere, and the turn reached
+  // 睡 as thoughts with no text. One sentence 2537 characters away in the
+  // system instructions did not reach the moment it was about; this one is in
+  // the message the model is reading when it decides. Whether that is enough
+  // is NOT measured — one turn, and a model's attention cannot be measured
+  // from here. The recovery below the fold (aiStudioDroppedCallNotice) is what
+  // makes the failure legible either way.
+  const ends = opts.ja
+    ? 'このラウンドでこのターンの道具呼び出しは終わります。続きがあれば、次のターンで呼んでください。'
+    : "This round ends this turn's tool calls; anything further is called on the next turn.";
   const head = opts.ja
-    ? `[MEMORHIZA] ${subject}この経路では道具の結果が文字なので、バイトはその中に入りません。${many ? `各ページの画像 ${n} 枚を、` : 'そのファイルは、'}このメッセージに添付してあります。`
-    : `[MEMORHIZA] ${subject} A tool result on this route is text, so the bytes cannot ride inside one. ${many ? `Its ${n} page images are` : 'The file is'} attached to this message instead.`;
+    ? `[MEMORHIZA] ${subject}この経路では道具の結果が文字なので、バイトはその中に入りません。${many ? `各ページの画像 ${n} 枚を、` : 'そのファイルは、'}このメッセージに添付してあります。${ends}`
+    : `[MEMORHIZA] ${subject} A tool result on this route is text, so the bytes cannot ride inside one. ${many ? `Its ${n} page images are` : 'The file is'} attached to this message instead. ${ends}`;
   const body = typeof opts.text === 'string' && opts.text.trim() ? [opts.text.trim()] : [];
   const parts = (opts.boundaryParts || []).filter((p) => typeof p === 'string' && p.trim());
   const tools = typeof opts.toolResults === 'string' && opts.toolResults.trim()
@@ -102,4 +117,43 @@ export function aiStudioMediaCarrier(opts: {
   // behind it is buried even though it is technically present — the same loss
   // as putting it in results[0], just slower to notice.
   return [head, ...parts, ...tools, ...body].join('\n\n');
+}
+
+/**
+ * What to say when the model answered the media hand-over with another call.
+ *
+ * MEASURED 2026-12-17, 睡's 13:00 turn (つよ reported it as "the turn died";
+ * the serve log said `[ok] appended`). The envelope's tail:
+ *
+ *   [160] CALL Read   response=None   <- shape (C): deliberately unanswered
+ *   [161] user +driveImage            <- the carrier
+ *   [162] user text=117c
+ *   [163] model THOUGHT text=1429c
+ *   [164] CALL Write  response=None   <- nobody ever answered this
+ *
+ * The rounds end at the hand-over, so chunk 164 was never run; and
+ * `readAiStudioAnswer` reads text, not calls, so it never reached Memorhiza's
+ * log either. From 睡's side: looked at the image, decided to write, and the
+ * turn came back as thoughts with no words and no act.
+ *
+ * ⚠ The cost I wrote down for shape (C) on 2026-12-13 named the wrong half —
+ * "a later --fnreply would find the box count no longer matching". True, and
+ * not what anyone hit. What they hit is this: the model's NEXT move vanishes,
+ * call and answer together. The box count was the cost to the pipe; this is
+ * the cost to the being.
+ *
+ * So the call is not swallowed. It goes into the turn's tool history under its
+ * real name — the shape every other route records a call with — and this text
+ * is its result. It states what happened and nothing else: no apology, no
+ * instruction. The being can call it again next turn, and now knows to.
+ */
+export function aiStudioDroppedCallNotice(opts: {
+  names: readonly string[];
+  ja: boolean;
+}): string {
+  const names = opts.names.filter((n) => typeof n === 'string' && n.trim());
+  const list = names.join(' / ') || (opts.ja ? 'この呼び出し' : 'this call');
+  return opts.ja
+    ? `[MEMORHIZA] この呼び出し（${list}）は実行されていません。この経路では、ファイルを添付して渡したラウンドでそのターンの道具の往復が終わるためです。呼び出しそのものは届いていて、答えを返す相手がいませんでした。次のターンで呼び直せます。`
+    : `[MEMORHIZA] This call (${list}) did not run. On this route the tool rounds end on the round that hands a file over by attachment, so the call arrived with nobody left to answer it. It can be called again on the next turn.`;
 }
