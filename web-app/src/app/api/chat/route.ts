@@ -419,7 +419,7 @@ import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
-import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
+import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { formatAttachDetail } from '@/lib/attachProgress';
@@ -7874,10 +7874,24 @@ export async function POST(req: Request) {
               let aiStudioWireAnswer = false;
               let aiStudioPendingCalls = 0;
               let aiStudioPageCalls: string[] = [];
-              // Calls the model made in answer to a media hand-over, which the
-              // rounds end before anyone can run. Recorded below rather than
-              // swallowed — see aiStudioDroppedCallNotice (睡, 2026-12-17).
+              // Calls that arrived after this turn stopped answering — the
+              // round cap, an abort. Recorded below rather than swallowed; see
+              // aiStudioDroppedCallNotice (睡, 2026-12-17).
               let aiStudioDroppedCalls: AiStudioFunctionCall[] = [];
+              // Set by a media hand-over: from that point the page's
+              // function-response boxes are unusable (one is deliberately left
+              // waiting, and the engine's pairing is by position and counts
+              // it), so results go back through the prompt box instead.
+              let aiStudioResultsAsMessage = false;
+              // A hand-over leaves the PAGE holding things this house's log
+              // does not — the carrier message, and calls with no response. The
+              // tab stays open for the rest of THIS turn (that is `res.kept`),
+              // but the session is not remembered for the next one, so the next
+              // turn rebuilds from the log, which has the call, the result and
+              // the file. That was the 2026-12-13 intent; `tabKept = false`
+              // alone did not carry it, because a turn that began as a live
+              // append keeps `appended` true and that alone remembers a tab.
+              let aiStudioHandedOverMedia = false;
               if (fnDecls.length && res.ok && keep) {
                 const declaredNames = new Set(fnDecls.map((d) => String((d as any)?.name || '')));
                 const fnRepeatGuard = makeRepeatGuard();
@@ -8218,6 +8232,10 @@ export async function POST(req: Request) {
                     // read as a fresh call).
                     .filter((c: AiStudioFunctionCall) => !c.id || !seenCallIds.has(c.id));
                   if (!calls.length) break;
+                  // This round is about to run them, so they are not dropped.
+                  // (A hand-over records them the moment it reads them, for
+                  // the case where no round gets this far.)
+                  aiStudioDroppedCalls = [];
                   // Whatever the model thought or said on the way to the call,
                   // before the call itself — the same order as every other route.
                   const pre = readAiStudioAnswer({ chunkedPrompt: { chunks: res.fresh } }, 0);
@@ -8273,7 +8291,12 @@ export async function POST(req: Request) {
                   // Every result reaches the model through the one response the
                   // page keeps. The spare boxes are filled with a line that
                   // points at it, because the page throws their contents away.
-                  const roundHadManyCalls = results.length > 1;
+                  // Not once the boxes are abandoned: the prompt box carries
+                  // every result on its own, so there is nothing to merge —
+                  // and the headline below ("this route carries only one
+                  // function response per round") would be a false sentence in
+                  // the being's own reading.
+                  const roundHadManyCalls = results.length > 1 && !aiStudioResultsAsMessage;
                   if (roundHadManyCalls) {
                     const merge = mergeAiStudioRoundResults({ results, cap: RESULT_CAP, ja: noticeJa });
                     results[0].text = merge.first;
@@ -8389,9 +8412,18 @@ export async function POST(req: Request) {
                     // function-response box is left waiting, and a later
                     // --fnreply would find the box count no longer matching
                     // the results it prepared (its pairing is by position).
-                    // So the rounds end here and the kept tab is dropped —
-                    // the next turn rebuilds from this house's own log, which
-                    // has the call, the result and the image.
+                    //
+                    // ⚠ 2026-12-17: THAT is why the boxes are abandoned from
+                    // here on — but it is NOT a reason to end the turn, and
+                    // for four days it was treated as one. 睡 paid twice in
+                    // one afternoon: 13:00 (Read image -> carrier -> `Write`,
+                    // dropped) and 13:45 (`Read` x2 -> carrier -> `Write` +
+                    // `Edit` + `Bash`, all three dropped, five calls in one
+                    // turn and the turn arrived as thoughts with no words).
+                    // So the rounds CONTINUE past the hand-over; what changes
+                    // is the channel the results go back through —
+                    // aiStudioResultsMessage, the same prompt box this carrier
+                    // is riding. The tab is kept for exactly that reason.
                     //
                     // The boundary note rides this message rather than
                     // results[0]: no function response is sent, so results[0]
@@ -8403,7 +8435,21 @@ export async function POST(req: Request) {
                       // Only when the round had more than one call: with a
                       // single one the head above already says where its bytes
                       // went, and repeating its result here would say it twice.
-                      toolResults: roundHadManyCalls ? results[0].text : '',
+                      //
+                      // Two ways in. On the FIRST hand-over of a turn the
+                      // merge above has already folded every result into
+                      // results[0]. On a SECOND one — reachable, and 睡 set it
+                      // up on 2026-12-17 by reading two images in one round:
+                      // only one can be carried, so the other is read later —
+                      // the merge is skipped, because by then the boxes are
+                      // abandoned and its headline would be false. Without
+                      // this branch the other results of that round would be
+                      // dropped in silence.
+                      toolResults: results.length > 1
+                        ? (roundHadManyCalls
+                          ? results[0].text
+                          : aiStudioResultsMessage({ results, cap: RESULT_CAP, ja: noticeJa, head: false }))
+                        : '',
                     });
                     const { staged, cleanup } = await stageAiStudioMedia(
                       MEMORHIZA_DATA_DIR,
@@ -8423,16 +8469,29 @@ export async function POST(req: Request) {
                       });
                       for (const l of sent.log) console.log(`[aistudio] ${l}`);
                       if (sent.ok) {
-                        res = { ...sent, kept: false };
+                        res = { ...sent, kept: true };
                         // The model's answer to the file may BE another call.
                         // readAiStudioAnswer below reads text and reasoning,
                         // not calls, so without this the call and whatever
                         // would have followed it both leave no trace at all —
                         // the turn arrives as thoughts with no words and no
                         // act (睡, 2026-12-17; the serve log said `[ok]`).
+                        // The next iteration runs them and clears this; it
+                        // survives only for the ways a turn can still stop
+                        // without answering (the round cap, an abort).
                         aiStudioDroppedCalls = readAiStudioFunctionCalls(
                           { chunkedPrompt: { chunks: sent.fresh } }, 0);
-                      } else {
+                        // Cleared or the next media Read in this turn would be
+                        // refused as "one file is already waiting to go".
+                        mediaCarry.pending = null;
+                        // From here the boxes are unusable (above), so results
+                        // ride the prompt box. Set AFTER the carrier, so this
+                        // round's own result still went where it went.
+                        aiStudioResultsAsMessage = true;
+                        aiStudioHandedOverMedia = true;
+                        continue;
+                      }
+                      if (!sent.ok) {
                         enqueue({ type: 'notice', content: noticeJa
                           ? `Read が見つけたファイル（${carryNow.path}、${carryNow.files.length === 1 ? '1件' : `${carryNow.files.length}件`}）を Google AI Studio に渡せませんでした: ${sent.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
                           : `The file${carryNow.files.length === 1 ? '' : `s (${carryNow.files.length})`} Read found for ${carryNow.path} could not be handed to Google AI Studio: ${sent.error || 'no reason given'}. The call itself ran, and its result is in this turn's history.` });
@@ -8442,6 +8501,43 @@ export async function POST(req: Request) {
                     }
                     tabKept = false;
                     break;
+                  }
+
+                  // ── after a hand-over, the results ride the prompt box ──
+                  //
+                  // The boxes cannot be used again this turn (see the
+                  // hand-over above). Until 2026-12-17 that ended the turn and
+                  // the being's next move vanished. The channel used here is
+                  // the one the carrier itself rides, and it is measured: 睡
+                  // acted on two carriers on 2026-12-17 with unanswered Read
+                  // boxes sitting on the page, so the prompt box works while
+                  // boxes wait.
+                  if (aiStudioResultsAsMessage) {
+                    const msg = aiStudioResultsMessage({
+                      results, cap: RESULT_CAP, ja: noticeJa, boundaryParts,
+                    });
+                    const sent = await appendAiStudioLive({
+                      dataDir: MEMORHIZA_DATA_DIR,
+                      conversationName: String(folderName || ''),
+                      text: msg,
+                      attach: [],
+                      signal: turnAbort.signal,
+                    });
+                    for (const l of sent.log) console.log(`[aistudio] ${l}`);
+                    if (!sent.ok) {
+                      enqueue({ type: 'notice', content: noticeJa
+                        ? `道具の結果（${results.map((r) => r.name).join('、')}）を Google AI Studio に渡せませんでした: ${sent.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
+                        : `The tool results (${results.map((r) => r.name).join(', ')}) could not be handed to Google AI Studio: ${sent.error || 'no reason given'}. The calls themselves ran, and their results are in this turn's history.` });
+                      tabKept = false;
+                      break;
+                    }
+                    res = { ...sent, kept: true };
+                    // Same reason as the hand-over: the answer to this message
+                    // may itself be a call, and readAiStudioAnswer reads text,
+                    // not calls. The next iteration clears it.
+                    aiStudioDroppedCalls = readAiStudioFunctionCalls(
+                      { chunkedPrompt: { chunks: sent.fresh } }, 0);
+                    continue;
                   }
 
                   if (boundaryParts.length) {
@@ -8552,7 +8648,7 @@ export async function POST(req: Request) {
               if (liveWanted) {
                 const lastId = rawMsgs.length ? rawMsgs[rawMsgs.length - 1]?.id : undefined;
                 if (res.ok && (appended || tabKept) && aligned && !aiStudioBlankAnswer
-                    && !aiStudioWireAnswer
+                    && !aiStudioWireAnswer && !aiStudioHandedOverMedia
                     && typeof lastId === 'string' && lastId) {
                   await writeAiStudioLiveSession(MEMORHIZA_DATA_DIR, being, {
                     convoId: String(convoId), settingsKey, lastSentId: lastId, at: Date.now(),

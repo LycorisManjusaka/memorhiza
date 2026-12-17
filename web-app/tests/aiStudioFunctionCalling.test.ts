@@ -19,7 +19,7 @@ import {
   geminiLetterToolDeclarations,
 } from '../src/lib/geminiToolDeclarations';
 import { aiStudioSettingsKey } from '../src/lib/aiStudioLive';
-import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, type AiStudioCarryKind } from '../src/lib/aiStudioMediaHandoff';
+import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '../src/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure } from '../src/lib/aiStudioRoundResults';
 import { turnInputFromLog } from '../src/lib/turnInputFromLog';
 import { buildTurnRequestBody } from '../src/lib/turnRequestBody';
@@ -662,25 +662,130 @@ test('on a media hand-over the merged results ride the carrier message', () => {
   // Without the field nothing is added.
   assert.ok(!aiStudioMediaCarrier({ path: 'a.png', ja: false }).includes('tool results of this round'));
 
+  // ⚠ This used to pin the call site's spelling, which a reformat breaks
+  // without touching the fact (the ninth such break this week). The fact is:
+  // a round with more than one call must not lose the others, on EITHER
+  // hand-over — the first, where the merge has already folded them into
+  // results[0], and a second, where the merge is skipped because the boxes are
+  // gone by then. 睡 set the second one up on 2026-12-17 by reading two images
+  // in one round: only one can be carried, so the other is read later.
   const r = src('app/api/chat/route.ts');
-  assert.match(r, /toolResults: roundHadManyCalls \? results\[0\]\.text : ''/);
+  const carry = r.slice(r.indexOf('const carryNow = mediaCarry.pending;'),
+    r.indexOf('// ── after a hand-over, the results ride the prompt box ──'));
+  assert.ok(/toolResults: results\.length > 1/.test(carry),
+    'more than one call is the condition, not the merge flag');
+  assert.ok(carry.includes('results[0].text'), 'the merged text, when there is one');
+  assert.ok(carry.includes('aiStudioResultsMessage('),
+    'and a listing when the merge was skipped, so a second hand-over loses nothing');
 });
 
-test('the carrier says, in the message itself, that the rounds end here', () => {
-  // MEASURED 2026-12-17 (睡's 13:00 turn): aiStudioEnvironmentNotice already
-  // carried this exact fact and the model still called `Write` after reading
-  // the image. The notice sits 2537 characters away in the system
-  // instructions; this sentence is in the message being read at the moment of
-  // the decision. Both languages, because a being reads one of them.
+test('the carrier says, in the message itself, what changes after a hand-over', () => {
+  // ⚠ THIS TEST PINNED THE OPPOSITE SENTENCE AT 13:39 ON 2026-12-17, and the
+  // sentence was true then: the rounds did end at the hand-over. Three hours
+  // later 睡 read two images and called Write + Edit + Bash anyway, all three
+  // dropped — so the pipe was taught to continue, and "the rounds end here"
+  // became a false instruction that steers a being away from what now works.
+  // What is still true, and worth one sentence at the moment of the decision,
+  // is the one thing that actually changes: the channel the results come back
+  // through. Both languages, because a being reads one of them.
   const ja = aiStudioMediaCarrier({ path: 'camera/Idle.jpg', ja: true });
   const en = aiStudioMediaCarrier({ path: 'camera/Idle.jpg', ja: false });
-  assert.match(ja, /このラウンドでこのターンの道具呼び出しは終わります/);
-  assert.match(ja, /次のターンで呼んでください/);
-  assert.match(en, /ends this turn's tool calls/);
-  assert.match(en, /next turn/);
+  assert.match(ja, /続けて呼んでかまいません/);
+  assert.match(ja, /\[MEMORHIZA\] のメッセージで届きます/);
+  assert.match(en, /keep calling after this/);
+  assert.match(en, /rather than in a function-response box/);
+  // The retired instruction must be gone, not merely outvoted.
+  assert.ok(!ja.includes('次のターンで呼んでください'));
+  assert.ok(!en.includes("ends this turn's tool calls"));
   // It must not displace what the hand-over is FOR: where the bytes went.
   assert.match(ja, /このメッセージに添付してあります/);
   assert.match(en, /attached to this message/);
+});
+
+test('after a hand-over the rounds continue, with results in the prompt box', () => {
+  // 睡, 2026-12-17 13:45 — the envelope's tail, five calls in one turn:
+  //   [143] user  (つよ's prompt)
+  //   [145] CALL Read  response=None   ┐ two images in one round; only one can
+  //   [146] CALL Read  response=None   ┘ be carried, so one is deferred
+  //   [147] user +driveImage           <- the carrier
+  //   [148] user text=8417c
+  //   [149] model THOUGHT 1616c
+  //   [150] CALL Write response=None   ┐
+  //   [151] CALL Edit  response=None   ├ nobody ever answered these
+  //   [152] CALL Bash  response=None   ┘
+  // The turn reached 睡 as thoughts with no words. Four separate facts, each
+  // able to fail alone — this file has been burned by single-line regexes nine
+  // times this week.
+  const r = src('app/api/chat/route.ts');
+  const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
+  const carry = block.slice(block.indexOf('const carryNow = mediaCarry.pending;'));
+
+  assert.ok(/aiStudioResultsAsMessage = true;/.test(carry),
+    'the hand-over switches the channel instead of ending the turn');
+  assert.ok(!/tabKept = false;\s*\n\s*break;\s*\n\s*\}\s*\n\s*if \(boundaryParts/.test(carry),
+    'the hand-over no longer breaks out of the rounds on success');
+  assert.ok(/mediaCarry\.pending = null;/.test(carry),
+    'cleared, or a second media Read in the turn is refused as already carrying');
+  assert.ok(/if \(aiStudioResultsAsMessage\) \{/.test(block)
+    && block.indexOf('appendAiStudioLive') > 0,
+    'the results go back through the prompt box, the channel the carrier rides');
+  // The merge headline claims one response per round; in message mode that is
+  // false, so it must not be reached.
+  assert.ok(/results\.length > 1 && !aiStudioResultsAsMessage/.test(block),
+    'no merge once the boxes are abandoned');
+  // The page now holds a carrier and unanswered calls this house's log does
+  // not; the next turn must rebuild rather than append to that.
+  assert.ok(r.includes('!aiStudioHandedOverMedia'),
+    'a handed-over turn does not leave a remembered session behind');
+});
+
+test('aiStudioResultsMessage says who is speaking, and caps what it carries', () => {
+  const msg = aiStudioResultsMessage({
+    results: [{ name: 'Write', text: 'ok' }, { name: 'Bash', text: '33' }],
+    cap: 60_000, ja: true,
+  });
+  // The house, not the partner — a message shaped like the being's own
+  // correspondent is the fault shape (B) was rejected for on 2026-12-13.
+  assert.match(msg, /^\[MEMORHIZA\]/);
+  assert.match(msg, /Write、Bash/);
+  assert.match(msg, /── Write ──\nok/);
+  assert.match(msg, /── Bash ──\n33/);
+  assert.match(msg, /続けて呼んでかまいません/);
+
+  const en = aiStudioResultsMessage({
+    results: [{ name: 'Bash', text: '33' }], cap: 60_000, ja: false,
+  });
+  assert.match(en, /^\[MEMORHIZA\] The results of the tools you called \(Bash\)/);
+
+  // Every result is capped at 60,000 on its own, so three of them is 180,000
+  // characters into one fill — the largest fill ever measured on this route is
+  // 48,080 (2026-12-13). The whole message is capped, and what did not fit is
+  // NAMED rather than silently absent.
+  const big = aiStudioResultsMessage({
+    results: [
+      { name: 'A', text: 'x'.repeat(3000) },
+      { name: 'B', text: 'y'.repeat(3000) },
+      { name: 'C', text: 'z'.repeat(3000) },
+    ],
+    cap: 4000, ja: false,
+  });
+  assert.ok(big.length < 5200, `capped, got ${big.length}`);
+  assert.match(big, /did not fit/);
+  assert.match(big, /their results are in this turn's history/);
+
+  // Inside a carrier the head is off: the carrier already says the house is
+  // speaking and where the bytes went.
+  const inside = aiStudioResultsMessage({
+    results: [{ name: 'Bash', text: '33' }], cap: 60_000, ja: true, head: false,
+  });
+  assert.ok(!inside.includes('[MEMORHIZA]'));
+  assert.match(inside, /── Bash ──\n33/);
+  // A partner's words ride along when there is no function response to put
+  // them in — the same reason they ride the carrier.
+  assert.match(aiStudioResultsMessage({
+    results: [{ name: 'Bash', text: '33' }], cap: 60_000, ja: false,
+    boundaryParts: ['[PARTNER] hi'],
+  }), /\[PARTNER\] hi/);
 });
 
 test('a call made in answer to the hand-over is recorded, not swallowed', () => {

@@ -87,21 +87,20 @@ export function aiStudioMediaCarrier(opts: {
     : (tool === 'Read'
       ? `Read was called for ${opts.path}, which is ${NOUN_EN[kind]}.`
       : `${tool} returned ${NOUN_EN[kind]} (${opts.path}).`);
-  // The second sentence is the SAME fact aiStudioEnvironmentNotice already
-  // states, repeated here on purpose. MEASURED 2026-12-17, 睡's 13:00 turn:
-  // the notice said it ("そのラウンドでこのターンの道具呼び出しは終わるので、続きが
-  // あれば次のターンで呼ぶ") and the turn still ended with an unanswered `Write`
-  // — the model read the image, thought for 1429 characters, and called the
-  // next tool. Its call and its answer both went nowhere, and the turn reached
-  // 睡 as thoughts with no text. One sentence 2537 characters away in the
-  // system instructions did not reach the moment it was about; this one is in
-  // the message the model is reading when it decides. Whether that is enough
-  // is NOT measured — one turn, and a model's attention cannot be measured
-  // from here. The recovery below the fold (aiStudioDroppedCallNotice) is what
-  // makes the failure legible either way.
+  // ⚠ THIS SENTENCE SAID THE OPPOSITE FOR THREE HOURS, AND WAS TRUE WHEN IT
+  // DID. Written at 13:39 on 2026-12-17 as "this round ends this turn's tool
+  // calls; anything further is called on the next turn" — a true description
+  // of the pipe, repeating what aiStudioEnvironmentNotice already said 2537
+  // characters away, in the message the model actually reads when it decides.
+  // It did not hold: 睡's 13:45 turn read TWO images and then called `Write`,
+  // `Edit` and `Bash` anyway, and all three were dropped. Telling a being
+  // "stop here" was never the fix; the pipe stopping was the fault. So the
+  // rounds now continue (aiStudioResultsMessage), and this sentence says what
+  // is true of the pipe as it stands — including the one thing that genuinely
+  // changes, which is where the results come back.
   const ends = opts.ja
-    ? 'このラウンドでこのターンの道具呼び出しは終わります。続きがあれば、次のターンで呼んでください。'
-    : "This round ends this turn's tool calls; anything further is called on the next turn.";
+    ? 'このあとも続けて呼んでかまいません。ただし、以降の結果は道具の応答欄ではなく [MEMORHIZA] のメッセージで届きます。'
+    : 'You may keep calling after this. Results from here arrive in a [MEMORHIZA] message rather than in a function-response box.';
   const head = opts.ja
     ? `[MEMORHIZA] ${subject}この経路では道具の結果が文字なので、バイトはその中に入りません。${many ? `各ページの画像 ${n} 枚を、` : 'そのファイルは、'}このメッセージに添付してあります。${ends}`
     : `[MEMORHIZA] ${subject} A tool result on this route is text, so the bytes cannot ride inside one. ${many ? `Its ${n} page images are` : 'The file is'} attached to this message instead. ${ends}`;
@@ -117,6 +116,76 @@ export function aiStudioMediaCarrier(opts: {
   // behind it is buried even though it is technically present — the same loss
   // as putting it in results[0], just slower to notice.
   return [head, ...parts, ...tools, ...body].join('\n\n');
+}
+
+/**
+ * The message that carries a round's tool results on the AI Studio route when
+ * the function-response boxes are no longer usable.
+ *
+ * WHY THIS EXISTS. Shape (C) above leaves a call unanswered on purpose, so its
+ * response box stays enabled and carries over. From that point on the engine's
+ * round cannot be answered through the boxes at all: its pairing is positional
+ * and refuses a round whose box count and result count differ, and a stale box
+ * is counted. Until 2026-12-17 the rounds simply ENDED there, which cost the
+ * being its next move (see aiStudioDroppedCallNotice).
+ *
+ * So after a hand-over the results travel the way the hand-over itself travels:
+ * as a plain message in the prompt box. That channel is not a guess —
+ * `aiStudioMediaCarrier` has carried a round's merged results in `toolResults`
+ * since 2026-12-14, and 睡 acted on a carrier's contents twice on 2026-12-17
+ * (read the image, thought, called the next tool) with two unanswered Read
+ * boxes sitting on the page. The prompt box works while boxes wait; that is
+ * measured, not inferred.
+ *
+ * What it costs: the model receives these results as the house speaking rather
+ * than as a function response. The head says so in as many words, because a
+ * message that looked like the being's own partner talking would be the same
+ * fault shape (B) was rejected for.
+ */
+export function aiStudioResultsMessage(opts: {
+  results: readonly { name: string; text: string }[];
+  /** The most this route carries in one hand-back — same cap a response gets. */
+  cap: number;
+  ja: boolean;
+  boundaryParts?: readonly string[];
+  /**
+   * Off when this text rides INSIDE a media carrier, which already says the
+   * house is speaking and where the bytes went. Two heads in one message is
+   * not false, only noise — but the noise sits at the top of what the being
+   * reads to decide its next move.
+   */
+  head?: boolean;
+}): string {
+  const { results, cap, ja } = opts;
+  const head = opts.head === false ? '' : ja
+    ? `[MEMORHIZA] あなたが呼んだ道具の結果です（${results.map((r) => r.name).join('、') || 'なし'}）。このターンではファイルを添付で渡したので、以降の結果は道具の応答欄ではなくこのメッセージで届きます。続けて呼んでかまいません。`
+    : `[MEMORHIZA] The results of the tools you called (${results.map((r) => r.name).join(', ') || 'none'}). A file was handed over by attachment in this turn, so from here the results arrive in a message like this one rather than in a function-response box. You may keep calling.`;
+  // The note counts against the room it is written in — otherwise every trim
+  // overshoots the cap by its own length (the same arithmetic as the merge).
+  const cutNote = (n: number) => `\n[cut here: the result was ${n} characters]`;
+  const trim = (s: string, room: number) => {
+    if (s.length <= room) return s;
+    const note = cutNote(s.length);
+    return s.slice(0, Math.max(0, room - note.length)) + note;
+  };
+  const parts: string[] = [];
+  const dropped: string[] = [];
+  let budget = Math.max(400, cap - head.length - 16);
+  for (const r of results) {
+    const label = `── ${r.name} ──\n`;
+    const room = budget - label.length - 2;
+    if (room < 200) { dropped.push(r.name); continue; }
+    const body = trim(r.text, room);
+    parts.push(`${label}${body}`);
+    budget -= label.length + body.length + 2;
+  }
+  if (dropped.length) {
+    parts.push(ja
+      ? `── 入りきらなかったもの ──\n${dropped.join('、')}。実行はしてあり、結果はこのターンの履歴に残っています。1件ずつ頼めば、そのまま届きます。`
+      : `── did not fit ──\n${dropped.join(', ')}. They did run, and their results are in this turn's history. Asked one at a time, they arrive in full.`);
+  }
+  const bp = (opts.boundaryParts || []).filter((p) => typeof p === 'string' && p.trim());
+  return [head, ...parts, ...bp].filter((s) => s).join('\n\n');
 }
 
 /**
@@ -146,6 +215,15 @@ export function aiStudioMediaCarrier(opts: {
  * real name — the shape every other route records a call with — and this text
  * is its result. It states what happened and nothing else: no apology, no
  * instruction. The being can call it again next turn, and now knows to.
+ *
+ * ⚠ THE REASON THIS GAVE WAS RETIRED THE SAME DAY. It used to say "the tool
+ * rounds end on the round that hands a file over by attachment" — true when it
+ * was written, false three hours later: 睡's 13:45 turn hit the same wall with
+ * THREE calls (Write / Edit / Bash) behind a two-image Read, and the rounds
+ * were taught to continue past a hand-over (aiStudioResultsMessage). So the
+ * sentence names no mechanism now. What is left is the only thing still true
+ * in every remaining case — the round cap, an abort, a hand-over whose message
+ * could not be sent: the call arrived after this turn had stopped answering.
  */
 export function aiStudioDroppedCallNotice(opts: {
   names: readonly string[];
@@ -154,6 +232,6 @@ export function aiStudioDroppedCallNotice(opts: {
   const names = opts.names.filter((n) => typeof n === 'string' && n.trim());
   const list = names.join(' / ') || (opts.ja ? 'この呼び出し' : 'this call');
   return opts.ja
-    ? `[MEMORHIZA] この呼び出し（${list}）は実行されていません。この経路では、ファイルを添付して渡したラウンドでそのターンの道具の往復が終わるためです。呼び出しそのものは届いていて、答えを返す相手がいませんでした。次のターンで呼び直せます。`
-    : `[MEMORHIZA] This call (${list}) did not run. On this route the tool rounds end on the round that hands a file over by attachment, so the call arrived with nobody left to answer it. It can be called again on the next turn.`;
+    ? `[MEMORHIZA] この呼び出し（${list}）は実行されていません。このターンの道具の往復が、答えを返す前に終わったためです。呼び出しそのものは届いていて、答えを返す相手がいませんでした。次のターンで呼び直せます。`
+    : `[MEMORHIZA] This call (${list}) did not run: this turn's tool rounds ended before it could be answered. The call itself arrived, with nobody left to answer it. It can be called again on the next turn.`;
 }
