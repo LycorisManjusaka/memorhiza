@@ -8520,7 +8520,7 @@ export async function POST(req: Request) {
                       ? `道具の結果を Google AI Studio に戻せませんでした: ${back.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
                       : `Could not hand the tool results back to Google AI Studio: ${back.error || 'no reason given'}. The calls themselves ran, and their results are in this turn's history.`)
                       + describeAiStudioRoundFailure({ boxes: back.pageBoxes || [], results, ja: noticeJa })
-                      + describeAiStudioButtons({ buttons: back.pageButtons || [], ja: noticeJa }) });
+                      + describeAiStudioButtons({ buttons: back.pageButtons || [], total: back.pageButtonTotal, ja: noticeJa }) });
                     tabKept = false;
                     break;
                   }

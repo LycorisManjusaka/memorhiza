@@ -3076,7 +3076,7 @@ def _parse_card(text):
 
 
 def _fn_send_button(page):
-    """The button that submits a typed function response, or None.
+    """The control that submits a typed function response — (locator, how) or (None, None).
 
     MEASURED 2026-12-13: it does not exist until ~1.8 s after fill() — Angular
     has to notice the value first — and Ctrl+Enter does NOT work in this box
@@ -3084,19 +3084,68 @@ def _fn_send_button(page):
     probe read "no Send button" and nearly concluded that a response written
     into the Drive file could not be sent at all; the button was simply not
     there yet.
+
+    ⚠ 2026-12-17 10:33, 先輩: both results went into their boxes and no button
+    was found. debug_fnreply_no_send.png shows TWO controls reading 送信, one
+    per filled box. The three English spellings below cannot match a Japanese
+    label, and 59992ab had to stop asking for English in exactly this way for
+    the more-actions menu: AI Studio's UI is PARTLY translated, so `Enter a
+    function response` is still English on the very same row as 送信.
+
+    This is NOT one renamed button to chase. The spelling will move again, and
+    the next language will not be Japanese. So the English names stay as the
+    first candidates (they worked on 12/16 and may come back), 送信 is added,
+    and the last candidate asks the BOX for its own neighbourhood — which has
+    no language in it at all. Each candidate is named, and the caller logs
+    which one answered, so the next real turn measures what the screenshot can
+    only suggest.
     """
-    for how in (
-        lambda: page.get_by_role("button", name="Send", exact=True).first,
-        lambda: page.locator("button[aria-label*='Send' i]").first,
-        lambda: page.locator("button:has-text('Send')").first,
+    def _by_box():
+        """The nearest control to a fillable box that is not the card's own.
+
+        The card around each call carries three icon buttons of its own
+        (download / copy / collapse — visible in 2026-12-17's screenshot at the
+        top right of both cards). Taking "the last button in the container"
+        would click one of those, so they are excluded BY MATERIAL ICON NAME:
+        12/16 measured that AI Studio translates labels but never icon names,
+        which is the one string on this page that survives a language change.
+        """
+        boxes = _usable_fn_boxes(page)
+        if not boxes:
+            return None
+        card = boxes[0].locator("xpath=ancestor::*[.//button][1]")
+        btns = card.locator("button")
+        try:
+            n = btns.count()
+        except Exception:
+            return None
+        for i in range(n - 1, -1, -1):  # nearest the box first
+            b = btns.nth(i)
+            try:
+                t = re.sub(r"\s+", " ", (b.inner_text() or "")).strip()
+            except Exception:
+                continue
+            if t in ("download", "content_copy", "expand_less", "expand_more"):
+                continue
+            return b
+        return None
+
+    for name, how in (
+        ("role=Send", lambda: page.get_by_role("button", name="Send", exact=True).first),
+        ("aria~Send", lambda: page.locator("button[aria-label*='Send' i]").first),
+        ("text=Send", lambda: page.locator("button:has-text('Send')").first),
+        ("role=送信", lambda: page.get_by_role("button", name="送信", exact=True).first),
+        ("text=送信", lambda: page.locator("button:has-text('送信')").first),
+        ("aria~送信", lambda: page.locator("button[aria-label*='送信']").first),
+        ("next-to-box", _by_box),
     ):
         try:
             b = how()
-            if b.count() and b.is_visible() and b.is_enabled():
-                return b
+            if b is not None and b.count() and b.is_visible() and b.is_enabled():
+                return b, name
         except Exception:
             continue
-    return None
+    return None, None
 
 
 def _wait_fn_send_button(page, seconds=15.0):
@@ -3117,46 +3166,94 @@ def _wait_fn_send_button(page, seconds=15.0):
     """
     t0 = time.time()
     while True:
-        b = _fn_send_button(page)
+        b, how = _fn_send_button(page)
         if b is not None:
-            return b, round(time.time() - t0, 1)
+            return b, round(time.time() - t0, 1), how
         if time.time() - t0 >= seconds:
-            return None, round(time.time() - t0, 1)
+            return None, round(time.time() - t0, 1), None
         time.sleep(0.3)
 
 
-def _describe_buttons(page, limit=40):
+def _describe_buttons(page, limit=200):
     """Every visible button's text and aria-label — for a FAILED Send.
 
-    `_fn_send_button` asks for the English word three ways. 59992ab had to
-    stop doing exactly that for the more-actions menu, because AI Studio's UI
-    is PARTLY translated: on this account the trigger reads その他の操作を表示
-    while `Enter a prompt` next to it is still English, and 2026-12-15's label
-    sweep found three of six aria-labels had gone. Whether Send went the same
-    way is not measured — but if it did, it is in this list, under its new
-    name, and the next failure says so instead of leaving two numbers behind.
+    Returns (rows, total) so the caller can say how many it is NOT showing.
+
+    ⚠ This function failed at its one job on 2026-12-17 and the cause was the
+    cap, not the page. Yesterday's note promised "if Send was renamed it is in
+    this list, under its new name, and the next failure says so" — then the
+    next failure printed 40 rows out of 109 <button> elements, in DOM order,
+    and stopped in the sidebar. The screenshot taken two lines later shows the
+    control the list was supposed to contain. A diagnostic that truncates
+    without saying so reads as "I looked at the whole page" when it looked at
+    the first third, which is the same shape as counting survivors and calling
+    it a rate — so the count is returned, always, even when nothing was cut.
+
+    [role=button] is included because 2026-12-16 measured AI Studio putting
+    that role on non-<button> elements (mat-expansion-panel-header), and a
+    page.locator("button") sweep is blind to those at any limit.
     """
     rows = []
-    try:
-        loc = page.locator("button")
-        n = loc.count()
-    except Exception:
-        return rows
-    for i in range(min(n, 220)):
-        b = loc.nth(i)
+    total = 0
+    seen_keys = set()
+    for sel in ("button", "[role=button]"):
         try:
-            if not b.is_visible():
-                continue
-            t = re.sub(r"\s+", " ", (b.inner_text() or "")).strip()
-            a = b.get_attribute("aria-label")
-            if not (t or a):
-                continue
-            rows.append({"text": t[:50], "aria": a, "enabled": b.is_enabled()})
+            loc = page.locator(sel)
+            n = loc.count()
         except Exception:
             continue
-        if len(rows) >= limit:
-            break
-    return rows
+        total += n
+        for i in range(min(n, 260)):
+            if len(rows) >= limit:
+                break
+            b = loc.nth(i)
+            try:
+                if not b.is_visible():
+                    continue
+                t = re.sub(r"\s+", " ", (b.inner_text() or "")).strip()
+                a = b.get_attribute("aria-label")
+                if not (t or a):
+                    continue
+                key = (t[:50], a)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                rows.append({"text": t[:50], "aria": a, "enabled": b.is_enabled()})
+            except Exception:
+                continue
+    return rows, total
+
+
+def _fn_box_markup(page, chars=2500):
+    """The markup around a still-fillable function-response box, or ''.
+
+    ⚠ Why this exists: on 2026-12-17 the submit control could not be measured
+    AFTER the fact. Reloading 先輩's conversation to inspect it disables every
+    box, and the control is gone from the DOM once that happens — three probes
+    that afternoon all described a page where the thing under investigation no
+    longer existed, which is the same fault as running a control and a
+    treatment that produce the same picture.
+
+    The only moment the live markup exists is the moment Send is NOT found. So
+    take it there. Tag names and classes carry no language, so this stays
+    readable when the next label is neither English nor Japanese.
+    """
+    try:
+        boxes = _usable_fn_boxes(page)
+        if not boxes:
+            boxes = [page.locator(FN_BOX).first] if page.locator(FN_BOX).count() else []
+        if not boxes:
+            return ""
+        return boxes[0].evaluate(
+            """(e, n) => {
+                 let p = e;
+                 for (let k = 0; k < 5 && p && p.parentElement; k++) p = p.parentElement;
+                 return (p.outerHTML || '').slice(0, n);
+               }""",
+            chars,
+        )
+    except Exception:
+        return ""
 
 
 def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
@@ -3261,7 +3358,8 @@ def cmd_fnreply(args):
     name = os.path.basename(p)
     ent = (_SERVE or {}).get("pages", {}).get(name)
 
-    def fail(why, mismatch=None, page_boxes=None, buttons=None, picture=None):
+    def fail(why, mismatch=None, page_boxes=None, buttons=None, picture=None,
+             button_total=None, box_markup=None):
         out(f"[fnreply] {why}")
         # NOT `pageCalls`: that key already carries the widest TEXT around each
         # box (strings, from _page_pending_calls, read after a blank tail).
@@ -3271,6 +3369,16 @@ def cmd_fnreply(args):
                              "attachFailed": [], "mismatch": mismatch or [],
                              "pageBoxes": page_boxes or [],
                              "pageButtons": buttons or [],
+                             # How many clickable elements there WERE, so a
+                             # truncated list cannot read as the whole page.
+                             "pageButtonTotal": button_total,
+                             # The live markup around a fillable box. It only
+                             # exists while the box is fillable: reloading to
+                             # look at it afterwards disables every box and the
+                             # control disappears (measured three times on
+                             # 2026-12-17, each probe describing a page where
+                             # the subject was already gone).
+                             "boxMarkup": box_markup or "",
                              "picture": picture})
 
     try:
@@ -3372,22 +3480,28 @@ def cmd_fnreply(args):
             b.fill(text, timeout=max(60000, act_limit(args)))
             out(f"[fnreply] {r.get('name')}: {len(text)} chars in {time.time() - t0:.1f}s")
         # Angular needs a moment before it offers Send (see _fn_send_button).
-        btn, waited = _wait_fn_send_button(page)
+        btn, waited, how = _wait_fn_send_button(page)
         if btn is None:
-            seen = _describe_buttons(page)
+            seen, n_btn = _describe_buttons(page)
             boxes_now = _describe_fn_boxes(page)
-            out(f"[fnreply] no Send after {waited}s. buttons on the page:")
+            markup = _fn_box_markup(page)
+            cut = "" if len(seen) >= n_btn else f" (showing {len(seen)})"
+            out(f"[fnreply] no Send after {waited}s. "
+                f"{n_btn} clickable element(s) on the page{cut}:")
             for row in seen:
                 out(f"[fnreply]   {row['text']!r} aria={row['aria']!r} "
                     f"en={row['enabled']}")
+            if markup:
+                out(f"[fnreply] markup around the box ({len(markup)} chars): {markup}")
             shot = debug_shot(page, "fnreply_no_send")
             _drop_kept(name)
             return fail(f"no Send button appeared for the function response "
                         f"(waited {waited}s)",
-                        page_boxes=boxes_now, buttons=seen, picture=shot)
+                        page_boxes=boxes_now, buttons=seen,
+                        button_total=n_btn, box_markup=markup, picture=shot)
         t_send = time.time()
         btn.click(timeout=act_limit(args))
-        out(f"[fnreply] sent {len(results)} result(s)")
+        out(f"[fnreply] sent {len(results)} result(s) [Send found via {how}]")
 
         deadline = time.time() + args.timeout
         fresh = None

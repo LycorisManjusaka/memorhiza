@@ -801,7 +801,7 @@ export async function replyAiStudioFunctions(opts: {
   results: readonly { name: string; id: string | null; text: string; spare?: boolean }[];
   timeoutSec?: number;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; pageButtons?: { text: string; aria: string | null; enabled: boolean }[]; viaScreen?: boolean; viaWire?: boolean; viaWireCall?: boolean }> {
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; pageButtons?: { text: string; aria: string | null; enabled: boolean }[]; pageButtonTotal?: number; boxMarkup?: string; viaScreen?: boolean; viaWire?: boolean; viaWireCall?: boolean }> {
   if (!(await aiStudioServer(opts.dataDir))) {
     return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
   }
@@ -869,6 +869,17 @@ export async function replyAiStudioFunctions(opts: {
             enabled: b?.enabled !== false,
           }))
         : [],
+      // ⚠ How many there WERE. The list above is capped, and on 2026-12-17 the
+      // cap — not the page — is what hid the answer: 40 rows were printed out
+      // of 109 clickable elements, in DOM order, and the sweep stopped in the
+      // sidebar while the screenshot taken two lines later shows the control.
+      // A list that truncates in silence reads as "the whole page", so the
+      // total travels with it and the notice says what it is not showing.
+      pageButtonTotal: typeof parsed.pageButtonTotal === 'number' ? parsed.pageButtonTotal : undefined,
+      // The live markup around a fillable box, captured at the only moment it
+      // exists — reloading to inspect it afterwards disables every box and the
+      // submit control leaves the DOM with them.
+      boxMarkup: typeof parsed.boxMarkup === 'string' ? parsed.boxMarkup : '',
       // The save died and the call was read off the screen instead. `fresh`
       // then holds a synthesised chunk with NO provider id — the DOM has
       // none — and the round carries on as usual.
