@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs/promises';
 import { atomicWriteFile } from '@/lib/atomicWrite';
-import { ensureVoicechangerDataDir } from '@/lib/voicechangerPaths';
+import { ensureVoicechangerDataDir, quirksJsonPath } from '@/lib/voicechangerPaths';
 import {
-  quirksJsonPath, parseQuirks, withIdentityRules, unshownQuirkKeys,
+  parseQuirks, withIdentityRules, unshownQuirkKeys,
   type QuirkRules, type QuirksFile,
 } from '@/lib/voiceQuirks';
 

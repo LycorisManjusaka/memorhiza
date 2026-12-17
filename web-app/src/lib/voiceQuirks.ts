@@ -1,8 +1,12 @@
-import path from 'path';
-import { VOICECHANGER_DATA_DIR } from './voicechangerPaths';
-
 /**
  * local_data/voicechanger/quirks.json — per-speaker text rewrites.
+ *
+ * ⚠ THIS MODULE IS IMPORTED BY A CLIENT COMPONENT (IdentityQuirksPanel). It
+ * must stay pure: no `fs`, no `path`, no import of a module that reaches them.
+ * The file's LOCATION lives in lib/voicechangerPaths.ts with its siblings
+ * (speakersJsonPath, deviceSettingsPath). On 2026-12-18 a single
+ * `quirksJsonPath` here dragged voicechangerPaths — and its `fs` — into the
+ * browser bundle, and the dev server would not build at all.
  *
  * The voice changer applies these to a line of recognised speech before it is
  * synthesised, so one human can be spoken in several voices with several
@@ -38,8 +42,6 @@ export type QuirkRules = Record<string, string>;
 
 /** The whole file: key (identity name, or a legacy engine_* key) → rules. */
 export type QuirksFile = Record<string, QuirkRules>;
-
-export const quirksJsonPath = () => path.join(VOICECHANGER_DATA_DIR, 'quirks.json');
 
 /**
  * A key written by this editor is a bare identity name. A key of the form

@@ -64,6 +64,13 @@ export const VOICECHANGER_DATA_DIR = process.env.NEXUS_VOICECHANGER_DATA_DIR || 
 // changer optional: an identity with no voice still has a name.
 export const deviceSettingsPath = () => path.join(VOICECHANGER_DATA_DIR, 'device_settings.json');
 export const speakersJsonPath = () => path.join(VOICECHANGER_DATA_DIR, 'speakers.json');
+// Per-speaker text rewrites, edited by Preferences → User Identity. The RULES
+// about this file (which key shape is stable, what must never be deleted) live
+// in lib/voiceQuirks.ts, which is imported by a CLIENT component and therefore
+// may not touch `fs` or `path`. Only the location lives here, with its
+// siblings. Measured 2026-12-18: putting this one line in voiceQuirks.ts pulled
+// this whole module into the browser bundle and broke the build.
+export const quirksJsonPath = () => path.join(VOICECHANGER_DATA_DIR, 'quirks.json');
 // Coeiroink's speaker catalog, cached to disk by voice_changer.py's
 // _load_coeiroink_speakers() the same way speakers.json caches Voicevox's.
 export const coeiroinkSpeakersJsonPath = () => path.join(VOICECHANGER_DATA_DIR, 'coeiroink_speakers.json');
