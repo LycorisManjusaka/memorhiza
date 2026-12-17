@@ -336,9 +336,13 @@ test('engine: the reply command exists and reads its results from a file', () =>
   assert.match(py, /g\.add_argument\("--fnreply"/);
   assert.match(py, /ap\.add_argument\("--results"/);
   assert.match(py, /if args\.fnreply:\s*\n\s*return cmd_fnreply\(args\)/);
-  // The box, and the wait that makes Send appear at all.
+  // The box, and the wait that makes Send appear at all. The wait was two
+  // fixed looks (2.0 s then 4.5 s) until 先輩's 2026-12-17 turn filled both
+  // boxes and died on "no Send button appeared"; it polls now, so what is
+  // checked is that the engine still waits before giving up — not how.
   assert.match(py, /FN_BOX = '\[aria-label="Enter a function response"\]'/);
-  assert.match(py, /page\.wait_for_timeout\(2000\)/);
+  assert.ok(/_wait_fn_send_button\(page\)/.test(py),
+    'cmd_fnreply must wait for Send rather than look once');
   // Position is the only pairing on the way in, so it is checked on the way out.
   assert.match(py, /a different result was recorded against this call/);
   // No needRebuild here: rebuilding would re-ask the model and re-run the tools.

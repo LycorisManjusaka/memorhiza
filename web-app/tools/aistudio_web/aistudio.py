@@ -3099,6 +3099,66 @@ def _fn_send_button(page):
     return None
 
 
+def _wait_fn_send_button(page, seconds=15.0):
+    """Poll for the Send button instead of taking two snapshots at it.
+
+    先輩, 2026-12-17 10:00: two results went into their boxes in 0.2 s each —
+    the page kept both values, they are still in the DOM, 37557 and 36 chars —
+    and then the button was looked for twice, at 2.0 s and at 4.5 s, and the
+    turn died on "no Send button appeared". The same code had sent three
+    results the day before, and `git log -S` shows this path unchanged since
+    154bbb7, so nothing here broke; the page answered differently.
+
+    The 1.8 s in `_fn_send_button` was measured on a 19-character reply. This
+    round filled 37557 characters into a 0.73 MB conversation that the engine
+    itself had already decided needed 132 s just to render. Polling costs
+    nothing when the button is on time and cannot make a renamed button appear,
+    so it separates "late" from "renamed" without betting on either.
+    """
+    t0 = time.time()
+    while True:
+        b = _fn_send_button(page)
+        if b is not None:
+            return b, round(time.time() - t0, 1)
+        if time.time() - t0 >= seconds:
+            return None, round(time.time() - t0, 1)
+        time.sleep(0.3)
+
+
+def _describe_buttons(page, limit=40):
+    """Every visible button's text and aria-label — for a FAILED Send.
+
+    `_fn_send_button` asks for the English word three ways. 59992ab had to
+    stop doing exactly that for the more-actions menu, because AI Studio's UI
+    is PARTLY translated: on this account the trigger reads その他の操作を表示
+    while `Enter a prompt` next to it is still English, and 2026-12-15's label
+    sweep found three of six aria-labels had gone. Whether Send went the same
+    way is not measured — but if it did, it is in this list, under its new
+    name, and the next failure says so instead of leaving two numbers behind.
+    """
+    rows = []
+    try:
+        loc = page.locator("button")
+        n = loc.count()
+    except Exception:
+        return rows
+    for i in range(min(n, 220)):
+        b = loc.nth(i)
+        try:
+            if not b.is_visible():
+                continue
+            t = re.sub(r"\s+", " ", (b.inner_text() or "")).strip()
+            a = b.get_attribute("aria-label")
+            if not (t or a):
+                continue
+            rows.append({"text": t[:50], "aria": a, "enabled": b.is_enabled()})
+        except Exception:
+            continue
+        if len(rows) >= limit:
+            break
+    return rows
+
+
 def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
     """Read the answer the Drive file never received.
 
@@ -3201,7 +3261,7 @@ def cmd_fnreply(args):
     name = os.path.basename(p)
     ent = (_SERVE or {}).get("pages", {}).get(name)
 
-    def fail(why, mismatch=None, page_boxes=None):
+    def fail(why, mismatch=None, page_boxes=None, buttons=None, picture=None):
         out(f"[fnreply] {why}")
         # NOT `pageCalls`: that key already carries the widest TEXT around each
         # box (strings, from _page_pending_calls, read after a blank tail).
@@ -3209,7 +3269,9 @@ def cmd_fnreply(args):
         # cannot be written.
         _result_write(args, {"ok": False, "error": why, "fresh": [],
                              "attachFailed": [], "mismatch": mismatch or [],
-                             "pageBoxes": page_boxes or []})
+                             "pageBoxes": page_boxes or [],
+                             "pageButtons": buttons or [],
+                             "picture": picture})
 
     try:
         with open(args.results, "r", encoding="utf-8") as fh:
@@ -3310,14 +3372,19 @@ def cmd_fnreply(args):
             b.fill(text, timeout=max(60000, act_limit(args)))
             out(f"[fnreply] {r.get('name')}: {len(text)} chars in {time.time() - t0:.1f}s")
         # Angular needs a moment before it offers Send (see _fn_send_button).
-        page.wait_for_timeout(2000)
-        btn = _fn_send_button(page)
+        btn, waited = _wait_fn_send_button(page)
         if btn is None:
-            page.wait_for_timeout(2500)
-            btn = _fn_send_button(page)
-        if btn is None:
+            seen = _describe_buttons(page)
+            boxes_now = _describe_fn_boxes(page)
+            out(f"[fnreply] no Send after {waited}s. buttons on the page:")
+            for row in seen:
+                out(f"[fnreply]   {row['text']!r} aria={row['aria']!r} "
+                    f"en={row['enabled']}")
+            shot = debug_shot(page, "fnreply_no_send")
             _drop_kept(name)
-            return fail("no Send button appeared for the function response")
+            return fail(f"no Send button appeared for the function response "
+                        f"(waited {waited}s)",
+                        page_boxes=boxes_now, buttons=seen, picture=shot)
         t_send = time.time()
         btn.click(timeout=act_limit(args))
         out(f"[fnreply] sent {len(results)} result(s)")

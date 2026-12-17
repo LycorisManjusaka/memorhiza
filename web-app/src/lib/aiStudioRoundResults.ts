@@ -119,3 +119,29 @@ export function describeAiStudioRoundFailure(opts: {
     ? `\n\n向こうの画面が待っていた箱: ${left}\n渡そうとしたもの: ${right}`
     : `\n\nBoxes the page was waiting on: ${left}\nPrepared: ${right}`;
 }
+
+export function describeAiStudioButtons(opts: {
+  buttons: readonly { text: string; aria: string | null; enabled?: boolean }[];
+  ja: boolean;
+}): string {
+  // Only for the Send that never appeared. 先輩, 2026-12-17: the results went
+  // into their boxes and the submit control was never found under the English
+  // name the engine asks for, three ways. Whether it is late or renamed is not
+  // measured — but AI Studio's UI is partly translated on this account, and
+  // 59992ab had to stop matching a translated aria-label once already. If the
+  // button is now 送信, it is in this list, and the person reading the notice
+  // sees it without anyone opening a browser.
+  const { buttons, ja } = opts;
+  if (!buttons.length) return '';
+  const rows = buttons
+    .slice(0, 40)
+    .map((b) => {
+      const label = b.text || b.aria || '?';
+      const aria = b.aria && b.aria !== b.text ? ` [${b.aria}]` : '';
+      return `${label}${aria}${b.enabled === false ? (ja ? '(無効)' : '(disabled)') : ''}`;
+    })
+    .join(' / ');
+  return ja
+    ? `\n\nそのとき画面に出ていたボタン: ${rows}`
+    : `\n\nButtons on the page at that moment: ${rows}`;
+}

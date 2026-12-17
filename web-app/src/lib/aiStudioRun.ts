@@ -801,7 +801,7 @@ export async function replyAiStudioFunctions(opts: {
   results: readonly { name: string; id: string | null; text: string; spare?: boolean }[];
   timeoutSec?: number;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; viaScreen?: boolean; viaWire?: boolean; viaWireCall?: boolean }> {
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; pageButtons?: { text: string; aria: string | null; enabled: boolean }[]; viaScreen?: boolean; viaWire?: boolean; viaWireCall?: boolean }> {
   if (!(await aiStudioServer(opts.dataDir))) {
     return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
   }
@@ -855,6 +855,18 @@ export async function replyAiStudioFunctions(opts: {
             name: b?.name == null ? null : String(b.name),
             argKeys: Array.isArray(b?.argKeys) ? b.argKeys.map((k: unknown) => String(k)) : null,
             head: String(b?.head ?? ''),
+          }))
+        : [],
+      // Written only when the results went into their boxes and no Send button
+      // was ever found. 先輩, 2026-12-17 10:00: the page kept both values and
+      // the turn died on an English name asked for three ways. `59992ab` had
+      // to stop matching a translated aria-label once already, so the labels
+      // that WERE there go in the notice, under whatever name they carry.
+      pageButtons: Array.isArray(parsed.pageButtons)
+        ? parsed.pageButtons.map((b: any) => ({
+            text: String(b?.text ?? ''),
+            aria: b?.aria == null ? null : String(b.aria),
+            enabled: b?.enabled !== false,
           }))
         : [],
       // The save died and the call was read off the screen instead. `fresh`
