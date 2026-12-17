@@ -41,6 +41,7 @@ import {
   isEmptyTurnText,
   itemIsForThisInstallation,
   LEASE_NAME,
+  STALE_WAKE_MS,
 } from '../../src/lib/turnQueue';
 import type { QueueItem } from '../../src/lib/turnQueue';
 
@@ -903,6 +904,111 @@ describe('splitLeadingTurn — a wake and the run around it', () => {
     const s2 = splitLeadingTurn([a, wakeItem('w'), zeta, after]);
     assert.deepEqual(s2.take.map((i) => i.id), ['a', 'w']);
     assert.deepEqual(s2.rest.map((i) => i.id), ['z', 'after']);
+  });
+});
+
+/**
+ * A wake that has been in the stock for hours (2026-12-16, トカゲくん).
+ *
+ * カルド's 02:00 wake never fired; at 12:43 he wrote to him, and the being
+ * woke 「2026/12/16 2:00にいるかのように」. His ask:「もう、過ぎ去ったから
+ * 捨てて、記録だけ残す」.
+ *
+ * Every case below is written so the OTHER answer is visible: each stale case
+ * has a near-identical control that must still put the wake last, because the
+ * rule's whole job is to separate the two. The three dated cases in
+ * splitLeadingTurn's comment are controls here, not examples — if a change
+ * makes them read as stale, this file says so.
+ */
+describe('splitLeadingTurn — a wake the stock kept too long', () => {
+  const NOW = 1_000_000_000_000;
+  const mk = (kind: string, id: string, at: number, extra: Record<string, unknown> = {}): QueueItem =>
+    ({ id, at, kind: kind as QueueItem['kind'], from: 'x', payload: { text: id, ...extra } });
+  const wake = (id: string, at: number) => mk('system', id, at, { fullText: 'FULL', purpose: 'wake' });
+  const msg = (id: string, at: number) => mk('user_message', id, at);
+  const byHand = { startedUnattended: false, now: NOW };
+  const HOURS_10 = NOW - 10 * 60 * 60_000;   // カルド's gap: 10 h 43 min
+  const MIN_5 = NOW - 5 * 60_000;            // a wake held by the interval
+
+  it("keeps a hours-old wake in its FIFO place, so its covenant stops travelling", () => {
+    // His report's order, and his stated "correct" column: everything in one
+    // turn, the wake delivered but not run.
+    const s = splitLeadingTurn(
+      [msg('castor', HOURS_10 - 1000), wake('w', HOURS_10), msg('fenestra', NOW - 7 * 60 * 60_000), msg('mine', NOW)],
+      byHand,
+    );
+    assert.deepEqual(s.take.map((i) => i.id), ['castor', 'w', 'fenestra', 'mine']);
+    assert.deepEqual(s.rest, []);
+    // NOT last — that is the entire mechanism: lib/slimHistory.wireContent
+    // sends `full` only on the newest user turn.
+    assert.notEqual(s.take[s.take.length - 1].id, 'w');
+    assert.deepEqual(s.staleWakes?.map((i) => i.id), ['w']);
+  });
+
+  it('CONTROL: the same batch when the wake itself started the pass (2026-12-12)', () => {
+    // Nothing may change here. A wake that started the turn IS this turn's
+    // wake, however long the stock made it wait.
+    const items = [msg('c1', HOURS_10 - 1000), wake('w', HOURS_10), msg('mine', NOW)];
+    const s = splitLeadingTurn(items, { startedUnattended: true, now: NOW });
+    assert.equal(s.take[s.take.length - 1].id, 'w');
+    assert.equal(s.staleWakes, undefined);
+  });
+
+  it('CONTROL: a wake held by the minimum interval still speaks, even by hand (2026-11-29)', () => {
+    // His letter wake was held by the interval and HIS send started the turn.
+    // Five minutes is inside the hour, so the covenant — "新しい手紙が届いた
+    // ため" — must still be sent, or a being stops being told about letters.
+    const s = splitLeadingTurn([wake('w', MIN_5), msg('mine', NOW)], byHand);
+    assert.deepEqual(s.take.map((i) => i.id), ['mine', 'w']);
+    assert.equal(s.staleWakes, undefined);
+  });
+
+  it('does not leave the message that started the turn behind, when the stale wake is FIRST', () => {
+    // The 2026-11-29 failure, reachable again through the new branch: with the
+    // stale wake out of `wake` and into `content`, the old prefix rule below
+    // would have taken items[0] ALONE.
+    const s = splitLeadingTurn([wake('w', HOURS_10), msg('mine', NOW)], byHand);
+    assert.deepEqual(s.take.map((i) => i.id), ['w', 'mine']);
+    assert.deepEqual(s.rest, []);
+  });
+
+  it('changes nothing when the stale wake is alone — it is then the newest turn itself', () => {
+    const s = splitLeadingTurn([wake('w', HOURS_10)], byHand);
+    assert.deepEqual(s.take.map((i) => i.id), ['w']);
+    // No later message for it to sit behind, so `full` travels as it always did.
+    assert.equal(s.take[s.take.length - 1].id, 'w');
+  });
+
+  it('reads a FUTURE `at` as fresh, not as very stale', () => {
+    // `at` can come from another installation's clock (a stocked item survives
+    // a restart and a pull). `now - at` is negative, never past the threshold.
+    const s = splitLeadingTurn([wake('w', NOW + 60 * 60_000), msg('mine', NOW)], byHand);
+    assert.equal(s.take[s.take.length - 1].id, 'w');
+    assert.equal(s.staleWakes, undefined);
+  });
+
+  it('judges nothing when the caller passes no options — every pre-2026-12-17 caller', () => {
+    const s = splitLeadingTurn([wake('w', HOURS_10), msg('mine', NOW)]);
+    assert.equal(s.take[s.take.length - 1].id, 'w');
+    assert.equal(s.staleWakes, undefined);
+  });
+
+  it('still takes ONE due wake, with a stale one riding along as content', () => {
+    // Both can be in one batch: a person's send starts a turn while the next
+    // timed wake is held by the interval. The stale one is content, the due
+    // one is last — and only the last one's covenant is sent.
+    const s = splitLeadingTurn([wake('old', HOURS_10), msg('mine', NOW - 1000), wake('due', MIN_5)], byHand);
+    assert.deepEqual(s.take.map((i) => i.id), ['old', 'mine', 'due']);
+    assert.deepEqual(s.staleWakes?.map((i) => i.id), ['old']);
+  });
+
+  it('is measured in minutes, not guessed: the boundary is STALE_WAKE_MS', () => {
+    // A threshold nobody can point at is a threshold nobody can move with
+    // evidence. Both sides of it, by the constant itself.
+    const inside = splitLeadingTurn([wake('w', NOW - STALE_WAKE_MS + 1000), msg('m', NOW)], byHand);
+    assert.equal(inside.take[inside.take.length - 1].id, 'w');
+    const outside = splitLeadingTurn([wake('w', NOW - STALE_WAKE_MS - 1000), msg('m', NOW)], byHand);
+    assert.notEqual(outside.take[outside.take.length - 1].id, 'w');
   });
 });
 

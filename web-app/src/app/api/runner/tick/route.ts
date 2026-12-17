@@ -541,6 +541,11 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
           saveLog,
           chatPost,
           globalSettings,
+          // Who started this pass. The SAME question the hold, the interval
+          // and the auto-turn ledger all ask of these two flags (lines 419,
+          // 431, 495, 710) — asked once more so a wake left in the stock for
+          // hours is kept rather than run (lib/turnQueue.STALE_WAKE_MS).
+          startedUnattended: passIsUnattended(opts),
           // ⚠ WAS `t.settings.enableReadConversation === true` until 2026-11-02.
           // No being has that key — it is the name of the REQUEST field, not of
           // the stored setting, so every runner turn silently had no

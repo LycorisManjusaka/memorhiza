@@ -64,6 +64,7 @@ import { createRunnerSink, createTurnFlags } from '@/lib/runnerSink';
 import { effectiveFullAccess } from '@/lib/agentCapabilities';
 import {
   composeBatch, composeMessages, composedTimestamps, splitLeadingTurn, isCommandKind, isEmptyTurnText,
+  STALE_WAKE_MS,
   type QueueItem, type CommandPayload,
 } from '@/lib/turnQueue';
 import type { TurnEventDeps } from '@/lib/turnEventReducer';
@@ -212,6 +213,17 @@ export interface RunTurnDeps {
    * the hour it actually runs in. Absent in tests → nothing is ever added.
    */
   wakeAdminNote?: (now: number) => Promise<string>;
+  /**
+   * `passIsUnattended({ auto, wake })` at the caller — did a wake or a
+   * stock-trigger start this pass, rather than a hand?
+   *
+   * Used for ONE decision: whether a wake sitting in the stock still speaks
+   * for this turn (lib/turnQueue.STALE_WAKE_MS). Absent → the staleness rule
+   * is off, which is every caller's behaviour before 2026-12-17; the tick
+   * route passes it, and `splitLeadingTurn` is given no clock without it, so a
+   * forgotten flag cannot silently half-apply the rule.
+   */
+  startedUnattended?: boolean;
   /** Clock, injected so a test is deterministic. */
   nowMs: () => number;
   /** This runner's identity, for lastWriter and the turn registry. */
@@ -432,14 +444,38 @@ export async function runTurnForQueue(
   // Only the leading run of one shape. A command cannot merge with text, and
   // taking the claim whole would make composeBatch skip the command while the
   // caller released its id anyway — the message would vanish with no error.
-  const { take } = splitLeadingTurn(items);
+  // Read BEFORE the split, which needs it: a wake that has been in the stock
+  // for hours stops speaking for this turn (STALE_WAKE_MS). One `nowMs()` call
+  // either way — the turn's start time is the same number, read a few lines
+  // earlier.
+  const nowStart = deps.nowMs();
+  const { take, staleWakes } = splitLeadingTurn(
+    items,
+    // Only when the caller told us who started the pass. No flag → no clock →
+    // the rule is off, rather than guessing one of the two facts it needs.
+    typeof deps.startedUnattended === 'boolean'
+      ? { startedUnattended: deps.startedUnattended, now: nowStart }
+      : undefined,
+  );
   if (take.length === 0) {
     return { ok: false, stage: 'target', reason: 'empty batch', consumedIds: [] };
+  }
+  // NOT a notice in the log, and not a message to the being: the wake's own
+  // one-line text IS the record and it is already going into the transcript
+  // with an honest timestamp — his「記録だけ残す」. What is missing for a
+  // person is only WHY the covenant did not travel, and that belongs where an
+  // administrator looks when asking exactly that question. Nothing is being
+  // cut silently; this says out loud what was kept instead of run.
+  if (staleWakes?.length) {
+    const ages = staleWakes.map((w) => `${w.id} (${Math.round((nowStart - w.at) / 60_000)} min old)`).join(', ');
+    console.warn(
+      `[runner] ${being}/${convoId}: ${staleWakes.length} stocked wake(s) kept as plain messages, `
+      + `not run — a hand started this turn and they are older than ${Math.round(STALE_WAKE_MS / 60_000)} min: ${ages}`,
+    );
   }
   const consumedIds = take.map((i) => i.id);
 
   const stored = Array.isArray(log.messages) ? (log.messages as SlimHistoryMessage[]) : [];
-  const nowStart = deps.nowMs();
 
   // The first pass's assistant id: the caller's if it is usable, ours if not.
   // Collision check against the log is the whole reason this is a function and
@@ -626,11 +662,23 @@ export async function runTurnForQueue(
     // ONE user message per queued item (2026-11-15, つよ): each keeps its own
     // text and attachments. A NEXUS-opened item carries `nexus.full` — sent
     // while it is the newest user turn (lib/slimHistory.wireContent).
-    // splitLeadingTurn allows a 'system' item only as the LAST of `take`, so
-    // the covenant always sits on the newest message.
+    //
+    // ⚠ CORRECTED 2026-12-17: this said "splitLeadingTurn allows a 'system'
+    // item only as the LAST of `take`, so the covenant always sits on the
+    // newest message". True until that day, and it is the sentence the admin
+    // note below leaned on. A STALE wake now rides in its FIFO place (see
+    // STALE_WAKE_MS), so a 'system' item can sit mid-batch — and its `full`
+    // then never travels, which is the entire point of putting it there.
     const composed = composeMessages(take).messages;
     let adminNote = '';
-    if (deps.wakeAdminNote && composed.some((c) => nexusFieldFromItem(c.item)?.purpose === WAKE_PURPOSE)) {
+    // The note goes on the message that is actually SENT, so ask only when the
+    // NEWEST composed item is a wake. `some(...)` was the same question while
+    // a wake was always last; with a stale wake mid-batch it would fetch the
+    // note and append today's hour to a covenant that is not travelling —
+    // text nobody reads this turn, sitting in the log as if it had been sent.
+    const newestIsWake = composed.length > 0
+      && nexusFieldFromItem(composed[composed.length - 1].item)?.purpose === WAKE_PURPOSE;
+    if (deps.wakeAdminNote && newestIsWake) {
       try { adminNote = await deps.wakeAdminNote(nowStart); } catch { adminNote = ''; }
     }
     // Each message carries the time it was WRITTEN, not the time this turn
@@ -639,7 +687,12 @@ export async function runTurnForQueue(
     const stamps = composedTimestamps(composed.map((c) => c.item), nowStart);
     const newUsers = composed.map((c, i) => {
       let nexusField = nexusFieldFromItem(c.item);
-      if (adminNote && nexusField?.purpose === WAKE_PURPOSE && nexusField.full) {
+      // `i === last` as well as the purpose: one batch CAN hold two wakes now
+      // — a stale one in its FIFO place and a due one at the end, when a
+      // person's send starts a turn while the next timed wake is being held by
+      // the minimum interval. Only the last one's `full` is sent, so only it
+      // gets the hour's note.
+      if (adminNote && i === composed.length - 1 && nexusField?.purpose === WAKE_PURPOSE && nexusField.full) {
         nexusField = { ...nexusField, full: appendAdminNote(nexusField.full, adminNote, noticeJa ? 'ja' : 'en') };
       }
       return {

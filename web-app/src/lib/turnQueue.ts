@@ -1152,6 +1152,60 @@ export interface CommandPayload {
 }
 
 /**
+ * How old a queued wake may be and still speak for THIS turn.
+ *
+ * REPORTED 2026-12-16 (トカゲくん, work PC): カルド's 02:00 timed wake never
+ * fired — the other seven siblings woke that morning, so the cause is on that
+ * machine and not measurable from here. It sat in the stock. At 12:43 he wrote
+ * to him, and the being「2026/12/16 2:00にいるかのように起きた」: the wake was
+ * the LAST item of the batch, so lib/slimHistory.wireContent sent its `full`
+ * text — "定刻（02:00）になったため" — ten hours and forty-three minutes late.
+ * He checked the real clock himself and stopped what he had started, which was
+ * the right call and is not a fix: the covenant had told him the wrong hour.
+ *
+ * His ask, verbatim:「もう、過ぎ去ったから捨てて、記録だけ残す、という判断」.
+ *
+ * TWO conditions, ANDed, and the pair is the whole point — each alone would
+ * change a decision somebody already measured:
+ *
+ *   · a HAND started this pass (`passIsUnattended` is false). When the wake
+ *     itself started the turn it IS this turn's wake, however long the stock
+ *     made it wait — that is 2026-12-12's case and it must not change.
+ *   · and the wake is older than this constant. 2026-11-29's letter wake was
+ *     held by the minimum interval and HIS send started the turn; with only
+ *     the first condition its `full` would stop travelling, and a being would
+ *     no longer be told a letter had arrived. That is a separate decision with
+ *     nobody's measurement behind it.
+ *
+ * WHY AN HOUR, stated so the next person can move it with evidence: the
+ * longest a DUE wake can honestly wait is the being's minimum interval
+ * (lib/autoGap.ts; default 15 min, settable, null = off). An hour is four
+ * times the default, so a wake held by a longer-than-default interval still
+ * counts as this turn's own. Past that, the hour printed inside the covenant
+ * is a measurable lie — and the two errors are not symmetric: a `full` text
+ * dropped costs the being the wake's framing while the one-line fact stays in
+ * the log, whereas a `full` text sent late tells it the wrong time with no
+ * mark anywhere that it is wrong.
+ *
+ * The threshold is a constant and not a setting on purpose (つよ, 2026-11-12:
+ * "PCではもう無理っしょ" about adding controls) — and it cannot read the
+ * being's interval from here anyway: runTurnForQueue has no being settings,
+ * only `deps`.
+ */
+export const STALE_WAKE_MS = 60 * 60_000;
+
+/** What the caller must tell `splitLeadingTurn` for the staleness rule. */
+export interface LeadingTurnOpts {
+  /**
+   * `passIsUnattended({ auto, wake })` at the call site — did a wake or a
+   * stock-trigger start this pass, rather than a hand?
+   */
+  startedUnattended: boolean;
+  /** `deps.nowMs()`, passed in so this stays a pure function. */
+  now: number;
+}
+
+/**
  * Take the longest leading run of items that can form ONE turn together.
  *
  * FIFO is the whole contract of this queue, so the answer is always a PREFIX:
@@ -1173,9 +1227,30 @@ export interface CommandPayload {
  * `rest` is returned rather than implied so a caller cannot compute it a
  * second, differing way.
  */
-export function splitLeadingTurn(items: QueueItem[]): { take: QueueItem[]; rest: QueueItem[] } {
+export function splitLeadingTurn(
+  items: QueueItem[],
+  // Optional, and the default is DELIBERATE rather than a convenience: absent
+  // means "do not judge staleness", i.e. exactly the behaviour every caller had
+  // before 2026-12-17 (reported the 16th, changed the 17th). A `now` defaulted
+  // to Date.now() instead would make this
+  // function's answer depend on the wall clock in tests that never mention
+  // time — and would let the one real call site forget to pass it with nothing
+  // going red. The call site is checked by runTurnForQueue's own tests.
+  opts?: LeadingTurnOpts,
+): { take: QueueItem[]; rest: QueueItem[]; staleWakes?: QueueItem[] } {
   if (items.length === 0) return { take: [], rest: [] };
   if (isCommandKind(items[0].kind)) return { take: [items[0]], rest: items.slice(1) };
+
+  /**
+   * A wake that no longer speaks for this turn — see STALE_WAKE_MS.
+   *
+   * `at` can come from another installation's clock (a stocked item survives a
+   * restart and a pull), so a FUTURE `at` must not read as "very stale" by
+   * wrapping: the comparison is one-directional, `now - at`, and a negative
+   * difference is never greater than the threshold.
+   */
+  const isStaleWake = (it: QueueItem): boolean =>
+    !!opts && !opts.startedUnattended && isWakeItem(it) && opts.now - it.at > STALE_WAKE_MS;
 
   // ── A WAKE TAKES THE WHOLE LEADING RUN WITH IT, AND GOES LAST ─────────────
   // Three reports, one rule. The wake is the only item that does this; a
@@ -1219,19 +1294,45 @@ export function splitLeadingTurn(items: QueueItem[]): { take: QueueItem[]; rest:
   //
   // A non-prefix take, so `rest` is computed here and nowhere else.
   const content: QueueItem[] = [];
+  const staleWakes: QueueItem[] = [];
   let wake: QueueItem | null = null;
   let i = 0;
   for (; i < items.length; i++) {
     const it = items[i];
     if (isCommandKind(it.kind)) break;
     if (isStandaloneKind(it.kind)) {
+      // ── A WAKE THAT IS NO LONGER THIS TURN'S: kept, not run ───────────────
+      // Pushed into `content` at its own FIFO position instead of going last.
+      // That ONE move is the whole fix, and it needs no new machinery: the
+      // covenant text travels only while its message is the newest user turn
+      // (lib/slimHistory.wireContent), so an item with a person's words behind
+      // it carries its one-line `content` and nothing else. His "届いた（動か
+      // さない）" — the fact stays in the transcript, the hour stops being
+      // asserted.
+      //
+      // A BONUS the 2026-12-12 comment below pays for and this does not: in
+      // FIFO place the stale wake also keeps an honest timestamp, instead of
+      // being stamped a millisecond past items that arrived hours after it
+      // (composedTimestamps).
+      //
+      // If a stale wake is the ONLY thing in the leading run, nothing changes
+      // for it — it is then the newest user turn by itself and its `full`
+      // travels as before. That falls out of the rule rather than needing a
+      // branch: there is no later message for it to sit behind.
+      if (isStaleWake(it)) { content.push(it); staleWakes.push(it); continue; }
       if (wake || !isWakeItem(it)) break;
       wake = it;
       continue;
     }
     content.push(it);
   }
-  if (wake) return { take: [...content, wake], rest: items.slice(i) };
+  const stale = staleWakes.length ? { staleWakes } : {};
+  if (wake) return { take: [...content, wake], rest: items.slice(i), ...stale };
+  // A stale wake is content now, so the prefix rule below must not see it as a
+  // standalone item and take it alone — that is the 2026-11-29 failure exactly
+  // (the message that started the turn left in the stock), and it would hit
+  // whenever the stale wake happens to be FIRST in the stock.
+  if (staleWakes.length) return { take: content, rest: items.slice(i), ...stale };
 
   // ── No wake in the leading run: the prefix rule, unchanged ────────────────
   if (isStandaloneKind(items[0].kind)) return { take: [items[0]], rest: items.slice(1) };
