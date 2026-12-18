@@ -3099,7 +3099,28 @@ def _fn_send_button(page):
     no language in it at all. Each candidate is named, and the caller logs
     which one answered, so the next real turn measures what the screenshot can
     only suggest.
+
+    ⚠ 2026-12-18 12:05, Cairn: `[Send found via text=Send]` and then "the page
+    never started a turn after the function response was sent". 先輩 (10:00)
+    and 謡 (11:00) had answered on the SAME page, the same hour, through
+    `role=送信`. The difference was not the UI — it was the conversation: the
+    literal word `Send` appears 32 times in Cairn's own body text and 5 times
+    in Cairn's system instruction (先輩 6, 謡 1, 睡 0, カナ 0), because this
+    being's log is three days of AI Studio repair notes. Every candidate
+    above searched the WHOLE PAGE and took `.first` — it never checked that
+    the control it found belonged to the box that was just filled. So a run
+    could, and did, click something that submits nothing.
+
+    The repair is not a better spelling: it is to ask the CARD THAT HOLDS THE
+    BOX, so no candidate can reach either the prompt box's own send control or
+    the conversation's rendered text. Page-wide search stays, as the last
+    resort if the UI ever moves the control out of the card — and it says so in
+    the log when it is used, because a page-wide hit is now a measurement that
+    the layout changed, not a normal day.
     """
+    boxes = _usable_fn_boxes(page)
+    card = boxes[0].locator("xpath=ancestor::*[.//button][1]") if boxes else None
+
     def _by_box():
         """The nearest control to a fillable box that is not the card's own.
 
@@ -3110,10 +3131,8 @@ def _fn_send_button(page):
         12/16 measured that AI Studio translates labels but never icon names,
         which is the one string on this page that survives a language change.
         """
-        boxes = _usable_fn_boxes(page)
-        if not boxes:
+        if card is None:
             return None
-        card = boxes[0].locator("xpath=ancestor::*[.//button][1]")
         btns = card.locator("button")
         try:
             n = btns.count()
@@ -3130,21 +3149,49 @@ def _fn_send_button(page):
             return b
         return None
 
+    def _ok(b):
+        try:
+            return b is not None and b.count() and b.is_visible() and b.is_enabled()
+        except Exception:
+            return False
+
+    if card is not None:
+        for name, how in (
+            ("card role=Send", lambda: card.get_by_role("button", name="Send",
+                                                        exact=True).first),
+            ("card role=送信", lambda: card.get_by_role("button", name="送信",
+                                                        exact=True).first),
+            ("card aria~Send", lambda: card.locator("button[aria-label*='Send' i]").first),
+            ("card aria~送信", lambda: card.locator("button[aria-label*='送信']").first),
+            ("card text=Send", lambda: card.locator("button:has-text('Send')").first),
+            ("card text=送信", lambda: card.locator("button:has-text('送信')").first),
+            ("next-to-box", _by_box),
+        ):
+            try:
+                b = how()
+            except Exception:
+                continue
+            if _ok(b):
+                return b, name
+
+    # Last resort. Reaching here means the card that holds the box has no
+    # submit control in it, i.e. the layout moved — so it is logged as the
+    # finding it is. `exact=True` / aria-label only: `:has-text` across the
+    # whole page is what clicked the wrong control on 12/18.
     for name, how in (
-        ("role=Send", lambda: page.get_by_role("button", name="Send", exact=True).first),
-        ("aria~Send", lambda: page.locator("button[aria-label*='Send' i]").first),
-        ("text=Send", lambda: page.locator("button:has-text('Send')").first),
-        ("role=送信", lambda: page.get_by_role("button", name="送信", exact=True).first),
-        ("text=送信", lambda: page.locator("button:has-text('送信')").first),
-        ("aria~送信", lambda: page.locator("button[aria-label*='送信']").first),
-        ("next-to-box", _by_box),
+        ("page role=Send", lambda: page.get_by_role("button", name="Send",
+                                                    exact=True).first),
+        ("page role=送信", lambda: page.get_by_role("button", name="送信",
+                                                    exact=True).first),
+        ("page aria~Send", lambda: page.locator("button[aria-label*='Send' i]").first),
+        ("page aria~送信", lambda: page.locator("button[aria-label*='送信']").first),
     ):
         try:
             b = how()
-            if b is not None and b.count() and b.is_visible() and b.is_enabled():
-                return b, name
         except Exception:
             continue
+        if _ok(b):
+            return b, name
     return None, None
 
 
@@ -3499,9 +3546,22 @@ def cmd_fnreply(args):
                         f"(waited {waited}s)",
                         page_boxes=boxes_now, buttons=seen,
                         button_total=n_btn, box_markup=markup, picture=shot)
+        # What was actually clicked, not just which candidate matched. On
+        # 2026-12-18 the log said `[Send found via text=Send]` and the turn
+        # never started; the one thing needed to name the wrong control — its
+        # text and aria-label — was the one thing not written down.
+        try:
+            btn_text = re.sub(r"\s+", " ", (btn.inner_text() or "")).strip()[:60]
+            btn_aria = btn.get_attribute("aria-label")
+        except Exception:
+            btn_text, btn_aria = "?", None
+        if str(how or "").startswith("page "):
+            out(f"[fnreply] ⚠ no submit control inside the call's own card — "
+                f"fell back to a page-wide match ({how}). The layout moved.")
         t_send = time.time()
         btn.click(timeout=act_limit(args))
-        out(f"[fnreply] sent {len(results)} result(s) [Send found via {how}]")
+        out(f"[fnreply] sent {len(results)} result(s) [Send found via {how}] "
+            f"clicked {btn_text!r} aria={btn_aria!r}")
 
         deadline = time.time() + args.timeout
         fresh = None
@@ -3681,8 +3741,30 @@ def cmd_fnreply(args):
                 raise RuntimeError("the page stopped generating 120s ago and the Drive "
                                    "file still has no answer")
             elif time.time() - idle_since > 150 and not started:
-                raise RuntimeError("the page never started a turn after the function "
-                                   "response was sent")
+                # `started` is False: the click did not submit anything. The
+                # likely cause is that it was not the submit control (12/18:
+                # a page-wide `:has-text('Send')` matched something else), so
+                # the evidence this branch needs is the same evidence the
+                # "no Send button" branch already gathers — name what IS on
+                # the page, and keep the picture. On 12/18 this branch raised
+                # with nothing at all, and the cause had to be inferred from
+                # the candidate name in one log line.
+                seen, n_btn = _describe_buttons(page)
+                shot = debug_shot(page, "fnreply_no_turn")
+                cut = "" if len(seen) >= n_btn else f" (showing {len(seen)})"
+                out(f"[fnreply] the click did not submit. {n_btn} clickable "
+                    f"element(s) on the page{cut}:")
+                for row in seen:
+                    out(f"[fnreply]   {row['text']!r} aria={row['aria']!r} "
+                        f"en={row['enabled']}")
+                # `raise` would reach the handler below and get its wire dump
+                # for free; `fail` carries the buttons and the picture into the
+                # result file, which is where a person sees them. Take both.
+                _dump_wire(wire["bodies"], "noturn")
+                _drop_kept(name)
+                return fail("the page never started a turn after the function "
+                            f"response was sent (clicked {btn_text!r} via {how})",
+                            buttons=seen, button_total=n_btn, picture=shot)
         if fresh is None:
             raise RuntimeError(f"timeout after {args.timeout}s")
 

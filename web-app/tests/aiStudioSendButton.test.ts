@@ -63,12 +63,86 @@ test('Send is asked for in ways that do not all depend on English', () => {
   // above them explains the screenshot and contains the word. 12/16 burned the
   // same way: a probe grepped for a helper name and found it in a comment.
   const fn = fnBody('_fn_send_button');
-  const code = fn.slice(fn.indexOf('def _by_box'));
+  const code = fn.slice(fn.indexOf('boxes = _usable_fn_boxes(page)'));
   assert.ok(code.includes('"Send"') || code.includes("'Send'"),
     'the English names must stay as candidates');
   assert.ok(code.includes('送信'), 'the label on the screenshot must be a candidate');
   assert.ok(/_usable_fn_boxes\(page\)/.test(code),
-    'at least one candidate must start from the box, which has no language in it');
+    'the search must start from the box, which has no language in it');
+  assert.ok(/ancestor::\*\[\.\/\/button\]\[1\]/.test(code),
+    'the card that holds the box must be the base the candidates ask');
+});
+
+test('no candidate reaches outside the call\'s own card by substring', () => {
+  // ⚠ 2026-12-18 12:05, Cairn: `[Send found via text=Send]`, then "the page
+  // never started a turn". 先輩 and 謡 answered on the SAME page in the same
+  // hour via `role=送信`. The variable was the CONVERSATION, not the UI: the
+  // word `Send` occurs 32 times in Cairn's body text (先輩 6, 謡 1, 睡 0,
+  // カナ 0), so a page-wide `button:has-text('Send')` had something to find
+  // that submits nothing.
+  //
+  // This test is about the RECEIVER, not the spelling: substring matching may
+  // only be asked of the card that holds the box. Checking label strings is
+  // what broke this file five times; checking which object is being searched
+  // is the property that failed.
+  const fn = fnBody('_fn_send_button');
+  const receivers = [...fn.matchAll(/\b(\w+)\.locator\("button:has-text/g)]
+    .map((m) => m[1]);
+  assert.ok(receivers.length > 0,
+    'substring candidates must still exist — scoped, not deleted');
+  for (const who of receivers) {
+    assert.equal(who, 'card',
+      `:has-text must be scoped to the card, not to ${who}`);
+  }
+});
+
+test('the card is asked before the page, and the page only by exact name', () => {
+  const fn = fnBody('_fn_send_button');
+  const firstCard = fn.search(/\bcard\.(get_by_role|locator)\b/);
+  const firstPage = fn.search(/\bpage\.(get_by_role|locator)\b/);
+  assert.ok(firstCard >= 0, 'the card must be searched');
+  assert.ok(firstPage >= 0, 'a page-wide fallback must remain for a moved layout');
+  assert.ok(firstCard < firstPage,
+    'the card must be tried first — a page-wide hit is the exception');
+
+  const tail = fn.slice(firstPage);
+  assert.ok(!/has-text/.test(tail),
+    'the page-wide fallback must not match by substring');
+  assert.ok(/exact=True/.test(tail),
+    'the page-wide fallback must ask for exact names only');
+});
+
+test('the log names the control that was clicked, not just the candidate', () => {
+  // 12/18 recorded `[Send found via text=Send]` and nothing else, so the one
+  // fact needed to name the wrong control — its text and aria-label — was the
+  // one fact absent. The candidate name is a guess about the page; the text of
+  // the element is the page.
+  const call = engine.slice(engine.indexOf('= _wait_fn_send_button'));
+  const upto = call.slice(0, call.indexOf('deadline = time.time()'));
+  assert.ok(/btn\.inner_text\(\)/.test(upto), 'it must read the clicked element');
+  assert.ok(/clicked \{btn_text!r\}/.test(upto), 'and print it');
+  assert.ok(/startswith\("page "\)/.test(upto),
+    'a page-wide match must be flagged as a layout change, not a normal day');
+});
+
+test('a click that submits nothing leaves the same evidence as a missing button', () => {
+  // The 12/18 death raised a bare sentence: no buttons, no picture, no wire
+  // dump. The cause had to be inferred from one candidate name.
+  // ⚠ Anchor on the RAISE, not on the phrase. The first version of this test
+  // searched for "never started a turn" and found it in the docstring written
+  // the same hour, 660 lines above the branch — the fifth time this week an
+  // instrument read a comment of mine instead of the code it was checking.
+  const at = engine.indexOf('return fail("the page never started a turn');
+  assert.ok(at > 0, 'the branch must report through fail(), not a bare raise');
+  const fn = engine.slice(at);
+  const around = engine.slice(Math.max(0, at - 1600), at + 400);
+  assert.ok(/_describe_buttons\(page\)/.test(around), 'it must dump the buttons');
+  assert.ok(/debug_shot\(page, "fnreply_no_turn"\)/.test(around),
+    'it must leave a picture of the page it could not submit on');
+  assert.ok(/_dump_wire\(wire\["bodies"\], "noturn"\)/.test(around),
+    'the wire dump the raise used to get for free must not be lost');
+  assert.ok(/clicked \{btn_text!r\} via \{how\}/.test(fn),
+    'the error must name what was clicked and how it was found');
 });
 
 test('the language-free candidate does not click the card\'s own buttons', () => {
