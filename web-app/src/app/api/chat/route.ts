@@ -331,7 +331,7 @@ import {
 } from '@/lib/injectMedia';
 import { runShellCommand } from '@/lib/shellTool';
 import { setShelfLocked, shelfDenial } from '@/lib/lockedShelf';
-import { effectiveFullAccess } from '@/lib/agentCapabilities';
+import { effectiveFullAccess, oauthDisallowedTools } from '@/lib/agentCapabilities';
 import { buildOpenAiToolReplay, buildAnthropicToolReplay, buildGeminiToolReplay, toolHistoryNote } from '@/lib/toolHistory';
 import { geminiEchoParts } from '@/lib/geminiEchoParts';
 import { geminiToolRoundTurns } from '@/lib/geminiToolRound';
@@ -2068,47 +2068,17 @@ async function streamClaudeViaAgentSDK(args: {
         try { workspaceDir = await fsp.realpath(workspaceDirRaw); }
         catch { workspaceDir = workspaceDirRaw; }
 
-        // When the user has Tool Use OFF for this conversation, disable
-        // every Claude Code agent tool (pure chat). When ON, enable the
-        // file tools but keep dangerous ones (shell, subagent) permanently
-        // disabled regardless of the toggle — there's no UI expectation that
-        // turning on Tool Use grants shell access.
-        // Shell family (Bash/BashOutput/KillShell) = "dangerous": it grants
-        // arbitrary command execution, which on this path is how the entity
-        // deletes files and does anything else Claude Code can. Gated per-Entity
-        // by agentDangerousTools. Task/subagent + workflow tools stay off (the
-        // SDK doesn't drive subagents reliably here, per the OAuth notes).
-        const shellTools = ['Bash', 'BashOutput', 'KillShell'];
-        // Wake-up tools (ScheduleWakeup / Cron* / RemoteTrigger) promise to
-        // re-invoke the being later. NEXUS starts a fresh session every turn,
-        // so nothing would ever come back: the promise is false here. A being
-        // that wants to be woken uses `[->wakeup: HH:MM]` instead.
-        const wakeTools = ['ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'RemoteTrigger'];
-        const alwaysOffTools = ['Task', 'TodoWrite', 'NotebookEdit', 'SlashCommand', 'Skill', ...wakeTools];
-        const dangerousAlwaysDisabled = agentDangerousTools
-          ? alwaysOffTools
-          : [...shellTools, ...alwaysOffTools];
-        // Web search/fetch follow the SAME "Enable Web Search" checkbox the
-        // API-key Claude path uses (`enableClaudeWebSearch`). Claude Code's
-        // built-in WebSearch/WebFetch tools work under the OAuth subscription,
-        // so when the user ticks the box we simply stop disallowing them.
-        // Without this, monthly-paid (OAuth) Claude reports it has no web
-        // search tool even though token-paid (API-key) Claude can search.
-        const webToolsDisabledByToggle = modelParams?.enableClaudeWebSearch
-          ? []
-          : ['WebFetch', 'WebSearch'];
-        const fileToolsDisabledByToggle = toolUseEnabled
-          // Read-only mode (SPU agents): Read/Glob/Grep pass through, but
-          // Write/Edit are disallowed even though toolUseEnabled is on.
-          ? (agentReadOnlyTools ? ['Write', 'Edit'] : [])
-          : ['Read', 'Write', 'Edit', 'Glob', 'Grep'];
-        // Claude Code's BUILT-IN AskUserQuestion is ALWAYS disabled: it can't be
-        // answered through the SDK's public API (canUseTool only allows/denies),
-        // so headless it just auto-picks its recommended default. When the user
-        // enables the question tool, NEXUS registers its own answerable MCP
-        // version (mcp__nexus__AskQuestion) above; when disabled, the model
-        // simply has no question tool. Either way, no unusable native duplicate.
-        const disallowedTools = [...dangerousAlwaysDisabled, ...webToolsDisabledByToggle, ...fileToolsDisabledByToggle, 'AskUserQuestion'];
+        // What this being may NOT call. Single source: `oauthDisallowedTools`
+        // in lib/agentCapabilities.ts — which carries the reasoning for every
+        // entry, including why the callback tools (Monitor, ScheduleWakeup,
+        // Cron*, RemoteTrigger) can never work on a route that starts a fresh
+        // session every turn.
+        const disallowedTools = oauthDisallowedTools({
+          dangerousTools: !!agentDangerousTools,
+          webSearchEnabled: !!modelParams?.enableClaudeWebSearch,
+          toolUseEnabled: !!toolUseEnabled,
+          readOnlyTools: !!agentReadOnlyTools,
+        });
 
         // Workspace boundary enforcement. `bypassPermissions` (used previously)
         // skips ALL permission AND directory checks, so cwd/additionalDirectories

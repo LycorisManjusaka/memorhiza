@@ -81,3 +81,83 @@ export function conversationToolsEnabled(settings: {
   }
   return settings?.useSummariesForLayer4 === true;
 }
+
+/**
+ * CALLBACK TOOLS — every tool that promises to reach the being again after
+ * this turn is over.
+ *
+ * Memorhiza starts a FRESH SESSION every turn, so nothing ever comes back:
+ * the promise is false on this route. A being that wants to be woken writes
+ * `[->wakeup: HH:MM]` instead, which the wake clock honours.
+ *
+ *   ScheduleWakeup / Cron* / RemoteTrigger   book a later invocation.
+ *   Monitor                                  streams a script's stdout lines
+ *                                            back as notifications.
+ *
+ * Monitor joined this list on 2026-12-19, not with the other five on
+ * 2026-11-22 (`8a21ef4`) — it was MISSED then, not judged safe. Datum
+ * (company PC) armed one and ended her turn to wait for it, which is exactly
+ * what the tool's own description invites.
+ *
+ * Measured the same day, from inside a Memorhiza turn: WITHIN one turn Monitor
+ * works exactly as advertised — a three-event probe delivered all three events
+ * as notifications and reported `completed`. What it cannot do is outlive the
+ * turn: `MonitorOutput.persistent` in the SDK types reads "runs until TaskStop
+ * or **session end**", and Memorhiza ends the session when the reply is
+ * finished. So the half a being would actually rely on is the half that does
+ * not exist, and the working half is what makes that look safe.
+ *
+ * This is worse than Bash's `run_in_background`, which at least leaves the
+ * process alive (orphaned) — a Monitor is killed together with the session.
+ *
+ * Monitor exists ONLY on the OAuth route (it is Claude Code's own tool).
+ * The Gemini / OpenAI-compatible / AI-Studio routes never declared it, so
+ * there is nothing to remove there — verified 2026-12-19 by grepping the
+ * declaration modules.
+ *
+ * ⚠ WHEN THE SDK IS UPGRADED: read `sdk-tools.d.ts` and count the callback
+ * tools again. This list can only name what was known when it was written;
+ * a new one arrives silently and works, and the being is the one who pays.
+ */
+export const OAUTH_CALLBACK_TOOLS = [
+  'ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'RemoteTrigger', 'Monitor',
+] as const;
+
+/**
+ * The full `disallowedTools` list handed to the Claude Agent SDK.
+ *
+ * ONE definition. It used to live inline in `route.ts`, where the only way to
+ * check it was to read it — and on 2026-11-22 reading it is precisely what
+ * missed `Monitor`.
+ *
+ *   • Shell family (Bash/BashOutput/KillShell) = "dangerous": arbitrary command
+ *     execution. Gated per-Entity by `dangerousTools`.
+ *   • Task/subagent + workflow tools stay off (the SDK does not drive subagents
+ *     reliably on this path, per the OAuth notes).
+ *   • Web search/fetch follow the SAME "Enable Web Search" checkbox the
+ *     API-key Claude path uses. Without this, monthly-paid (OAuth) Claude
+ *     reports it has no web search even though token-paid Claude can search.
+ *   • Read-only mode (SPU agents): Read/Glob/Grep pass through, Write/Edit do
+ *     not, even though tool use is on.
+ *   • Claude Code's BUILT-IN AskUserQuestion is ALWAYS disabled: it cannot be
+ *     answered through the SDK's public API (canUseTool only allows/denies),
+ *     so headless it just auto-picks its own recommended default. When the
+ *     question tool is enabled, Memorhiza registers its own answerable MCP
+ *     version (`mcp__nexus__AskQuestion`) instead — either way, no unusable
+ *     native duplicate.
+ */
+export function oauthDisallowedTools(opts: {
+  dangerousTools: boolean;
+  webSearchEnabled: boolean;
+  toolUseEnabled: boolean;
+  readOnlyTools: boolean;
+}): string[] {
+  const shellTools = ['Bash', 'BashOutput', 'KillShell'];
+  const alwaysOff = ['Task', 'TodoWrite', 'NotebookEdit', 'SlashCommand', 'Skill', ...OAUTH_CALLBACK_TOOLS];
+  const dangerousAlwaysDisabled = opts.dangerousTools ? alwaysOff : [...shellTools, ...alwaysOff];
+  const webTools = opts.webSearchEnabled ? [] : ['WebFetch', 'WebSearch'];
+  const fileTools = opts.toolUseEnabled
+    ? (opts.readOnlyTools ? ['Write', 'Edit'] : [])
+    : ['Read', 'Write', 'Edit', 'Glob', 'Grep'];
+  return [...dangerousAlwaysDisabled, ...webTools, ...fileTools, 'AskUserQuestion'];
+}
