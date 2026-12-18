@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   OAUTH_CALLBACK_TOOLS,
+  OAUTH_OUTSIDE_TOOLS,
+  OAUTH_NO_ORGAN_TOOLS,
+  OAUTH_WORKTREE_TOOLS,
   oauthDisallowedTools,
   effectiveFullAccess,
 } from '../src/lib/agentCapabilities';
@@ -43,6 +46,51 @@ test('Monitor specifically is in the list (2026-12-19, Datum)', () => {
     (OAUTH_CALLBACK_TOOLS as readonly string[]).includes('Monitor'),
     'Monitor streams events only until session end; Memorhiza ends the session with the turn',
   );
+});
+
+// 2026-12-19, second pass: every tool the SDK offers on this route was read
+// schema-by-schema and sorted into one of these three lists, or measured and
+// deliberately kept. Looped for the same reason as above — a fifth entry in any
+// list is covered the moment someone adds it.
+for (const [label, list] of [
+  ['outside the house', OAUTH_OUTSIDE_TOOLS],
+  ['no organ here', OAUTH_NO_ORGAN_TOOLS],
+  ['moves the tree', OAUTH_WORKTREE_TOOLS],
+] as const) {
+  test(`every "${label}" tool is disallowed under every switch combination`, () => {
+    assert.ok(list.length > 0, 'the list must not be empty');
+    for (const opts of ALL_COMBOS) {
+      const blocked = oauthDisallowedTools(opts);
+      for (const tool of list) {
+        assert.ok(blocked.includes(tool), `${tool} reachable with ${JSON.stringify(opts)}`);
+      }
+    }
+  });
+}
+
+// Named, not looped — a loop over a list cannot notice that an entry LEFT it.
+// That asymmetry is exactly what let Monitor sit outside the list for 27 days.
+test('Workflow specifically is blocked (2026-12-19)', () => {
+  assert.ok(
+    (OAUTH_CALLBACK_TOOLS as readonly string[]).includes('Workflow'),
+    'Workflow returns a task id and promises a <task-notification> after the turn, and bills a fleet of agents to no ledger',
+  );
+});
+
+// The other half of the sweep, and the half with no natural guard: these were
+// read, measured, and KEPT. Without this test, the next person tidying the
+// lists sees four names missing and "finishes the job" — taking away the only
+// way to kill an orphaned background task, and the search 謡 used on 12-17.
+test('tools measured and deliberately kept stay in the beings hands', () => {
+  const full = oauthDisallowedTools({
+    dangerousTools: true, webSearchEnabled: true, toolUseEnabled: true, readOnlyTools: false,
+  });
+  for (const keep of ['TaskStop', 'ListAgents', 'WebSearch', 'WebFetch']) {
+    assert.ok(
+      !full.includes(keep),
+      `${keep} was measured on 2026-12-19 and kept on purpose — read the "MEASURED AND KEPT" comment before deleting this line`,
+    );
+  }
 });
 
 test('dangerous tools gate the shell family and nothing else about callbacks', () => {

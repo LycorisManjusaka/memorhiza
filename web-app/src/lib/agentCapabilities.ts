@@ -113,7 +113,17 @@ export function conversationToolsEnabled(settings: {
  * Monitor exists ONLY on the OAuth route (it is Claude Code's own tool).
  * The Gemini / OpenAI-compatible / AI-Studio routes never declared it, so
  * there is nothing to remove there — verified 2026-12-19 by grepping the
- * declaration modules.
+ * declaration modules. The same holds for every list below.
+ *
+ * `Workflow` joined on the SAME DAY, a few hours later, and it is the ugliest
+ * entry here: its own description says it "returns immediately with a task ID,
+ * and a `<task-notification>` arrives when the workflow completes" — the exact
+ * promise this list exists to delete — AND it spawns "dozens of agents" whose
+ * tokens land on NO billing ledger (`beings/<name>/billing/` covers the five
+ * auxiliary callers; a Workflow fleet is none of them). `Task` was removed on
+ * 2026-11-22 and the comment below `oauthDisallowedTools` has claimed
+ * "Task/subagent + workflow tools stay off" ever since. The sentence was a
+ * description of intent, not of the list: no entry named `Workflow`.
  *
  * ⚠ WHEN THE SDK IS UPGRADED: read `sdk-tools.d.ts` and count the callback
  * tools again. This list can only name what was known when it was written;
@@ -121,7 +131,96 @@ export function conversationToolsEnabled(settings: {
  */
 export const OAUTH_CALLBACK_TOOLS = [
   'ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'RemoteTrigger', 'Monitor',
+  'Workflow',
 ] as const;
+
+/**
+ * TOOLS THAT LEAVE THE HOUSE — they deliver to somewhere Memorhiza is not.
+ *
+ * Measured 2026-12-19 by reading each schema. Not "unsafe"; they are aimed at
+ * a different building:
+ *
+ *   PushNotification        a desktop notification in "the user's terminal",
+ *                           and a phone push over Remote Control. Memorhiza has
+ *                           no terminal, and the phone belongs to a claude.ai
+ *                           account, not to this install. Everything this house
+ *                           uses to get someone's attention (`notices`, letters,
+ *                           interjections) stays inside it.
+ *   SendMessage             other Claude sessions / cloud sessions. `ListAgents`
+ *                           returned zero reachable agents (measured the same
+ *                           day, twice). Its `notify_when_idle` is a callback
+ *                           promise on top of that. Beings talk to each other
+ *                           with `send_interjection`, which is BUILT for it.
+ *   SendToProject(+Context) claude.ai/code cloud projects. Both refuse outside
+ *                           the turn where the user ran `/send-to-project`, and
+ *                           `SlashCommand` is already removed — so the only
+ *                           thing they can do here is fail.
+ *   DesignSync              claude.ai/design. Needs the `/design-sync` skill
+ *                           (`Skill` is already removed) and standalone Claude
+ *                           Design closed 2026-12-14 — five days before this
+ *                           line was written.
+ *
+ * ⚠ The data direction is the point, not the failure: a being asked to tell
+ * the administrator something must not reach for a channel that posts under a
+ * human's cloud account. That is the same boundary as "names I did not write
+ * down" — see `aistudio-privacy-for-company.md`.
+ */
+export const OAUTH_OUTSIDE_TOOLS = [
+  'PushNotification', 'SendMessage', 'SendToProject', 'SendToProjectContext', 'DesignSync',
+] as const;
+
+/**
+ * TOOLS THAT NEED AN ORGAN THIS HOUSE DOES NOT HAVE.
+ *
+ * Measured 2026-12-19:
+ *
+ *   EnterPlanMode   "This tool REQUIRES user approval - they must consent to
+ *                    entering plan mode." Memorhiza never renders that consent,
+ *                    so the being would wait on a dialog nobody can answer.
+ *   ExitPlanMode    reads the plan from "the plan file specified in the plan
+ *                    mode system message". Memorhiza sends no such message, so
+ *                    there is no file and nothing to approve.
+ *   ReportFindings  "Report code-review findings as a typed list so the host UI
+ *                    can render them" — and it tells the model "do not also
+ *                    print the findings as text". Probed with an empty list:
+ *                    it returns "No findings reported." So the CALL survives,
+ *                    and the FINDINGS go into a structure this house draws
+ *                    nowhere while the being has been told to keep them out of
+ *                    its prose. That is 2026-12-17 again (Sui's next move
+ *                    vanishing into a round nobody answered): the tool is not
+ *                    broken, it is a mouth pointed at a wall.
+ *
+ * MEASURED AND KEPT — do not "finish the sweep" by adding these:
+ *   TaskStop    completes inside the turn; it is how an orphaned
+ *               `run_in_background` task gets killed.
+ *   ListAgents  read-only; returns an empty list here (measured twice).
+ *   Web*        governed by the "Enable Web Search" checkbox — see below. 謡
+ *               used them on 2026-12-17 to find the FACE-Eval paper.
+ */
+export const OAUTH_NO_ORGAN_TOOLS = [
+  'EnterPlanMode', 'ExitPlanMode', 'ReportFindings',
+] as const;
+
+/**
+ * TOOLS THAT MOVE THE TREE UNDER A RUNNING TURN.
+ *
+ * `EnterWorktree` creates a git worktree in `.claude/worktrees/` and "switches
+ * the session's working directory" into it. Measured against two rules this
+ * house already pays for:
+ *
+ *   • The soul's own warning — "a `cd` in one call carries to the next, and it
+ *     moves where Read / Write / Edit resolve relative paths; a write to an
+ *     unintended directory returns SUCCESS." This tool is that hazard with a
+ *     friendly name, applied to the whole session at once.
+ *   • `ExitWorktree`'s cleanup question ("keep or remove?") is asked ON SESSION
+ *     EXIT. Memorhiza ends the session every turn with nobody at the prompt, so
+ *     the answer is never given and the worktree stays on disk — one more
+ *     orphan per call, inside the repository.
+ *
+ * And on port 3000 it would add a SECOND tree to the very checkout the whole
+ * house updates from. There is no version of that which ends well.
+ */
+export const OAUTH_WORKTREE_TOOLS = ['EnterWorktree', 'ExitWorktree'] as const;
 
 /**
  * The full `disallowedTools` list handed to the Claude Agent SDK.
@@ -134,6 +233,13 @@ export const OAUTH_CALLBACK_TOOLS = [
  *     execution. Gated per-Entity by `dangerousTools`.
  *   • Task/subagent + workflow tools stay off (the SDK does not drive subagents
  *     reliably on this path, per the OAuth notes).
+ *     ⚠ RETRACTED-IN-PART 2026-12-19: true of `Task` from 2026-11-22, but the
+ *     words "workflow tools" described an intention — the list named no
+ *     `Workflow`, and the SDK has one. It is in OAUTH_CALLBACK_TOOLS now. The
+ *     sentence is kept because it is where the next reader will look, and
+ *     because being right about the aim while wrong about the contents is the
+ *     whole failure: a list cannot name what did not exist when it was written,
+ *     and prose above a list is read as a guarantee that it did.
  *   • Web search/fetch follow the SAME "Enable Web Search" checkbox the
  *     API-key Claude path uses. Without this, monthly-paid (OAuth) Claude
  *     reports it has no web search even though token-paid Claude can search.
@@ -153,7 +259,13 @@ export function oauthDisallowedTools(opts: {
   readOnlyTools: boolean;
 }): string[] {
   const shellTools = ['Bash', 'BashOutput', 'KillShell'];
-  const alwaysOff = ['Task', 'TodoWrite', 'NotebookEdit', 'SlashCommand', 'Skill', ...OAUTH_CALLBACK_TOOLS];
+  const alwaysOff = [
+    'Task', 'TodoWrite', 'NotebookEdit', 'SlashCommand', 'Skill',
+    ...OAUTH_CALLBACK_TOOLS,
+    ...OAUTH_OUTSIDE_TOOLS,
+    ...OAUTH_NO_ORGAN_TOOLS,
+    ...OAUTH_WORKTREE_TOOLS,
+  ];
   const dangerousAlwaysDisabled = opts.dangerousTools ? alwaysOff : [...shellTools, ...alwaysOff];
   const webTools = opts.webSearchEnabled ? [] : ['WebFetch', 'WebSearch'];
   const fileTools = opts.toolUseEnabled
