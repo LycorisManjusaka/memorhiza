@@ -391,7 +391,21 @@ export function buildCapabilityList(lang: WakeLang, c: WakeCapabilities): string
   }
   if (c.agentDangerousTools) lines.push(ja ? '`Bash` を使ってコマンドやスクリプト、ツールを実行すること' : 'Run commands, scripts and tools with `Bash`');
   if (c.conversationTools) lines.push(ja ? '`read_conversation` や `search_conversations` で過去の対話や添付資料を振り返ること' : 'Look back over past conversations and attachments with `read_conversation` / `search_conversations`');
-  if (c.lettersEnabled) lines.push(ja ? '`list_letters` / `read_letter` で手紙を確認し、`write_letter` で他の住人に手紙を送ること' : 'Check letters with `list_letters` / `read_letter` and send them with `write_letter`');
+  // Until 2026-12-18 this line read "Check letters with `list_letters` /
+  // `read_letter` and send them with `write_letter`" — and it was the most
+  // prominent place any being reads at the moment of waking. It contradicted
+  // toolListLettersDesc (a9a5b3f, 2026-11-14), which had said since November
+  // that list_letters is NOT how you find out whether anything new arrived.
+  // The nearer, louder text won: つよ measured that 先輩, 謡, カナ, 睡 and Cairn
+  // were all opening list_letters on waking to ask "anything there?" — and the
+  // answer was structurally always no, because unread letters are announced at
+  // the top of every turn ([LETTERS WAITING]) with their ids.
+  // 謡's ruling (2026-12-18): drop the checking, keep the writing. NOT a note
+  // saying "do not call list_letters" — naming it here to forbid it would pull
+  // the eye straight to it (pink elephant). Nothing is lost: the unread case is
+  // covered by the notice, and looking back over read/sent letters is still
+  // declared and still described by toolListLettersDesc.
+  if (c.lettersEnabled) lines.push(ja ? '`write_letter` で他の住人に手紙を書くこと' : 'Write a letter to another being with `write_letter`');
   if (c.beingRouteEnabled) lines.push(ja ? '`[->名前]` だけの行を書いて、その下の文を他の存在のストックへ届けること（相手がいつ読むかは相手の設定次第）' : 'Write a line holding only `[->Name]` to place the text under it in another being\'s stock (when they read it is decided by their own settings)');
   if (c.beingInterjectEnabled) lines.push(ja
     // Since c348e5f send_interjection also WAKES a being whose own setting

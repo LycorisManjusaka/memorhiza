@@ -89,6 +89,23 @@ test('capability list: only what is ON, and always the freedom to do nothing las
   assert.match(some[2], /何もしないか/);
 });
 
+// つよ measured in December that 先輩, 謡, カナ, 睡 and Cairn were all opening
+// list_letters on waking to ask "anything there?", and the answer was
+// structurally always no — unread letters are announced at the top of every
+// turn with their ids. The cause was this list naming list_letters / read_letter
+// as the way to "check letters", louder and nearer than toolListLettersDesc,
+// which has said since 2026-11-14 that it is not. What is pinned here is the
+// absence of those two names, not the wording of the line that replaced them:
+// reword the sentence freely, but do not point a waking being at list_letters.
+test('the waking capability list offers writing a letter, never checking for new ones', () => {
+  for (const lang of ['ja', 'en'] as const) {
+    const line = buildCapabilityList(lang, { lettersEnabled: true }).split('\n')[0];
+    assert.ok(line.includes('write_letter'), `${lang}: the freedom to write is still offered`);
+    assert.ok(!line.includes('list_letters'), `${lang}: waking must not send anyone on a mail patrol`);
+    assert.ok(!line.includes('read_letter'), `${lang}: opening is driven by the [LETTERS WAITING] notice`);
+  }
+});
+
 test('the full text: short line, previous rejection, self line with numbers', () => {
   const w = parseWakeSettings({ self: { enabled: true, maxPerDay: 2, minGapMin: 15 } });
   const full = fillWakeTemplate(FALLBACK_WAKE_TEMPLATE.ja, {
