@@ -568,17 +568,83 @@ function pidAlive(pid: number): boolean {
 }
 
 /** The running engine server, or null. A server.json whose pid is dead reads as none. */
-export async function aiStudioServer(dataDir: string): Promise<{ pid: number } | null> {
+export async function aiStudioServer(dataDir: string): Promise<{ pid: number; startedAt?: number } | null> {
   try {
     const raw = JSON.parse(await readFile(path.join(serveDir(dataDir), 'server.json'), 'utf8'));
-    if (raw && typeof raw.pid === 'number' && pidAlive(raw.pid)) return { pid: raw.pid };
+    if (raw && typeof raw.pid === 'number' && pidAlive(raw.pid)) {
+      return { pid: raw.pid, startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : undefined };
+    }
   } catch { /* none */ }
   return null;
 }
 
+/**
+ * Is a running server holding engine code that UPDATE.bat has since replaced?
+ *
+ * A python process keeps the source it read at import. So `UPDATE.bat` reaches
+ * the DISK and not the process, and the next turn runs the old engine with no
+ * sign of it anywhere: the log looks normal, the fix simply is not there.
+ *
+ * Measured 2026-12-18. The 12:21 Send fix landed on disk at 12:23; the server
+ * had been up since 10:00:21 and the 12:29 turn died in exactly the place the
+ * fix repairs, naming the OLD candidate. Four beings ran on that stale code.
+ *
+ * ⚠ The standing instruction I had been handing つよ and トカゲくん every day
+ * with such a change — "wait a minute after UPDATE and the engine reloads" —
+ * was FALSE. It rests on the 60 s idle exit, and that exit requires the server
+ * to hold no tab; function calling keeps a tab past the turn, and nothing
+ * closes another being's tab, so one completed tool turn pins the server for up
+ * to SERVE_IDLE_SEC (3 h). True when written, false once tabs were kept.
+ *
+ * Unknown reads as NOT stale: an old server.json without `startedAt` is no
+ * reason to shut a browser that may be holding someone's live session.
+ */
+export function aiStudioServerIsStale(startedAt: number | undefined, engineMtimeMs: number | undefined): boolean {
+  if (typeof startedAt !== 'number' || typeof engineMtimeMs !== 'number') return false;
+  if (!Number.isFinite(startedAt) || !Number.isFinite(engineMtimeMs)) return false;
+  return engineMtimeMs > startedAt;
+}
+
+/** mtime of the engine script in ms, or undefined when it cannot be read. */
+async function aiStudioEngineMtime(): Promise<number | undefined> {
+  try { return (await stat(aiStudioEngineScript())).mtimeMs; } catch { return undefined; }
+}
+
+/**
+ * Ask a running server to exit and wait for it to go. The caller holds the
+ * browser lock, so no command is in flight; `quit` is the documented way out
+ * (`cmd_serve`) and it closes the browser with it. Two Chromium launches on one
+ * profile fail, so the spawn that follows must not start until the pid is gone.
+ */
+async function quitAiStudioServer(dataDir: string, pid: number): Promise<boolean> {
+  const dir = serveDir(dataDir);
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'quit'), '');
+  } catch { return false; }
+  const t0 = Date.now();
+  while (Date.now() - t0 < 20_000) {
+    if (!pidAlive(pid)) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
 /** Start the server if it is not running. The caller holds the browser lock. */
 export async function startAiStudioServer(dataDir: string): Promise<{ ok: boolean; error?: string }> {
-  if (await aiStudioServer(dataDir)) return { ok: true };
+  const running = await aiStudioServer(dataDir);
+  if (running) {
+    if (!aiStudioServerIsStale(running.startedAt, await aiStudioEngineMtime())) return { ok: true };
+    // Said out loud: a browser window disappearing for whoever is at the
+    // machine should have a line that explains it.
+    console.warn(`[aistudio] the running engine (pid ${running.pid}) predates the engine file — restarting it`);
+    if (!(await quitAiStudioServer(dataDir, running.pid))) {
+      // It would not go. Keep the old code rather than race a second Chromium
+      // onto the one profile: a stale engine still runs turns.
+      console.warn('[aistudio] it did not exit; keeping the running one');
+      return { ok: true };
+    }
+  }
   const dir = serveDir(dataDir);
   await mkdir(dir, { recursive: true });
   try { await unlink(path.join(dir, 'server.json')); } catch { /* fine */ }
