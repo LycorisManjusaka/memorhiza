@@ -6,7 +6,7 @@ import { bundledEnginePaths, effectiveEnginePaths } from '@/lib/ttsEngines';
 import { defaultVrchatPath } from '@/lib/machineDefaults';
 import {
   ruTtsPaths, ruTtsReadiness, ruTtsReady, describeSetup, setupBytes,
-  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure,
+  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure, WARM_CODE,
 } from '@/lib/ruTtsSetup';
 import { resolvePythonInterpreter } from '@/lib/audioServices';
 
@@ -190,7 +190,14 @@ test('setupBytes adds the folders the downloads actually land in', () => {
     { bundled: true, deps: true, vosk: true, ruaccent: false, voskDir: 'C:\\Users\\someone\\.cache\\vosk' },
     (p: string) => { seen.push(p); return 1048576; },
   );
-  assert.equal(total, 2 * 1048576);
+  // Summed, not sampled — every folder probed contributes.
+  // ⚠ Until 2026-12-19 this read `assert.equal(total, 2 * 1048576)`, which
+  // pinned the NUMBER of folders rather than the property. Adding the two
+  // interpreter folders (so that pip's 304 MB stops reading as 0.0 MB) made it
+  // fail for a change that was entirely correct. The count was never the
+  // thing worth defending.
+  assert.equal(total, seen.length * 1048576);
+  assert.ok(seen.length >= 2, seen.join('\n'));
   assert.ok(seen.some(p => p.includes('.cache')), 'the real voice folder was not measured');
   assert.ok(seen.some(p => p.includes('hf')), 'the HF cache was not measured');
 });
@@ -336,4 +343,59 @@ test('the failure log lives inside the folder that undoes the setup', () => {
     path.normalize(p.setupLog).startsWith(path.normalize(p.models) + path.sep),
     `${p.setupLog} is not inside ${p.models}`,
   );
+});
+
+// ── 2026-12-19 late: the embeddable runtime's own sys.path ───────────────────
+// Three walls in a row on ふわふわ's 180W, each visible only from a machine
+// with no system Python. The third was this one.
+
+test('the warm command puts the engine folder on sys.path itself', () => {
+  // An embeddable Python carries a `._pth`, and with that file present CPython
+  // builds sys.path from it ALONE — no current directory, no PYTHONPATH, no
+  // registry. `python.exe -c "import engines"` run from inside the engine
+  // folder therefore fails, which is what ふわふわ's log said verbatim after
+  // the runtime and 304 MB of packages had already installed:
+  //     ModuleNotFoundError: No module named 'engines'
+  // Setting cwd is not enough. The code has to say where it is.
+  assert.ok(/sys\.path\.insert/.test(WARM_CODE), WARM_CODE);
+  assert.ok(/os\.getcwd\(\)/.test(WARM_CODE), WARM_CODE);
+  // ...and it still calls the one name that crosses into engines.py.
+  assert.ok(/engines\.warm\(\)/.test(WARM_CODE), WARM_CODE);
+});
+
+test('the setup route runs the shared warm command, not an ad-hoc string', () => {
+  // Two call sites use it — the run and the failure record — and they have to
+  // be the same string, or the log would name a command that was never run.
+  const src = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'app', 'api', 'tts', 'ru-setup', 'route.ts'),
+    'utf-8',
+  );
+  assert.ok(!/'import engines; engines\.warm\(\)'/.test(src),
+    'route.ts still carries a bare import that the embeddable runtime cannot resolve');
+  assert.ok((src.match(/WARM_CODE/g) || []).length >= 3, src.slice(0, 0) || 'WARM_CODE should be imported and used twice');
+});
+
+test('bytes on disk count the interpreter, not only the models', () => {
+  // The first half of the setup — 11 MB runtime, 304 MB of packages — lands in
+  // the interpreter folders. Measuring only the model folders made the panel
+  // print「· 0.0 MB on disk」beside "installing dependencies" while pip was
+  // downloading at full speed, which reads as a stall.
+  const p = ruTtsPaths(path.join('C:', 'x', 'web-app'), path.join('C:', 'home'));
+  const seen: string[] = [];
+  setupBytes(p, { bundled: true, deps: false, vosk: false, ruaccent: false }, d => {
+    seen.push(path.normalize(d));
+    return 1;
+  });
+  assert.ok(seen.includes(path.normalize(p.venvDir)), seen.join('\n'));
+  assert.ok(seen.includes(path.normalize(p.runtimeDir)), seen.join('\n'));
+  assert.ok(seen.includes(path.normalize(p.hfCache)), seen.join('\n'));
+});
+
+test('a measured zero prints no size at all', () => {
+  // "0.0 MB" and "nobody looked" are the same sentence to a reader, and the
+  // whole point of the line is to tell "still working" from "stopped".
+  const r = { bundled: true, deps: false, vosk: false, ruaccent: false };
+  const job = { phase: 'running' as const, detail: 'installing dependencies', startedAt: Date.now() };
+  assert.ok(!describeSetup(r, job, 0).includes('MB'), describeSetup(r, job, 0));
+  assert.ok(describeSetup(r, job, 5 * 1048576).includes('5.0 MB'), describeSetup(r, job, 5 * 1048576));
 });

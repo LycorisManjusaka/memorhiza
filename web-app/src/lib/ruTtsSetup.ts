@@ -28,6 +28,7 @@ export interface RuTtsPaths {
   serverPy: string;
   requirements: string;
   /** Interpreter the setup creates; resolveLaunch() prefers it automatically. */
+  venvDir: string;
   venvPython: string;
   /** Embeddable Python the setup fetches when the machine has none. */
   runtimeDir: string;
@@ -81,6 +82,7 @@ export function ruTtsPaths(webAppDir: string, home: string): RuTtsPaths {
     engineDir,
     serverPy: path.join(engineDir, 'server.py'),
     requirements: path.join(engineDir, 'requirements.txt'),
+    venvDir: path.join(engineDir, 'venv'),
     venvPython: path.join(engineDir, 'venv', 'Scripts', 'python.exe'),
     runtimeDir: path.join(engineDir, 'runtime'),
     runtimePython: path.join(engineDir, 'runtime', 'python.exe'),
@@ -192,7 +194,25 @@ export function setupBytes(
   state: RuTtsReadiness,
   du: (p: string) => number,
 ): number {
-  const dirs = [paths.hfCache, state.voskDir ?? paths.voskDirs[0]];
+  // ⚠ The interpreter folders are in this list, and were not until 2026-12-19.
+  // With only the two model folders, the FIRST half of the setup — fetching an
+  // 11 MB runtime and installing 304 MB of packages, which is minutes of real
+  // work — measured zero, and the panel printed「· 0.0 MB on disk」next to
+  // "installing dependencies". ふわふわ read that line on her 180W while pip
+  // was downloading at full speed. A true number about the wrong folder reads
+  // exactly like a stalled download, which is the one thing this line exists
+  // to rule out.
+  //
+  // So: everything this setup puts on disk, in one figure. Not labelled
+  // "downloaded" — on a machine that already has the voice this starts near
+  // 900 MB and that is honest, because the claim is only ever "this is what is
+  // on disk now", and what the reader needs from it is that it MOVES.
+  const dirs = [
+    paths.hfCache,
+    state.voskDir ?? paths.voskDirs[0],
+    paths.venvDir,
+    paths.runtimeDir,
+  ];
   let total = 0;
   for (const d of dirs) {
     try { total += du(d); } catch { /* not created yet — contributes 0 */ }
@@ -257,6 +277,37 @@ export function enableSiteInPth(contents: string): string | null {
   return contents.replace(/^#\s*import site$/m, 'import site');
 }
 
+/**
+ * The one-liner that downloads/loads both models.
+ *
+ * ⚠ WHY IT STARTS BY EDITING sys.path
+ * Until 2026-12-19 this was just `import engines; engines.warm()`, which is
+ * correct for every Python this house has and wrong for the one Memorhiza
+ * fetches. An embeddable build carries a `._pth` file, and when that file is
+ * present CPython builds sys.path from it ALONE: the current directory is not
+ * added, PYTHONPATH is ignored, and the registry is ignored. So `-c` ran from
+ * inside the engine folder and still could not see engines.py:
+ *
+ *   ModuleNotFoundError: No module named 'engines'
+ *
+ * — ふわふわ's 180W, 2026-12-19, after the runtime and 304 MB of dependencies
+ * had already installed. The third wall in a row that exists only on a machine
+ * without a system Python, and therefore cannot be seen from here at all.
+ *
+ * `os.getcwd()` rather than a baked-in absolute path: `run()` sets cwd to the
+ * engine directory, and a literal Windows path inside a `-c` string is one
+ * trailing backslash away from being a quoting bug.
+ *
+ * server.py does not need this — it has carried `sys.path.insert(0, HERE)`
+ * since it was written, because a script knows its own location and `-c` does
+ * not.
+ *
+ * ⚠ The text `engines.warm()` is checked against engines.py by
+ * ruTtsEngine.test.ts. No compiler reads both sides of this boundary.
+ */
+export const WARM_CODE =
+  'import sys, os; sys.path.insert(0, os.getcwd()); import engines; engines.warm()';
+
 export function stageDetail(key: RuTtsStageKey): string {
   return RU_TTS_STAGES.find(s => s.key === key)?.detail ?? key;
 }
@@ -319,10 +370,13 @@ export function describeSetup(
 ): string {
   if (job && job.phase === 'running') {
     const secs = Math.max(0, Math.round((Date.now() - job.startedAt) / 1000));
-    // The size is appended only when it was actually measured. An absent
-    // measurement prints nothing rather than "0 MB", which reads as a stalled
-    // download when it really means "nobody looked".
-    const size = typeof bytes === 'number' ? ` · ${mb(bytes)} on disk` : '';
+    // The size is appended only when it was actually measured AND is non-zero.
+    // Both halves matter: an absent measurement and a measured zero print
+    // nothing, because「0.0 MB」reads as a stalled download in both cases while
+    // meaning "nobody looked" in one and "nothing has landed yet" in the other.
+    // ⚠ The zero half was written as a comment on 2026-12-19 and not as code;
+    // the panel shipped printing「· 0.0 MB on disk」during pip that same night.
+    const size = typeof bytes === 'number' && bytes > 0 ? ` · ${mb(bytes)} on disk` : '';
     return `working (${secs}s): ${job.detail}${size}`;
   }
   if (job && job.phase === 'failed') return `failed: ${job.detail}`;

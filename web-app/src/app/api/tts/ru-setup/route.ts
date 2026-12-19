@@ -5,7 +5,7 @@ import { spawn } from 'child_process';
 import os from 'os';
 import {
   ruTtsPaths, ruTtsReadiness, describeSetup, stageDetail, setupBytes,
-  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure,
+  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure, WARM_CODE,
   type RuTtsJob,
 } from '@/lib/ruTtsSetup';
 import { resolvePythonInterpreter } from '@/lib/audioServices';
@@ -283,12 +283,8 @@ async function runSetup(): Promise<void> {
   stage(stageDetail('models'));
   const loader = [paths.venvPython, paths.runtimePython].find(p => fs.existsSync(p));
   if (!loader) { fail('the Python environment was created but its python.exe is not where it should be'); return; }
-  const warm = await run(
-    loader,
-    ['-c', 'import engines; engines.warm()'],
-    paths.engineDir,
-  );
-  if (!warm.ok) { fail(`downloading the models: ${recordFailure(paths.setupLog, loader, ['-c', 'import engines; engines.warm()'], warm.tail)}`); return; }
+  const warm = await run(loader, ['-c', WARM_CODE], paths.engineDir);
+  if (!warm.ok) { fail(`downloading the models: ${recordFailure(paths.setupLog, loader, ['-c', WARM_CODE], warm.tail)}`); return; }
 
   const after = readiness().state;
   if (!after.vosk || !after.ruaccent) {

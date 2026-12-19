@@ -143,11 +143,18 @@ test('the big files are kept out of the working tree', () => {
 // This walks every `engines.<name>` appearing in the route and demands a
 // matching `def <name>` in the file — so the next invented name fails here
 // instead of on somebody's machine, minutes into a download.
-test('every engines.<name> the setup route calls is defined in engines.py', () => {
-  const route = fs.readFileSync(
+//
+// ⚠ It reads more than one file on purpose. When the call string moved into
+// `WARM_CODE` in src/lib/ruTtsSetup.ts (so that both the run and the failure
+// log name the same command), this test went blind for exactly as long as it
+// took to run — and it said so, by its own `names.length > 0` guard. A list of
+// files is still a list that can go stale; the guard is what makes that loud.
+test('every engines.<name> the setup calls is defined in engines.py', () => {
+  const sources = [
     path.join(process.cwd(), 'src', 'app', 'api', 'tts', 'ru-setup', 'route.ts'),
-    'utf8',
-  );
+    path.join(process.cwd(), 'src', 'lib', 'ruTtsSetup.ts'),
+  ];
+  const route = sources.map(f => fs.readFileSync(f, 'utf8')).join('\n');
   const eng = fs.readFileSync(path.join(ENGINE_DIR, 'engines.py'), 'utf8');
 
   // Comments explain this bug by name, so they must not count as call sites —
