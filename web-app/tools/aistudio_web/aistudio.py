@@ -547,6 +547,77 @@ def chunks_of(obj):
     return obj.setdefault("chunkedPrompt", {}).setdefault("chunks", [])
 
 
+def chunk_call_id(c):
+    """The provider's id for the function call in this chunk, or None.
+
+    A call sits in TWO places in the same chunk — `resolvedFunctionCall.
+    functionCall` and `parts[0].functionCall` — carrying the same id. Either
+    one answers; `resolvedFunctionCall` is read first because every chunk this
+    tool has ever written or measured has it.
+    """
+    if not isinstance(c, dict):
+        return None
+    fc = (c.get("resolvedFunctionCall") or {}).get("functionCall")
+    if not isinstance(fc, dict):
+        for part in (c.get("parts") or []):
+            if isinstance(part, dict) and isinstance(part.get("functionCall"), dict):
+                fc = part["functionCall"]
+                break
+    if not isinstance(fc, dict):
+        return None
+    cid = fc.get("id")
+    return str(cid) if cid else None
+
+
+def call_ids_of(chunks):
+    """Every provider call id present in `chunks`."""
+    out_ids = set()
+    for c in (chunks or []):
+        cid = chunk_call_id(c)
+        if cid:
+            out_ids.add(cid)
+    return out_ids
+
+
+def fresh_chunks(cs, n_before, before_call_ids=None):
+    """What this round added — by POSITION, plus any call the page did not have.
+
+    ⚠ `cs[n_before:]` alone is a window that the page can slide out from under.
+    Measured on 先輩's 10:00 round, 2026-12-19: four calls were sent, the page
+    recorded a response for one (that is what "one response per Send" means),
+    and when it generated the next round it DROPPED the three abandoned call
+    chunks and appended five new ones. 67 - 3 + 5 = 69, so the count rose by
+    two and `cs[67:]` returned the last TWO of five. The two `web_fetch` calls
+    at the head of the round were never handed to Memorhiza, no result was
+    built for them, and `--fnreply` then refused the round for a box count of
+    4 against 2 results. The envelope had all four the whole time.
+
+    So position is kept (it is the measured, ordinary case and nothing here may
+    regress it) and UNION'd with identity: a chunk holding a function call whose
+    provider id was not in the envelope before the Send is new, wherever it now
+    sits. Identity cannot slide. Order follows `cs`, because the engine pairs
+    results to boxes by position.
+
+    The window stays CONTIGUOUS — it moves its left edge back to the first call
+    the envelope did not hold, rather than cherry-picking call chunks. A round
+    can read `call, text, call`, and gathering only the calls would drop the
+    text between them. One boundary ("everything from here on is new") is also
+    the thing the rest of this tool already assumes.
+
+    `before_call_ids` empty or None = identity adds nothing, and this is exactly
+    `cs[n_before:]`.
+    """
+    before = before_call_ids or set()
+    start = n_before
+    if before:
+        for i in range(min(n_before, len(cs))):
+            cid = chunk_call_id(cs[i])
+            if cid and cid not in before:
+                start = i
+                break
+    return cs[start:]
+
+
 def describe_chunk(c):
     role = c.get("role", "?")
     tok = c.get("tokenCount", "")
@@ -2051,6 +2122,11 @@ def cmd_run(args):
     if not want and not args.attach and not tail_is_attachment:
         raise SystemExit("[x] pendingInputs is empty — pass --text, or queue one with --send.")
     n_before = len(chunks_of(o))
+    # Identity, for fresh_chunks(): which calls the envelope ALREADY had. A Run
+    # can land on a page that still shows abandoned call boxes from an earlier
+    # round, and dropping them slides the position window just as it does in
+    # --fnreply.
+    before_call_ids = call_ids_of(chunks_of(o))
     size_before = os.path.getsize(p)
     out(f"[file] {name}  {size_before} bytes, {n_before} chunks")
     out(f"[prompt] {want[:100]!r}")
@@ -2228,10 +2304,15 @@ def cmd_run(args):
         kept_ok = bool(keep)
         if keep:
             _SERVE["pages"][keep].update({"fid": fid, "path": p})
+        _fresh_run = fresh_chunks(cs, n_before, before_call_ids)
+        if len(_fresh_run) > len(cs) - n_before:
+            out(f"[fresh] the page dropped abandoned call chunks: position gave "
+                f"{len(cs) - n_before}, identity found {len(_fresh_run)} "
+                f"(ids the envelope did not hold before the Run)")
         _result_write(args, {"ok": True, "sizeBefore": size_before,
                              "sizeAfter": os.path.getsize(p),
                              "chunksBefore": n_before, "chunksAfter": len(cs),
-                             "fresh": cs[n_before:],
+                             "fresh": _fresh_run,
                              "attachFailed": att_failed,
                              "kept": bool(keep)})
         _rs2 = o2.get("runSettings") or {}
@@ -2744,6 +2825,10 @@ def cmd_append(args):
             ent.pop("await_n", None)
         o = load(p)
         n_before = len(chunks_of(o))
+        # Identity, for fresh_chunks(): which calls the envelope ALREADY had.
+        # Taken here, under the same `load`, so it cannot describe a different
+        # version of the file than `n_before` does.
+        before_call_ids = call_ids_of(chunks_of(o))
         size_before = os.path.getsize(p)
         if not getattr(args, "no_wire", False):
             page.context.on("requestfinished", on_finished)
@@ -2854,7 +2939,11 @@ def cmd_append(args):
             if (not running and len(cs) > n_before and tail.get("role") == "model"
                     and not tail.get("isThought")
                     and (tail.get("finishReason") or tail.get("errorMessage"))):
-                fresh = cs[n_before:]
+                fresh = fresh_chunks(cs, n_before, before_call_ids)
+                if len(fresh) > len(cs) - n_before:
+                    out(f"[fresh] the page dropped abandoned call chunks: position "
+                        f"gave {len(cs) - n_before}, identity found "
+                        f"{len(fresh)} (ids not in the envelope before the Send)")
                 break
             # The page finished but the file never moved: Drive is not syncing,
             # or the turn failed in a way that writes nothing.
@@ -2868,9 +2957,17 @@ def cmd_append(args):
         if fresh is None:
             raise RuntimeError(f"timeout after {args.timeout}s")
         ok = True
+        # `n_before + len(fresh)` was the count only while fresh was a tail
+        # slice. The page can drop chunks and identity can pick some up from
+        # below `n_before`, so the file's own length is the only honest answer
+        # (and `via == "wire"` has no file length to report at all).
+        try:
+            chunks_after = len(chunks_of(load(p))) if via != "wire" else n_before + len(fresh)
+        except Exception:
+            chunks_after = n_before + len(fresh)
         _result_write(args, {"ok": True, "sizeBefore": size_before,
                              "sizeAfter": os.path.getsize(p),
-                             "chunksBefore": n_before, "chunksAfter": n_before + len(fresh),
+                             "chunksBefore": n_before, "chunksAfter": chunks_after,
                              "fresh": fresh, "attachFailed": att_failed, "kept": True,
                              "via": via})
         if via == "wire":
@@ -3496,7 +3593,12 @@ def cmd_fnreply(args):
                     return fail("the Drive file never received the previous answer")
                 time.sleep(0.3)
             ent.pop("await_n", None)
-        n_before = len(chunks_of(load(p)))
+        _o_before = load(p)
+        n_before = len(chunks_of(_o_before))
+        # Identity, for fresh_chunks(): which calls the envelope ALREADY had.
+        # Read under the same `load` as `n_before`, so the two cannot describe
+        # different versions of the file.
+        before_call_ids = call_ids_of(chunks_of(_o_before))
 
         usable = _usable_fn_boxes(page)
         if not usable:
@@ -3595,7 +3697,11 @@ def cmd_fnreply(args):
                 rfc = tail.get("resolvedFunctionCall") or {}
                 if (tail.get("finishReason") or tail.get("errorMessage")
                         or (rfc.get("functionCall") and not rfc.get("response"))):
-                    fresh = cs[n_before:]
+                    fresh = fresh_chunks(cs, n_before, before_call_ids)
+                    if len(fresh) > len(cs) - n_before:
+                        out(f"[fresh] the page dropped abandoned call chunks: position "
+                            f"gave {len(cs) - n_before}, identity found {len(fresh)} "
+                            f"(ids the envelope did not hold before the Send)")
                     # A round that DID reach the file, dumped for the same
                     # reason: the shape of a call on the wire is easiest to
                     # read next to the chunk it became. "prose" is the ending
@@ -3699,7 +3805,7 @@ def cmd_fnreply(args):
                             page_calls, pending = [], 0
                             continue
 
-                        fresh = cs[n_before:]
+                        fresh = fresh_chunks(cs, n_before, before_call_ids)
                         blank = True
                         break
                 else:
