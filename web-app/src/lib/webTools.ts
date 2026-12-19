@@ -108,6 +108,63 @@ function unwrapDuckDuckGo(href: string): string {
 
 // ── webSearch ───────────────────────────────────────────────────────────────
 
+// A bot-check page is NOT "no results". Both arrive as an HTML body with zero
+// result anchors, so without this probe the two are the same observation and
+// the being is told `(no results for "X")` — a sentence that is false about a
+// search which never ran. MEASURED 2026-12-19: html.duckduckgo.com answered
+// every query (incl. the single word "python") with HTTP **202** and an
+// `anomaly-modal` page saying "Select all squares containing a duck".
+// 202 keeps `res.ok` true, so the status check could not see it either.
+// Only consulted when the parse found ZERO results, so a page that merely
+// mentions the word "captcha" among real hits can never trip it.
+// Phrases MEASURED 2026-12-19 from live bodies: DuckDuckGo's duck puzzle and
+// Mojeek's JS wall. The rest are the well-known Cloudflare/reCAPTCHA markers.
+export function looksLikeBotCheck(html: string): boolean {
+  if (!html) return false;
+  return /anomaly-modal|Select all squares|confirm this search was made by a human|JavaScript is required to complete this challenge|g-recaptcha|cf-challenge|__cf_chl|Checking your browser|\bcaptcha\b/i.test(html);
+}
+
+// Two result shapes, both from DuckDuckGo, differing by endpoint AND by quote
+// character — the lite page writes `class='result-link'` with single quotes,
+// which the double-quote-only pattern could never match. Keeping both is not
+// tidiness: html.duckduckgo.com may answer again, and a parser that only knows
+// today's endpoint turns a routing change into a silent zero.
+export function parseSearchHtml(html: string, maxResults: number): WebSearchResult[] {
+  const results: WebSearchResult[] = [];
+  const seen = new Set<string>();
+
+  const collect = (anchorRe: RegExp, snippetRe: RegExp) => {
+    const snippets: string[] = [];
+    let sm: RegExpExecArray | null;
+    while ((sm = snippetRe.exec(html))) snippets.push(stripTags(sm[1]));
+
+    let am: RegExpExecArray | null;
+    let i = 0;
+    while ((am = anchorRe.exec(html)) && results.length < maxResults) {
+      const url = unwrapDuckDuckGo(am[1]);
+      const title = stripTags(am[2]);
+      if (!/^https?:\/\//i.test(url) || seen.has(url)) { i++; continue; }
+      seen.add(url);
+      results.push({ title: title || url, url, snippet: snippets[i] || undefined });
+      i++;
+    }
+  };
+
+  // lite.duckduckgo.com/lite/ — <a rel="nofollow" href="H" class='result-link'>T</a>
+  //                             <td class='result-snippet'>S</td>
+  collect(
+    /<a\b[^>]*href=["']([^"']+)["'][^>]*class=["'][^"']*\bresult-link\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi,
+    /<td\b[^>]*class=["'][^"']*\bresult-snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/td>/gi,
+  );
+  // html.duckduckgo.com/html/ — <a class="result__a" href="H">T</a>
+  collect(
+    /<a\b[^>]*class=["'][^"']*\bresult__a\b[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+    /<a\b[^>]*class=["'][^"']*\bresult__snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi,
+  );
+
+  return results;
+}
+
 export async function webSearch(
   query: string,
   opts: { maxResults?: number; timeoutMs?: number } = {},
@@ -117,8 +174,13 @@ export async function webSearch(
   const q = (query || '').trim();
   if (!q) return [];
 
+  // MEASURED 2026-12-19 (same machine, same minute, query "python"):
+  //   html.duckduckgo.com/html/  → 202, bot-check page, 0 results (POST & GET,
+  //                                 Chrome/131 and Chrome/143 user agents)
+  //   lite.duckduckgo.com/lite/  → 200, 10 results (POST & GET)
+  // The user agent made no difference; the endpoint did.
   const res = await fetchWithTimeout(
-    'https://html.duckduckgo.com/html/',
+    'https://lite.duckduckgo.com/lite/',
     {
       method: 'POST',
       headers: {
@@ -133,26 +195,17 @@ export async function webSearch(
   if (!res.ok) throw new Error(`search HTTP ${res.status}`);
   const html = await res.text();
 
-  const results: WebSearchResult[] = [];
-  const seen = new Set<string>();
+  const results = parseSearchHtml(html, maxResults);
 
-  // Result anchors: <a ... class="result__a" href="HREF">TITLE</a>
-  const anchorRe = /<a\b[^>]*class="[^"]*\bresult__a\b[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-  // Snippets: <a ... class="result__snippet" ...>SNIPPET</a>
-  const snippetRe = /<a\b[^>]*class="[^"]*\bresult__snippet\b[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
-  const snippets: string[] = [];
-  let sm: RegExpExecArray | null;
-  while ((sm = snippetRe.exec(html))) snippets.push(stripTags(sm[1]));
-
-  let am: RegExpExecArray | null;
-  let i = 0;
-  while ((am = anchorRe.exec(html)) && results.length < maxResults) {
-    const url = unwrapDuckDuckGo(am[1]);
-    const title = stripTags(am[2]);
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) { i++; continue; }
-    seen.add(url);
-    results.push({ title: title || url, url, snippet: snippets[i] || undefined });
-    i++;
+  // Throw rather than return []: callers turn an empty array into the sentence
+  // `(no results for "X")`, and that sentence must only be said about a search
+  // that actually ran. `webSearch` already throws on HTTP failure, so refusing
+  // here stays inside the contract the call sites were written against.
+  if (results.length === 0 && looksLikeBotCheck(html)) {
+    throw new Error(
+      'the search engine answered with a bot-check page instead of results — ' +
+      'the search did not run, so this is NOT "no results"',
+    );
   }
 
   return results;

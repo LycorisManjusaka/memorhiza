@@ -136,10 +136,29 @@ export function describeAiStudioButtons(opts: {
   // later shows two controls reading 送信. The list is not what failed; the
   // caps were. So the total travels with the rows, and a shortened list says
   // so in the sentence a person actually reads.
+  // ⚠ And then it went the other way. 謡, 2026-12-19 14:44: the engine's cap
+  // is gone, so 200 rows arrived, 159 of them with no text and an aria-label
+  // that is a past message of the conversation — AI Studio puts role=button on
+  // every transcript turn. Joined with ' / ' that is one unreadable paragraph,
+  // which つよ reported as "a ridiculously long amber notice, no idea what it
+  // says". Un-truncating fixed the lie and created a wall of text.
+  //
+  // The split: server.log keeps every row (that is the layer a person greps),
+  // and THIS layer — the one a person reads without asking — keeps only rows
+  // that could be the submit control. MEASURED on that same log: all 41 rows
+  // carrying text were controls (`送信`, `Run Ctrl keyboard_return`, sidebar
+  // items); of the 159 textless rows, 158 were transcript turns whose aria
+  // begins with this house's own `[YYYY-MM-DD HH:MM:SS]` time tag.
+  // A textless row with a SHORT aria is still shown (`Rerun this turn`, 15
+  // chars): the time tag alone is 21, so the threshold cannot swallow a real
+  // control with a brief label, and a long-labelled one is still counted.
   const { buttons, total, ja } = opts;
   if (!buttons.length) return '';
+  const ARIA_ONLY_MAX = 40;
+  const likely = buttons.filter((b) => b.text || ((b.aria || '').length <= ARIA_ONLY_MAX));
+  const folded = buttons.length - likely.length;
   const LIMIT = 60;
-  const shown = buttons.slice(0, LIMIT);
+  const shown = likely.slice(0, LIMIT);
   const rows = shown
     .map((b) => {
       const label = b.text || b.aria || '?';
@@ -155,5 +174,12 @@ export function describeAiStudioButtons(opts: {
     : n
       ? `Buttons on the page at that moment (${shown.length} of ${n})`
       : 'Buttons on the page at that moment';
-  return `\n\n${head}: ${rows}`;
+  // Never silent: the folded rows are named as a kind and a count, so the
+  // sentence cannot be read as "this was the whole page".
+  const tail = folded
+    ? ja
+      ? `（ほかに、会話の過去のターンを指す長い説明文つきのボタンが ${folded} 個。全文は server.log に在ります）`
+      : ` (plus ${folded} with a long label naming a past turn of the conversation; the full list is in server.log)`
+    : '';
+  return `\n\n${head}: ${rows}${tail}`;
 }
