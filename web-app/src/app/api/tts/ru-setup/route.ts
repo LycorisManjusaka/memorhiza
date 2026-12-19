@@ -45,6 +45,7 @@ function readiness() {
       p,
       fs.existsSync,
       (d: string) => fs.readdirSync(d),
+      (f: string) => fs.readFileSync(f, 'utf8'),
     ),
   };
 }

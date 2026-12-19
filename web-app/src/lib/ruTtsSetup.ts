@@ -33,6 +33,17 @@ export interface RuTtsPaths {
   /** Embeddable Python the setup fetches when the machine has none. */
   runtimeDir: string;
   runtimePython: string;
+  /**
+   * Where pip puts packages for each of the two interpreters. Order carries no
+   * meaning — both are read and their entries pooled.
+   *
+   * Both layouts are listed because they differ: a venv keeps its interpreter
+   * in `Scripts/` and its packages in `Lib/site-packages/` one level up, while
+   * the embeddable runtime keeps `python.exe` at its root with `Lib/
+   * site-packages/` beside it. Reading both means a machine that took either
+   * route is measured by the same question.
+   */
+  sitePackages: string[];
   /** The folder a person deletes to undo this — and where HF lands. */
   models: string;
   /**
@@ -86,6 +97,10 @@ export function ruTtsPaths(webAppDir: string, home: string): RuTtsPaths {
     venvPython: path.join(engineDir, 'venv', 'Scripts', 'python.exe'),
     runtimeDir: path.join(engineDir, 'runtime'),
     runtimePython: path.join(engineDir, 'runtime', 'python.exe'),
+    sitePackages: [
+      path.join(engineDir, 'venv', 'Lib', 'site-packages'),
+      path.join(engineDir, 'runtime', 'Lib', 'site-packages'),
+    ],
     models: norm,
     setupLog: path.join(norm, 'setup-error.log'),
     hfCache: path.normalize(path.join(models, 'hf')),
@@ -115,6 +130,53 @@ export interface RuTtsJob {
   endedAt?: number;
 }
 
+/** PEP 503 normalisation, which is also how pip names the `.dist-info` it
+ *  leaves behind: `vosk-tts` installs as `vosk_tts-0.9.dist-info`. */
+function normalizeDist(name: string): string {
+  return name.trim().toLowerCase().replace(/[-_.]+/g, '_');
+}
+
+/**
+ * Which lines of requirements.txt have no matching `.dist-info` on disk.
+ *
+ * ⚠ WHY THE INTERPRETER'S EXISTENCE WAS NOT ENOUGH (2026-12-20)
+ * `deps` used to be `exists(venvPython) || exists(runtimePython)` — the name
+ * promised "dependencies", the code measured "an interpreter". Those agree
+ * right up until a package is added to requirements.txt after someone has
+ * already run the setup, which is exactly what happened when `num2words` was
+ * found missing: every machine said `deps: true`, so the button had nothing
+ * left to do, and the only symptom was an HTTP 500 at synthesis time.
+ *
+ * Reading the installed distributions makes the field measure its own name,
+ * and makes a new requirement re-arm the button by itself.
+ *
+ * `entries` are directory names from site-packages, not paths.
+ */
+export function missingPackages(requirementsText: string, entries: string[]): string[] {
+  const SUFFIX = '.dist-info';
+  const installed = new Set(
+    entries
+      .filter(e => e.toLowerCase().endsWith(SUFFIX))
+      .map(e => {
+        // ⚠ Strip the suffix BEFORE looking for the version dash: `dist-info`
+        //   carries a hyphen of its own, so searching the whole name finds
+        //   that one and leaves `vosk_tts-0.9.dist` as the package name. The
+        //   test caught this on the first run.
+        const base = e.slice(0, e.length - SUFFIX.length);
+        const dash = base.lastIndexOf('-');
+        return normalizeDist(dash >= 0 ? base.slice(0, dash) : base);
+      }),
+  );
+  const wanted = requirementsText
+    .split(/\r?\n/)
+    .map(l => l.replace(/#.*$/, '').trim())
+    .filter(l => l.length > 0)
+    // Strip extras and any version specifier: `vosk-tts[foo]>=0.9` → `vosk-tts`.
+    .map(l => l.split(/[[<>=!~;]/)[0].trim())
+    .filter(l => l.length > 0);
+  return wanted.filter(w => !installed.has(normalizeDist(w)));
+}
+
 export interface RuTtsReadiness {
   /** The engine files themselves are present in this copy. */
   bundled: boolean;
@@ -127,6 +189,10 @@ export interface RuTtsReadiness {
   /** Which of `voskDirs` the voice was found in — shown, because this house
    *  spent an evening believing a present model was absent. */
   voskDir?: string;
+  /** Requirements with no `.dist-info` on disk. Empty when site-packages
+   *  could not be read at all — an unreadable directory is "not measured",
+   *  not "nothing installed". */
+  missingPkgs?: string[];
 }
 
 /** True when pressing Start will actually produce speech rather than a 90s
@@ -151,22 +217,44 @@ export function ruTtsReadiness(
   paths: RuTtsPaths,
   exists: (p: string) => boolean,
   listDir: (p: string) => string[],
+  readText: (p: string) => string,
 ): RuTtsReadiness {
-  const hasNamed = (dir: string, needle: string): boolean => {
+  const safeList = (dir: string): string[] => {
     try {
-      return listDir(dir).some(n => n.toLowerCase().includes(needle));
+      return listDir(dir);
     } catch {
-      return false;
+      return [];
     }
   };
+  const hasNamed = (dir: string, needle: string): boolean =>
+    safeList(dir).some(n => n.toLowerCase().includes(needle));
   const voskDir = paths.voskDirs.find(d => hasNamed(d, 'vosk-model'));
+
+  // Either interpreter counts: a venv on a machine that had Python, or the
+  // embeddable runtime on one that did not. Checking only the venv would
+  // leave a fully-working ComfyUI-style install reported as "missing
+  // dependencies" and send the reader to press the button forever.
+  const interpreter = exists(paths.venvPython) || exists(paths.runtimePython);
+  const entries = paths.sitePackages.flatMap(safeList);
+  let missingPkgs: string[] | undefined;
+  // ⚠ An empty listing is NOT "nothing installed" — it is "nothing seen". A
+  //   real site-packages always carries pip's own dist-info, so zero entries
+  //   means the directory is absent or unreadable, and lowering `deps` on that
+  //   would send a working install back to the button forever.
+  if (entries.length > 0) {
+    let req = '';
+    try {
+      req = readText(paths.requirements);
+    } catch {
+      req = '';
+    }
+    if (req.trim().length > 0) missingPkgs = missingPackages(req, entries);
+  }
+
   return {
     bundled: exists(paths.serverPy) && exists(paths.requirements),
-    // Either interpreter counts: a venv on a machine that had Python, or the
-    // embeddable runtime on one that did not. Checking only the venv would
-    // leave a fully-working ComfyUI-style install reported as "missing
-    // dependencies" and send the reader to press the button forever.
-    deps: exists(paths.venvPython) || exists(paths.runtimePython),
+    deps: interpreter && (missingPkgs === undefined || missingPkgs.length === 0),
+    missingPkgs,
     vosk: voskDir !== undefined,
     voskDir,
     // HuggingFace stores under <cache>/hub/models--<org>--<name>.
@@ -383,7 +471,14 @@ export function describeSetup(
   if (!r.bundled) return 'the engine files are missing from this copy of Memorhiza';
   if (ruTtsReady(r)) return 'ready';
   const missing: string[] = [];
-  if (!r.deps) missing.push('dependencies');
+  // Name the packages when they are known. "dependencies" tells a reader that
+  // something is absent; `dependencies (num2words)` tells them which press of
+  // which button, on which machine, left which hole — and it is the sentence
+  // that would have made 2026-12-20's HTTP 500 readable before synthesis.
+  if (!r.deps) {
+    const pkgs = r.missingPkgs && r.missingPkgs.length > 0 ? ` (${r.missingPkgs.join(', ')})` : '';
+    missing.push(`dependencies${pkgs}`);
+  }
   if (!r.vosk) missing.push('voice model');
   if (!r.ruaccent) missing.push('stress model');
   return `not set up yet — missing: ${missing.join(', ')}`;

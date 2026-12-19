@@ -786,6 +786,25 @@ def warm():
 
     Returns a dict rather than printing only, so the caller can distinguish
     "loaded" from "already present" later without parsing prose.
+
+    ⚠ WHY A THIRD, TINY CALL IS HERE (2026-12-20)
+    Until today this loaded the two models and said "ready". ふわふわ pressed
+    the button on 180W, it finished, Start went green -- and the first four
+    characters of Russian came back HTTP 500:
+
+        ModuleNotFoundError: No module named 'num2words'
+
+    `vosk_normalize` spells digits before anything else, and `_spell_numbers`
+    imports num2words at its FIRST line, so the import runs whether or not the
+    text contains a digit. The package was missing from requirements.txt --
+    written from memory when this engine was carved out of the lab on 12-19,
+    where no requirements.txt existed to copy. The two loaders were the only
+    things warm() touched, so the one package the SYNTHESIS path needs and the
+    LOADING path does not was the exact one nothing checked.
+
+    So warm() now walks one step of the synthesis path too. It is three
+    characters of work; what it buys is that "ready" means the next press of
+    Start produces audio, not a 500.
     """
     out = {}
     t0 = time.time()
@@ -795,5 +814,7 @@ def warm():
     ruaccent_obj()
     out["ruaccent_s"] = round(time.time() - t1, 1)
     out["ruaccent_patched"] = ruaccent_patched_models()
+    # Not a loader -- a probe of the synthesis path's own imports.
+    out["spell_1"] = _spell_numbers("1")
     print("warm %s" % (out,))
     return out

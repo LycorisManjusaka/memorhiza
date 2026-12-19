@@ -6,7 +6,7 @@ import { bundledEnginePaths, effectiveEnginePaths } from '@/lib/ttsEngines';
 import { defaultVrchatPath } from '@/lib/machineDefaults';
 import {
   ruTtsPaths, ruTtsReadiness, ruTtsReady, describeSetup, setupBytes,
-  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure, WARM_CODE,
+  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure, WARM_CODE, missingPackages,
 } from '@/lib/ruTtsSetup';
 import { resolvePythonInterpreter } from '@/lib/audioServices';
 
@@ -92,6 +92,7 @@ const readinessWith = (present: string[]) =>
     (p: string) => present.some(n => p.includes(n)),
     (d: string) => (d.includes('hf') ? (present.includes('ruaccent') ? ['models--ruaccent--accentuator'] : [])
       : (present.includes('vosk') ? ['vosk-model-tts-ru-0.9-multi'] : [])),
+    () => '',
   );
 
 test('every download lands under one deletable folder', () => {
@@ -147,12 +148,12 @@ test('the voice is looked for in every folder vosk-tts itself searches', () => {
   //   VOSK_MODEL_PATH says.
   const onlyCache = (dir: string) =>
     dir.includes('.cache') ? ['vosk-model-tts-ru-0.9-multi'] : [];
-  const r = ruTtsReadiness(PATHS, () => true, onlyCache);
+  const r = ruTtsReadiness(PATHS, () => true, onlyCache, () => '');
   assert.equal(r.vosk, true, 'a voice in ~/.cache/vosk was reported as absent');
   assert.ok(r.voskDir?.includes('.cache'), 'the panel must be able to say WHERE it found it');
 
   // And the opposite answer is still reachable, or this test proves nothing.
-  const nowhere = ruTtsReadiness(PATHS, () => true, () => []);
+  const nowhere = ruTtsReadiness(PATHS, () => true, () => [], () => '');
   assert.equal(nowhere.vosk, false);
   assert.equal(nowhere.voskDir, undefined);
 });
@@ -231,6 +232,7 @@ test('a bundled runtime counts as dependencies being installed', () => {
     PATHS,
     (p: string) => p.includes('server.py') || p.includes('requirements') || p.includes('runtime'),
     () => [],
+    () => '',
   );
   assert.equal(runtimeOnly.deps, true);
 
@@ -238,6 +240,7 @@ test('a bundled runtime counts as dependencies being installed', () => {
     PATHS,
     (p: string) => p.includes('server.py') || p.includes('requirements'),
     () => [],
+    () => '',
   );
   assert.equal(neither.deps, false);
 });
@@ -398,4 +401,135 @@ test('a measured zero prints no size at all', () => {
   const job = { phase: 'running' as const, detail: 'installing dependencies', startedAt: Date.now() };
   assert.ok(!describeSetup(r, job, 0).includes('MB'), describeSetup(r, job, 0));
   assert.ok(describeSetup(r, job, 5 * 1048576).includes('5.0 MB'), describeSetup(r, job, 5 * 1048576));
+});
+
+// ── 2026-12-20: the button said "ready" and synthesis returned HTTP 500 ──────
+// ふわふわ pressed the setup button on 180W, it finished, Start went green, and
+// four characters of Russian came back:
+//
+//     ModuleNotFoundError: No module named 'num2words'
+//
+// `vosk_normalize` spells digits before anything else and `_spell_numbers`
+// imports num2words on its first line, so the import runs whether or not the
+// text contains a digit. requirements.txt listed three packages; the engine
+// imports four. It was written from memory on 12-19, when the engine was
+// carved out of the lab — which had no requirements.txt to copy.
+//
+// Nothing could have caught it: tsc does not read Python, `node --test` does
+// not import it, and warm() touched only the two MODEL LOADERS — never the
+// synthesis path, which is where the fourth package lives. Both machines were
+// broken; 180W was simply the first to synthesise anything.
+
+const ENGINE_DIR = path.resolve(process.cwd(), 'tools', 'ru_tts');
+
+/** Module names the engine may import without declaring them. Standard
+ *  library only — if a new stdlib module is used, this test fails once and a
+ *  person adds it here. That direction is safe: an UNKNOWN import is reported
+ *  as undeclared, never silently accepted. */
+const STDLIB = new Set([
+  'os', 're', 'struct', 'sys', 'tempfile', 'time', 'wave', 'json', 'io',
+  'math', 'shutil', 'subprocess', 'threading', 'traceback', 'typing',
+  'pathlib', 'logging', 'http', 'socketserver', 'urllib', 'base64',
+  'collections', 'functools', 'itertools', 'datetime', 'hashlib', 'glob',
+  'unicodedata', 'array', 'ctypes', 'warnings', 'contextlib', 'copy',
+]);
+/** The engine's own files. */
+const LOCAL = new Set(['engines', 'pitchshift', 'server']);
+
+function thirdPartyImports(file: string): string[] {
+  const src = fs.readFileSync(path.join(ENGINE_DIR, file), 'utf8');
+  const names = new Set<string>();
+  for (const line of src.split(/\r?\n/)) {
+    // Skip comment lines; a `# import foo` is not an import.
+    if (/^\s*#/.test(line)) continue;
+    const m = line.match(/^\s*(?:from\s+([A-Za-z_][\w.]*)\s+import\b|import\s+([A-Za-z_][\w.,\s]*))/);
+    if (!m) continue;
+    const raw = m[1] ?? m[2] ?? '';
+    for (const part of raw.split(',')) {
+      const top = part.trim().split(/[.\s]/)[0];
+      if (top && !STDLIB.has(top) && !LOCAL.has(top)) names.add(top);
+    }
+  }
+  return [...names];
+}
+
+test('every third-party module the engine imports is in requirements.txt', () => {
+  // The instrument. `deps` can only be honest about packages it was told to
+  // expect, so the list it reads must cover every import — including the lazy
+  // ones inside functions, which is exactly where num2words hid.
+  const req = fs.readFileSync(path.join(ENGINE_DIR, 'requirements.txt'), 'utf8');
+  const imported = new Set<string>();
+  for (const f of ['engines.py', 'server.py', 'pitchshift.py']) {
+    for (const n of thirdPartyImports(f)) imported.add(n);
+  }
+  assert.ok(imported.size >= 3, `the scanner found almost nothing (${[...imported]}) — it has gone blind`);
+  // Reuse the shipped normaliser rather than writing a second one here: the
+  // module name and the PyPI name differ (`vosk_tts` vs `vosk-tts`), and a
+  // private copy of that rule in the test could drift from the one `deps` uses.
+  // Each declared line is dressed as a dist-info so the real matcher answers.
+  const declared = req.split(/\r?\n/).map(l => `${l.replace(/#.*$/, '').trim()}-1.0.dist-info`);
+  const undeclared = [...imported].filter(n => missingPackages(n, declared).length > 0);
+  assert.deepEqual(
+    undeclared, [],
+    `imported but not in requirements.txt: ${undeclared.join(', ')} — this is the 2026-12-20 HTTP 500`,
+  );
+});
+
+test('num2words is declared by name', () => {
+  // The loop above would stop firing if the scanner broke; this one names the
+  // package that actually cost an evening, so the regression has two witnesses.
+  const req = fs.readFileSync(path.join(ENGINE_DIR, 'requirements.txt'), 'utf8');
+  assert.ok(/^num2words\b/m.test(req), 'num2words must stay declared');
+});
+
+test('warm() walks one step of the synthesis path, not only the loaders', () => {
+  // Until 2026-12-20 warm() called the two model loaders and said "ready".
+  // num2words is needed by SYNTHESIS and not by LOADING, so "ready" was true
+  // about the only thing it measured and false about what the reader took it
+  // to mean.
+  const src = fs.readFileSync(path.join(ENGINE_DIR, 'engines.py'), 'utf8');
+  const from = src.indexOf('\ndef warm(');
+  assert.ok(from > 0, 'warm() is gone from engines.py — the boundary name moved');
+  const rest = src.slice(from + 1);
+  const nextDef = rest.indexOf('\ndef ');
+  const body = (nextDef > 0 ? rest.slice(0, nextDef) : rest)
+    // ⚠ Strip the docstring first: it DISCUSSES _spell_numbers at length, and
+    //   a test that matched prose would stay green with the call deleted.
+    .replace(/"""[\s\S]*?"""/g, '');
+  assert.match(body, /_spell_numbers\(/, 'warm() must touch the synthesis path');
+});
+
+test('missingPackages reads installed distributions, not the interpreter', () => {
+  const req = 'vosk-tts\nruaccent\nnumpy\nnum2words\n';
+  const installed = [
+    'vosk_tts-0.9.1.dist-info', 'ruaccent-1.5.7.dist-info',
+    'numpy-2.3.0.dist-info', 'pip-26.3.1.dist-info', 'numpy',
+  ];
+  assert.deepEqual(missingPackages(req, installed), ['num2words']);
+  assert.deepEqual(missingPackages(req, [...installed, 'num2words-0.5.14.dist-info']), []);
+
+  // pip's own normalisation: `-`, `_` and `.` all collapse to `_`.
+  assert.deepEqual(missingPackages('vosk-tts\n', ['vosk_tts-0.9.dist-info']), []);
+  // Comments, blanks, extras and version pins are not package names.
+  assert.deepEqual(missingPackages('# note\n\nnumpy>=2.0\n', ['numpy-2.3.0.dist-info']), []);
+});
+
+test('an unreadable site-packages is "not measured", never "nothing installed"', () => {
+  // ⚠ The rule this enforces is already in the soul: 0 cannot be told apart
+  //   from "the instrument is not looking". A working ComfyUI-style install
+  //   whose site-packages this process cannot list must NOT be sent back to
+  //   the button forever.
+  const P = ruTtsPaths('C:\\clone\\web-app', 'C:\\Users\\someone');
+  const blind = ruTtsReadiness(P, () => true, () => [], () => 'vosk-tts\nnum2words\n');
+  assert.equal(blind.deps, true, 'an empty listing must not lower deps');
+  assert.equal(blind.missingPkgs, undefined, 'and must not claim to know what is missing');
+
+  const seeing = ruTtsReadiness(
+    P, () => true,
+    (d: string) => (d.includes('site-packages') ? ['vosk_tts-0.9.dist-info', 'pip-26.dist-info'] : []),
+    () => 'vosk-tts\nnum2words\n',
+  );
+  assert.equal(seeing.deps, false, 'a readable site-packages missing a package must re-arm the button');
+  assert.deepEqual(seeing.missingPkgs, ['num2words']);
+  assert.match(describeSetup(seeing, null), /num2words/, 'the reader must be told WHICH package');
 });
