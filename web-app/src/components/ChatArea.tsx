@@ -11,7 +11,7 @@ import FamilyModelPicker, { RetiredOption } from './FamilyModelPicker';
 import SenseModelPicker from './SenseModelPicker';
 import { visibleFamilies, NO_AISTUDIO_ROUTES, availableRoutes, familyOffersRouteSwitch, filterModelFill } from '@/lib/providerAccess';
 import { readRouteMemory, recallFamilyModel, recordModelChoice, routeOfModel } from '@/lib/routeMemory';
-import { useKeyPresence } from '@/lib/useKeyPresence';
+import { useKeyPresence, useMachineDefaults } from '@/lib/useKeyPresence';
 import { tagPriceOptions, priceTiers, fmtPeakHours, fmtThreshold } from '@/lib/modelPriceLabel';
 import { motion } from 'framer-motion';
 import { Download, Settings2, Eye, EyeOff, Radio, Wrench, RefreshCw, ImageDown, FolderOpen, Layers, Bookmark, BookmarkPlus, Clock, Search, AudioLines, Link2, Check, Menu, MoreHorizontal, Anchor, Loader2 } from 'lucide-react';
@@ -468,6 +468,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   const t = useT();
   useHouseTimeZone(); // re-render when the house clock is known (lib/houseClock)
   const keyPresence = useKeyPresence();
+  // Where this account's VRChat screenshots live. Asked of the server because
+  // a browser has no home directory — until 2026-12-19 the fallback below was
+  // the literal `C:\Users\user\...`, which is right on exactly one account.
+  const machineDefaults = useMachineDefaults();
   // Stamped onto every queued message so a server-generated notice about it
   // comes back in the language this screen is reading (see lib/noticeLanguage.ts).
   const uiLanguage = useLanguage();
@@ -5087,7 +5091,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
 
   // VRChat EventSource Connection
   useEffect(() => {
-    const activePath = globalSettings?.vrchatPath || 'C:\\Users\\user\\Pictures\\VRChat';
+    const activePath = globalSettings?.vrchatPath || machineDefaults?.vrchatPath;
+    // No last-resort literal here, unlike the Settings field: this opens a
+    // watcher. Waiting one refresh for the real answer is better than watching
+    // a folder that belongs to an account which may not even exist.
     if (!vrchatMode || !activePath) return;
 
     const encodedPath = encodeURIComponent(activePath);
@@ -5220,7 +5227,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     return () => {
       es.close();
     };
-  }, [vrchatMode, globalSettings?.vrchatPath, localAiName, convoId]);
+  }, [vrchatMode, globalSettings?.vrchatPath, machineDefaults?.vrchatPath, localAiName, convoId]);
 
   // VRChat live transcript → input box.
   // Polls the (non-destructive) merged kohai/ear transcript and OVERWRITES the

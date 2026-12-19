@@ -29,6 +29,31 @@ let cachedRates: GoRatesFile | null = null;
 const rateListeners = new Set<(r: GoRatesFile | null) => void>();
 
 /**
+ * The fifth kind on that endpoint (2026-12-19): defaults that depend on which
+ * ACCOUNT this server runs as — today the VRChat screenshot folder. Shared
+ * through the same single fetch for the same reason as the rates above.
+ *
+ * Unlike the flags, this is NOT under absence discipline: the server always
+ * sends it, so `null` here means only "no answer has arrived yet". Consumers
+ * must therefore keep their own last-resort literal for the first paint; what
+ * this removes is a WRONG account name being the permanent fallback.
+ */
+let cachedMachine: MachineDefaults | null = null;
+const machineListeners = new Set<(m: MachineDefaults | null) => void>();
+
+export interface MachineDefaults {
+  vrchatPath: string;
+}
+
+/** Validated client-side — this came over HTTP from a route that could have
+ *  been changed or proxied, and a non-string here would be pasted straight
+ *  into a path field. */
+function parseMachineDefaults(raw: unknown): MachineDefaults | null {
+  const v = (raw as any)?.vrchatPath;
+  return typeof v === 'string' && v.trim() ? { vrchatPath: v } : null;
+}
+
+/**
  * One route has no API key to ask about (Gemini via AI Studio, 2026-12-03):
  * what it needs is a Drive folder, a browser profile and a template
  * conversation, and the server answers that on /api/runtime-flags. It is
@@ -61,6 +86,8 @@ function refresh(): Promise<void> {
       // the same pure function the server writes through.
       cachedRates = parseGoRates((flagData as any)?.openCodeRates);
       rateListeners.forEach((fn) => fn(cachedRates));
+      cachedMachine = parseMachineDefaults((flagData as any)?.machineDefaults);
+      machineListeners.forEach((fn) => fn(cachedMachine));
     })
     .catch(() => {})
     .finally(() => { inflight = null; });
@@ -81,6 +108,22 @@ export function useOpenCodeRates(): GoRatesFile | null {
     };
   }, []);
   return rates;
+}
+
+/** null until the first answer arrives. See parseMachineDefaults. */
+export function useMachineDefaults(): MachineDefaults | null {
+  const [m, setM] = useState<MachineDefaults | null>(cachedMachine);
+  useEffect(() => {
+    machineListeners.add(setM);
+    if (cachedMachine) setM(cachedMachine); else void refresh();
+    const onChanged = () => { void refresh(); };
+    window.addEventListener(KEYS_CHANGED_EVENT, onChanged);
+    return () => {
+      machineListeners.delete(setM);
+      window.removeEventListener(KEYS_CHANGED_EVENT, onChanged);
+    };
+  }, []);
+  return m;
 }
 
 export function useKeyPresence(): KeyPresence | null {

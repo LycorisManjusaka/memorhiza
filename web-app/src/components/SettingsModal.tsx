@@ -6,6 +6,7 @@ import VoiceSelector from './VoiceSelector';
 import UserIdentityEditor from './UserIdentityEditor';
 import AdminLoginEditor from './AdminLoginEditor';
 import AiStudioSetupPanel from './AiStudioSetupPanel';
+import RuTtsSetupPanel from './RuTtsSetupPanel';
 import { useT, Tx } from '@/lib/i18n';
 import { houseHHMM, houseWhen } from '@/lib/houseClock';
 import { useHouseTimeZone } from '@/lib/useHouseClock';
@@ -13,6 +14,7 @@ import WakeAdminNotesPanel from '@/components/WakeAdminNotesPanel';
 import { ensureAudioPermission, supportsSinkId, invalidateDeviceCache } from '@/lib/audioSink';
 import { buildTag, loadBuildTag, setBuildTag } from '@/lib/buildVersion';
 import { resolveUiFontScale, uiFontScaleOptions, UI_FONT_SCALE_DEFAULT } from '@/lib/uiFontScale';
+import { useMachineDefaults } from '@/lib/useKeyPresence';
 
 // Preferences is split into tabs because the three groups have nothing to do
 // with each other and the API-key list alone is twelve providers long. Add a
@@ -323,6 +325,14 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
   // at a glance whether an engine is currently running.
   const [enginePaths, setEnginePaths] = useState<Record<string, string>>({});
   const [engineStatus, setEngineStatus] = useState<any[]>([]);
+  // Engines that ship inside this copy of Memorhiza (today: the Russian
+  // vosk-tts + RUAccent service). Read-only and NEVER written into
+  // `enginePaths`: it is shown as the placeholder so an empty field keeps
+  // meaning "use whatever ships here", instead of baking today's absolute path
+  // into tts_engines.json the first time somebody presses Save.
+  const [engineBundled, setEngineBundled] = useState<Record<string, string>>({});
+  // Account-dependent defaults from the server (the VRChat screenshot folder).
+  const machineDefaults = useMachineDefaults();
   // Which engine row has an action in flight, and the last message from it.
   const [engineBusy, setEngineBusy] = useState<string | null>(null);
   const [engineMsg, setEngineMsg] = useState<Record<string, string>>({});
@@ -357,6 +367,9 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
         // manual or polled — must never overwrite a path the user has typed but
         // not saved yet. Same trap the Audio Session panel hit with its 2s poll.
         if (withPaths) setEnginePaths(d.paths || {});
+        // Safe to refresh every time, unlike `paths`: nothing here is editable,
+        // so a poll cannot overwrite something half-typed.
+        setEngineBundled(d.bundled || {});
         setEngineStatus(d.status || []);
       })
       .catch(() => {});
@@ -935,8 +948,8 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
               <label className="text-xs font-medium text-muted-foreground mb-1 block">{t('settings.audio.vrchatPath')}</label>
               <input
                 type="text"
-                placeholder="C:\Users\user\Pictures\VRChat"
-                value={globalSettings.vrchatPath ?? 'C:\\Users\\user\\Pictures\\VRChat'}
+                placeholder={machineDefaults?.vrchatPath ?? 'C:\\Users\\<you>\\Pictures\\VRChat'}
+                value={globalSettings.vrchatPath ?? machineDefaults?.vrchatPath ?? ''}
                 onChange={e => setGlobalSettings({...globalSettings, vrchatPath: e.target.value})}
                 className="w-full px-3 py-2 bg-background border border-border rounded-md text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
               />
@@ -994,12 +1007,25 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
                 // python.exe. A .bat launcher does NOT work here — measured:
                 // Node throws EINVAL on a .bat, and "cmd /c" detached silently
                 // runs nothing. See resolveLaunch() in src/lib/ttsEngines.ts.
-                { key: 'vosk_ra', label: 'vosk-tts + RUAccent', port: '50040', ph: 'C:\\path\\to\\ru_tts_lab\\server.py' },
+                //
+                // This `ph` is now only the LAST resort. Since 2026-12-19 the
+                // engine ships inside the repository, so the server sends its
+                // real absolute path in `bundled` and that is shown instead —
+                // the field can stay empty and Start still works. The old
+                // placeholder pointed at `ru_tts_lab`, a folder that is not in
+                // any clone and, on this machine, is no longer the engine
+                // either; it is kept only for an install whose tools/ru_tts was
+                // deleted.
+                { key: 'vosk_ra', label: 'vosk-tts + RUAccent', port: '50040', ph: 'C:\\path\\to\\server.py' },
               ].map(eng => {
                 const st = engineStatus.find((s: any) => s.key === eng.key);
                 const busy = engineBusy === eng.key;
                 const running = !!st?.running;
-                const configured = !!(enginePaths[eng.key] || '').trim();
+                const bundledPath = (engineBundled[eng.key] || '').trim();
+                // "Configured" has to mean "the server can launch something",
+                // not "this box has text in it" — otherwise a bundled engine
+                // sits there with Start greyed out and no way to find out why.
+                const configured = !!((enginePaths[eng.key] || '').trim() || bundledPath);
                 const btn = 'text-[10px] px-2 py-1 rounded transition disabled:opacity-35 disabled:cursor-not-allowed';
                 return (
                   <div key={eng.key}>
@@ -1051,9 +1077,17 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
                       type="text"
                       value={enginePaths[eng.key] ?? ''}
                       onChange={e => setEnginePaths({ ...enginePaths, [eng.key]: e.target.value })}
-                      placeholder={eng.ph}
+                      placeholder={bundledPath || eng.ph}
                       className={inputCls}
                     />
+                    {eng.key === 'vosk_ra' && bundledPath && (
+                      <RuTtsSetupPanel onChanged={() => refreshEngines()} />
+                    )}
+                    {bundledPath && !(enginePaths[eng.key] || '').trim() && (
+                      <p className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-1">
+                        {t('settings.engines.bundled')}
+                      </p>
+                    )}
                     {engineMsg[eng.key] && (
                       <p className="text-[10px] text-muted-foreground mt-1 font-mono">{engineMsg[eng.key]}</p>
                     )}

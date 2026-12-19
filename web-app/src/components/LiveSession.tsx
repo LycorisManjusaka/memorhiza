@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Radio, Square, AlertCircle } from 'lucide-react';
 import { useT, renderRich } from '@/lib/i18n';
 import { applySinkId } from '@/lib/audioSink';
+import { useMachineDefaults } from '@/lib/useKeyPresence';
 
 // Voice selection moved to per-folder settings (Sidebar → Folder Settings →
 // Live Session Voice). The voiceName prop is passed in by ChatArea from the
@@ -42,7 +43,18 @@ export default function LiveSession({
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [model, setModel] = useState('');
   const [contextLimit, setContextLimit] = useState(20000);
-  const [vrchatPath, setVrchatPath] = useState('C:\\Users\\user\\Pictures\\VRChat');
+  // Starts empty and is filled once the server answers with THIS account's
+  // folder; `touched` keeps that fill from stomping on something typed in the
+  // first second. (It used to start as `C:\Users\user\...`, correct on one
+  // account only.)
+  const [vrchatPath, setVrchatPath] = useState('');
+  const [vrchatPathTouched, setVrchatPathTouched] = useState(false);
+  const machineDefaults = useMachineDefaults();
+  useEffect(() => {
+    if (!vrchatPathTouched && !vrchatPath && machineDefaults?.vrchatPath) {
+      setVrchatPath(machineDefaults.vrchatPath);
+    }
+  }, [machineDefaults?.vrchatPath, vrchatPath, vrchatPathTouched]);
   const [transcript, setTranscript] = useState<{ role: string; text: string; ts: number }[]>([]);
   const [tokens, setTokens] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -452,7 +464,7 @@ export default function LiveSession({
             </div>
             <div>
               <label className="text-xs text-muted-foreground block mb-1">{t('live.vrchatFolder')}</label>
-              <input type="text" value={vrchatPath} onChange={(e) => setVrchatPath(e.target.value)} className="w-full px-3 py-2 bg-background border border-border rounded-lg text-sm font-mono" placeholder={t('live.vrchatPlaceholder')} />
+              <input type="text" value={vrchatPath} onChange={(e) => { setVrchatPathTouched(true); setVrchatPath(e.target.value); }} className="w-full px-3 py-2 bg-background border border-border rounded-lg text-sm font-mono" placeholder={machineDefaults?.vrchatPath ?? t('live.vrchatPlaceholder')} />
             </div>
             <div className="text-xs text-muted-foreground bg-muted/30 px-3 py-2 rounded">
               {renderRich(t('live.seed').replace('{n}', String(seedMessages.length)))}

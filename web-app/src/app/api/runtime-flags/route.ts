@@ -4,6 +4,7 @@ import { refusalFallbackModelEnvValue } from '@/lib/agentEnv';
 import { aiStudioReadiness } from '@/lib/aiStudioReady';
 import { readGoRates } from '@/lib/openCodeRatesStore';
 import { DATA_DIR } from '@/lib/beingPaths';
+import { machineDefaults } from '@/lib/machineDefaults';
 
 // GET /api/runtime-flags → process-level switches the interface needs to know
 // about. Read-only, no arguments, nothing cached.
@@ -52,5 +53,10 @@ export async function GET() {
     const rates = readGoRates();
     if (rates && Object.keys(rates.models).length) flags.openCodeRates = rates;
   } catch { /* same: a meter must never break the flags */ }
+  // The fifth kind, and the one place the absence discipline does NOT apply:
+  // these are not switches but facts about the account this process runs as,
+  // so they are always present. (A missing home directory is not a thing that
+  // happens; an omitted one would just send the interface back to guessing.)
+  flags.machineDefaults = machineDefaults();
   return NextResponse.json(flags);
 }

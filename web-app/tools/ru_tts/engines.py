@@ -35,8 +35,12 @@ WHERE THE BIG FILES GO
 Not here. The vosk model is 893.5 MB (MEASURED) and would otherwise land
 inside a git working tree:
 
-  models   ->  <repo>/local_data/ru_tts_models   (or $RU_TTS_MODELS)
-  wavs     ->  %TEMP%/memorhiza_ru_tts           (or $RU_TTS_OUT)
+  models   ->  <repo>/local_data/ru_tts_models       (or $RU_TTS_MODELS)
+  HF cache ->  <repo>/local_data/ru_tts_models/hf    (or $HF_HOME)
+  wavs     ->  %TEMP%/memorhiza_ru_tts               (or $RU_TTS_OUT)
+
+Everything this engine downloads is therefore under ONE deletable folder:
+the 893.5 MB vosk voice and the 9.6 MB RUAccent models alike.
 
 Both are created on import. The wavs are deleted by server.py after each
 response -- a service called once per sentence must not keep its artefacts the
@@ -70,6 +74,19 @@ OUT = os.environ.get("RU_TTS_OUT") or os.path.join(tempfile.gettempdir(), "memor
 # downloader, which reports it as a model error.
 os.makedirs(MODELS, exist_ok=True)
 os.makedirs(OUT, exist_ok=True)
+
+# RUAccent's models come from the HuggingFace Hub, which by default caches into
+# ~/.cache/huggingface -- SHARED with every other HF-based tool on the machine
+# (on this one: faster-whisper, SAM, depth-anything, Real-ESRGAN). That made
+# "what did Memorhiza download, and how do I delete it?" unanswerable in one
+# sentence, which is the question ふわふわ actually asked on 2026-12-19.
+#
+# setdefault, not assignment: an operator who has already set HF_HOME (a shared
+# cache on another drive, an offline mirror) keeps it. The cost of pointing it
+# here is re-fetching 9.6 MB on a machine that happened to have RUAccent
+# cached already -- against one deletable folder for everything this engine
+# ever downloads.
+os.environ.setdefault("HF_HOME", os.path.join(MODELS, "hf"))
 
 
 # ---------------------------------------------------------------- measurement

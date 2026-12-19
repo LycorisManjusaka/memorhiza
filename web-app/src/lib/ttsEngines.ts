@@ -103,6 +103,52 @@ export async function loadEnginePaths(): Promise<EnginePaths> {
   }
 }
 
+/**
+ * Engines that ship INSIDE this repository, keyed the same way as the stored
+ * paths. Pure so it can be tested: the caller supplies the web-app directory
+ * and the existence check.
+ *
+ * Only the Russian engine is here. VOICEVOX / COEIROINK / AivisSpeech are
+ * separate applications a person installs; this one is 1.4 MB of Python that
+ * was moved into web-app/tools/ru_tts on 2026-12-19 precisely so that nobody
+ * has to find it. The existence check is not ceremony — a user who deletes the
+ * folder must get "not configured", not a path that fails at launch.
+ */
+export function bundledEnginePaths(
+  webAppDir: string,
+  exists: (p: string) => boolean = fs.existsSync
+): EnginePaths {
+  const out: EnginePaths = {};
+  const ruTts = path.join(webAppDir, 'tools', 'ru_tts', 'server.py');
+  if (exists(ruTts)) out.vosk_ra = ruTts;
+  return out;
+}
+
+/**
+ * What a path field MEANS when the user left it empty.
+ *
+ * Saved and effective are kept apart on purpose, the same way agentCapabilities
+ * separates them. If the bundled default were merged into what the Settings
+ * window shows as the field VALUE, pressing Save would bake today's absolute
+ * path into tts_engines.json — and the install would then break the first time
+ * the repository moved. The window shows it as a PLACEHOLDER instead, so an
+ * empty field keeps meaning "use whatever ships with this copy".
+ */
+export function effectiveEnginePaths(saved: EnginePaths, bundled: EnginePaths): EnginePaths {
+  const out: EnginePaths = { ...bundled };
+  for (const [k, v] of Object.entries(saved || {})) {
+    if (String(v || '').trim()) out[k] = v;
+  }
+  return out;
+}
+
+/** The paths the SERVER should launch from: stored values, with bundled
+ *  engines filling the blanks. Everything that spawns a process uses this;
+ *  loadEnginePaths stays the raw file for the save round-trip. */
+export async function loadLaunchablePaths(): Promise<EnginePaths> {
+  return effectiveEnginePaths(await loadEnginePaths(), bundledEnginePaths(process.cwd()));
+}
+
 export async function saveEnginePaths(paths: EnginePaths): Promise<void> {
   await fsp.mkdir(DATA_DIR, { recursive: true });
   // Keep only the known engine keys, trimmed. Stops arbitrary junk from a
@@ -349,7 +395,7 @@ export async function ensureEngineRunning(engine: number | string): Promise<Ensu
     return { ok: false, wasRunning: false, launched: false, error: cooling.split('|').slice(1).join('|') };
   }
 
-  const paths = await loadEnginePaths();
+  const paths = await loadLaunchablePaths();
   const exePath = paths[def.key];
   if (!exePath) {
     // Not configured: stay out of the way completely.
@@ -437,7 +483,7 @@ export async function startEngine(engine: number): Promise<EngineActionResult> {
   if (!def) return { ok: false, message: `Unknown engine ${engine}` };
   if (await isEngineUp(engine)) return { ok: true, message: 'already running' };
 
-  const paths = await loadEnginePaths();
+  const paths = await loadLaunchablePaths();
   const exePath = normalizeExePath(paths[def.key] || '');
   if (!exePath) return { ok: false, message: `No executable path is configured for ${def.name}.` };
   if (!fs.existsSync(exePath)) return { ok: false, message: `${def.name}: executable not found at "${exePath}"` };
@@ -575,7 +621,7 @@ export async function startEnginesForIdentities(): Promise<
   { id: string; label: string; ok: boolean; message: string }[]
 > {
   const rows: { id: string; label: string; ok: boolean; message: string }[] = [];
-  const paths = await loadEnginePaths();
+  const paths = await loadLaunchablePaths();
 
   for (const num of enginesUsedByIdentities()) {
     const def = ENGINES[num];

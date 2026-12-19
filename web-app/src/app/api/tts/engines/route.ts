@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   loadEnginePaths, saveEnginePaths, isEngineUp, ENGINES,
   startEngine, stopEngine, restartEngine, isLocalEngine, engineEndpoint,
+  bundledEnginePaths, effectiveEnginePaths,
 } from '@/lib/ttsEngines';
 
 // Stored executable paths for the local TTS engines, a live up/down probe so
@@ -15,6 +16,13 @@ export const runtime = 'nodejs';
 
 export async function GET() {
   const paths = await loadEnginePaths();
+  // `paths` stays the RAW file because the Settings window POSTs it back whole
+  // (the same trap that bit refusalFallbackModel in /api/keys on 2026-11-11:
+  // a synthesised field mixed into the response gets baked into the file).
+  // `bundled` is served alongside so the window can show it as a placeholder
+  // and enable Start for an engine that ships with this copy of Memorhiza.
+  const bundled = bundledEnginePaths(process.cwd());
+  const effective = effectiveEnginePaths(paths, bundled);
   const status = await Promise.all(
     Object.entries(ENGINES).map(async ([id, def]) => {
       const engine = Number(id);
@@ -27,12 +35,12 @@ export async function GET() {
         port: ep?.port ?? null,
         // Stop is only offered for engines on this machine — see isLocalEngine.
         local: isLocalEngine(engine),
-        configured: !!paths[def.key],
+        configured: !!effective[def.key],
         running: await isEngineUp(engine),
       };
     })
   );
-  return NextResponse.json({ paths, status });
+  return NextResponse.json({ paths, bundled, status });
 }
 
 export async function POST(req: Request) {
