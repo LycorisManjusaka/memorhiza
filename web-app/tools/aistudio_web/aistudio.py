@@ -3461,7 +3461,53 @@ def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
         out(f"[{where}] the save died; reading the call off the screen "
             "instead: " + ", ".join(n for n, _ in parsed))
         return fresh, True, False, page_calls
+    _report_screen_wall(page, where)
     return None
+
+
+def _report_screen_wall(page, where="fnreply"):
+    """Say what the SCREEN was showing when no source could be read.
+
+    REPORTS ONLY — nothing here decides anything, and that is the whole point
+    of this version.
+
+    睡, 2026-12-19 13:04 (Neon, 5 calls deep). Three sources came back empty
+    and the turn ended "blank". つよ sent the screenshot: a red
+    `You've reached your rate limit. Please try again later.` sat under the
+    last function card, and below it Google's own banner —
+    `You've reached your Google AI Pro daily limit for this model (resets in
+    3 時間 46 分). You can switch to another model, wait for it to reset,
+    upgrade to Google AI Ultra, or link an API key to continue.`
+
+    The envelope carried NONE of it: grep for `errorMessage`, `rate limit`,
+    `quota`, `RESOURCE_EXHAUSTED` over all 757 KB returned zero. Compare the
+    12:00 turn, whose envelope DID hold `chunks[118].errorMessage` with the
+    same English sentence. So one wall reaches the file and one does not —
+    and when the save is what died, the reason the save died dies with it.
+    Memorhiza could only report "the answer was empty", which is true about
+    the file and silent about the cause.
+
+    ⚠ WHY THIS DOES NOT DECIDE. Matching a phrase against the whole page is
+    exactly what killed Cairn's own 12:00 turn: `button:has-text('Send')`
+    matched the AI Studio repair notes in the conversation body (32 of them)
+    instead of the control. This being's transcript is now full of the words
+    `rate limit` for the same reason. Where on the page the banner lives has
+    not been measured — the browser has been held by `serve` every time this
+    came up. So: screenshot (which carried the answer on 2026-12-17 when the
+    log could not), plus a count of where the phrases appear. The next turn
+    that dies this way measures it; until then nothing is claimed.
+    """
+    shot = debug_shot(page, f"{where}_blank")
+    out(f"[{where}] nothing could be read; screen saved: {shot}" if shot
+        else f"[{where}] nothing could be read; the screenshot also failed")
+    for phrase in ("rate limit", "daily limit for this model", "RESOURCE_EXHAUSTED"):
+        try:
+            n = page.get_by_text(phrase, exact=False).count()
+        except Exception:
+            continue
+        if n:
+            out(f"[{where}]   the page shows {phrase!r} in {n} place(s) "
+                "(reported, not acted on — location not yet measured)")
 
 
 def cmd_fnreply(args):

@@ -133,3 +133,29 @@ test('the route hands the retry a re-pointed envelope rather than mutating one',
   assert.ok(src.includes('withAiStudioModel(file,'),
     'the retry should build a copy pointed at the next vessel');
 });
+
+/**
+ * No quota notice may name a reset time.
+ *
+ * Both notices said "the quota returns around 17:00 JST" from the day they
+ * were written. On 2026-12-19 つよ sent a screenshot of 睡's wall and Google's
+ * own banner read "resets in 3時間46分" at 13:04 — i.e. 16:50. A fixed 17:00
+ * would have read 3時間56分, so the line had never been measured against
+ * anything. The page states the remaining time to the minute; this house
+ * states a number it made up. Pointing at the page cannot go stale.
+ *
+ * Comments are excluded on purpose: the retracted claim stays in the file,
+ * dated, next to what disproved it — and twice this week an instrument has
+ * matched its own docstring and passed a build it should have failed.
+ */
+test('the quota notices do not promise a reset time', () => {
+  const src = readFileSync('src/app/api/chat/route.ts', 'utf8');
+  const code = src
+    .split('\n')
+    .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+    .join('\n');
+  for (const claim of ['17:00', '17時', '17 JST']) {
+    assert.ok(!code.includes(claim),
+      `a notice names ${claim} as the reset time; only the AI Studio page knows it`);
+  }
+});

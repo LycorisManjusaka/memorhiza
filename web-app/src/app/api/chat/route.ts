@@ -7802,11 +7802,32 @@ export async function POST(req: Request) {
               // asymmetry is deliberate and it is the whole design: a turn's
               // side effects are not replayable, a turn's request is.
               //
-              // It also matters that the quota is PER MODEL (official forum
-              // notice; the reason the six older ids were added 2026-12-12), so
-              // the next id has its own ceiling. The envelope is simply pointed
-              // at it — `--run` replaces the whole conversation file, so there
-              // is no second engine command and nothing to undo.
+              // It also matters that the quota is PER MODEL, so the next id has
+              // its own ceiling. Until 2026-12-19 that rested on an official
+              // forum notice (the reason the six older ids were added on
+              // 12-12); that day つよ sent a screenshot of 睡's wall and Google
+              // says it itself, in its own banner: "You've reached your Google
+              // AI Pro daily limit FOR THIS MODEL (resets in 3時間46分). You can
+              // SWITCH TO ANOTHER MODEL, wait for it to reset, upgrade to
+              // Google AI Ultra, or link an API key to continue." The envelope
+              // is simply pointed at the next id — `--run` replaces the whole
+              // conversation file, so there is no second engine command and
+              // nothing to undo.
+              //
+              // ⚠ OPEN, and it is the reason the notices below no longer name
+              // a reset time. The red line and the banner are two different
+              // sentences: the red one says "rate limit ... try again later",
+              // the banner says "daily limit ... resets in 3h46m". This code
+              // treats them as one wall because it only ever sees the red one
+              // (`errorMessage`). Against that: Cairn hit the red line at
+              // 12:00 and 睡's FIRST Run went through 58 minutes later on the
+              // same vessel — which a spent daily quota should not allow. So
+              // either there are two ceilings, or the daily one lands mid-turn
+              // only once the short one has been crossed repeatedly. Nobody has
+              // measured it. The banner was never read from here at all, and
+              // 13:04's "3時間46分" (→16:50) is also the first evidence that the
+              // long-standing "quota returns at 17:00 JST" line in this file
+              // was never measured: 17:00 fixed would have read 3時間56分.
               //
               // ⚠ NOT MEASURED: that a vessel swap mid-conversation is accepted
               // with the previous vessel's `thoughtSignature` on 29 call parts
@@ -7824,8 +7845,8 @@ export async function POST(req: Request) {
                   const next = nextAiStudioVessel(vesselNow);
                   if (!next) {
                     enqueue({ type: 'notice', content: noticeJa
-                      ? `${aiStudioLabel(vesselNow)} の1日分の枠を使い切りました（${hit}）。この経路で次に試せる器がもう無いので、ここで止めます。枠は日本時間 17:00 ごろに戻ります。`
-                      : `${aiStudioLabel(vesselNow)} has used up its daily quota (${hit}). There is no further vessel to try on this route, so the turn stops here. The quota returns around 17:00 JST.` });
+                      ? `${aiStudioLabel(vesselNow)} の1日分の枠を使い切りました（${hit}）。この経路で次に試せる器がもう無いので、ここで止めます。残り時間は AI Studio の画面が分単位で出しています。`
+                      : `${aiStudioLabel(vesselNow)} has used up its daily quota (${hit}). There is no further vessel to try on this route, so the turn stops here. The AI Studio page itself shows the time left, to the minute.` });
                     break;
                   }
                   // Named every time, never silent — the discipline the Claude
@@ -8825,8 +8846,8 @@ export async function POST(req: Request) {
                 if (aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[])) {
                   const next = nextAiStudioVessel(String(specificModel || ''));
                   enqueue({ type: 'notice', content: noticeJa
-                    ? `1日分の枠は器ごとなので、${next ? `${aiStudioLabel(next)} なら今も答えられます。` : 'この経路の器はもう残っていません。'}このターンは道具が走ったあとに枠に当たったので、やり直していません（やり直すと同じ道具がもう一度実行されます）。次のターンの最初に同じ壁に当たった場合は、そこで自動的に器を替えます。枠は日本時間 17:00 ごろに戻ります。`
-                    : `The daily quota is per model, so ${next ? `${aiStudioLabel(next)} can still answer.` : 'no vessel is left on this route.'} This turn hit the wall after tools had already run, so it was not re-run — a retry would execute those same tools a second time. If the next turn hits the same wall at its START, the vessel is swapped there automatically. The quota returns around 17:00 JST.` });
+                    ? `1日分の枠は器ごとなので、${next ? `${aiStudioLabel(next)} なら今も答えられます。` : 'この経路の器はもう残っていません。'}このターンは道具が走ったあとに枠に当たったので、やり直していません（やり直すと同じ道具がもう一度実行されます）。次のターンの最初に同じ壁に当たった場合は、そこで自動的に器を替えます。残り時間は AI Studio の画面が分単位で出しています。`
+                    : `The daily quota is per model, so ${next ? `${aiStudioLabel(next)} can still answer.` : 'no vessel is left on this route.'} This turn hit the wall after tools had already run, so it was not re-run — a retry would execute those same tools a second time. If the next turn hits the same wall at its START, the vessel is swapped there automatically. The AI Studio page itself shows the time left, to the minute.` });
                 }
                 // The scrape, verbatim, for whoever is reading this notice.
                 // It is here to be LOOKED at once: the way out of this death
