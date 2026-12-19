@@ -177,8 +177,25 @@ test('the turn creates the being\'s conversation file and says so', () => {
   const head = route.indexOf('if (useAiStudio) {');
   const branch = route.slice(head, route.indexOf('if (useOpenCodeGo) {', head));
   assert.ok(branch.length > 10000, 'the branch body must actually be in the slice');
-  for (const once of ['await acquireAiStudioBrowser(', 'await ensureAiStudioEnvelope({', 'await runAiStudioOnce({']) {
+  for (const once of ['await acquireAiStudioBrowser(', 'await ensureAiStudioEnvelope({']) {
     assert.equal(route.split(once).length - 1, 1, `${once} must appear exactly once for this order check to mean anything`);
+  }
+  // ⚠ `await runAiStudioOnce({` was on that list until 2026-12-19, when the
+  // quota retry added a SECOND call (a turn that walks into the daily per-model
+  // wall before answering is re-run on the next vessel). The thing the single
+  // occurrence was protecting is not the count — it is that no Run happens
+  // outside the browser lock — so that is what is asserted now, for EVERY call
+  // rather than for the only one there used to be. The order read below still
+  // uses the first occurrence, which is the one this ordering is about.
+  {
+    const runs: number[] = [];
+    for (let at = branch.indexOf('await runAiStudioOnce({'); at >= 0;
+      at = branch.indexOf('await runAiStudioOnce({', at + 1)) runs.push(at);
+    assert.ok(runs.length >= 1, 'the Run has to be in this branch');
+    const lockAt = branch.indexOf('await acquireAiStudioBrowser(');
+    for (const r of runs) {
+      assert.ok(r > lockAt, 'every Run must sit after the browser lock is taken');
+    }
   }
   // Inside the lock (it drives the same one browser) and before the Run.
   // Matched WITH the awaited call shape, not on the bare name: a break-check

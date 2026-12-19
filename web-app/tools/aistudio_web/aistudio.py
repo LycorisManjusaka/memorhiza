@@ -3658,8 +3658,16 @@ def cmd_fnreply(args):
         except Exception:
             btn_text, btn_aria = "?", None
         if str(how or "").startswith("page "):
-            out(f"[fnreply] ⚠ no submit control inside the call's own card — "
-                f"fell back to a page-wide match ({how}). The layout moved.")
+            # ⚠ This line ended with "The layout moved." for one day. MEASURED
+            # 2026-12-19 on 34 sends in one server.log: 27 found the control
+            # inside the card and 7 did not, all on the same page in the same
+            # session — so the layout had NOT moved, and the sentence was
+            # asserting a cause nobody had looked at. (Whatever the 7 are, they
+            # are not a failure: every one of them clicked and the round went
+            # on.) The honest form reports WHAT, and says the cause is unknown.
+            out(f"[fnreply] no submit control inside the call's own card — used "
+                f"a page-wide match instead ({how}). Not known why; measured "
+                f"2026-12-19 at 7 of 34 sends on an unchanged page.")
         t_send = time.time()
         btn.click(timeout=act_limit(args))
         out(f"[fnreply] sent {len(results)} result(s) [Send found via {how}] "

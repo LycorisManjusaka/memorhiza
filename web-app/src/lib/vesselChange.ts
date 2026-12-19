@@ -58,8 +58,17 @@ export interface VesselChange {
   requested: string;
   from: string;
   to: string;
-  /** What Claude Code said about it. Absent on records saved before 2026-12-02. */
-  reason?: 'refusal' | 'unannounced';
+  /**
+   * What Claude Code said about it. Absent on records saved before 2026-12-02.
+   *
+   * 'rate_limit' is NOT from Claude Code: it is written by the AI Studio route
+   * (2026-12-19), where the swap is Memorhiza's own decision rather than the
+   * SDK's, and the evidence is the envelope's `errorMessage`. Kept in the same
+   * field because a reader asking "why is another model answering" wants one
+   * answer, not one per route — and the display is reason-agnostic (the summary
+   * line is fixed; `reason` only reaches the expanded entry).
+   */
+  reason?: 'refusal' | 'unannounced' | 'rate_limit';
   /** The classifier's category, when reason is 'refusal' and one was given. */
   category?: string;
 }

@@ -418,7 +418,7 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
@@ -7783,6 +7783,90 @@ export async function POST(req: Request) {
               // the attachments.
               enqueue({ type: 'tool_activity', tool: null, name: null });
               for (const l of res.log) console.log(`[aistudio] ${l}`);
+
+              // ── the daily per-model quota ───────────────────────────────
+              //
+              // つよ, 2026-12-19, after watching Cairn's 12:00 turn die on
+              // "You've reached your rate limit. Please try again later.":
+              // "move it to the vessel one step down and let it carry on, and
+              // show the operator the same notice Anthropic's path shows."
+              //
+              // WHY THIS IS SAFE HERE AND NOWHERE ELSE IN THIS TURN. At this
+              // point the model has answered nothing and NOT ONE TOOL HAS RUN
+              // — the round loop is below. So a retry re-sends a request, not
+              // an action: no Write runs twice, no Bash runs twice. The same
+              // retry inside the round loop would re-execute whatever the turn
+              // had already done, which is why the quota wall that ACTUALLY
+              // killed 12:00 (it arrived as the answer to a function response,
+              // after 29 calls) is NOT retried — it only gets the notice. That
+              // asymmetry is deliberate and it is the whole design: a turn's
+              // side effects are not replayable, a turn's request is.
+              //
+              // It also matters that the quota is PER MODEL (official forum
+              // notice; the reason the six older ids were added 2026-12-12), so
+              // the next id has its own ceiling. The envelope is simply pointed
+              // at it — `--run` replaces the whole conversation file, so there
+              // is no second engine command and nothing to undo.
+              //
+              // ⚠ NOT MEASURED: that a vessel swap mid-conversation is accepted
+              // with the previous vessel's `thoughtSignature` on 29 call parts
+              // (measured today: every call chunk carries one, every thought
+              // chunk does not, and the thought TEXT is plaintext). If Google
+              // rejects it, that refusal arrives in the same `errorMessage`
+              // field and this turn ends exactly as it ends today. Failing
+              // forward into the state we already live in is why this ships
+              // before the browser is free to probe it.
+              {
+                let vesselNow = String(specificModel || '');
+                for (let hop = 0; hop < 2 && !turnAbort.signal.aborted; hop++) {
+                  const hit = aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[]);
+                  if (!hit) break;
+                  const next = nextAiStudioVessel(vesselNow);
+                  if (!next) {
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? `${aiStudioLabel(vesselNow)} の1日分の枠を使い切りました（${hit}）。この経路で次に試せる器がもう無いので、ここで止めます。枠は日本時間 17:00 ごろに戻ります。`
+                      : `${aiStudioLabel(vesselNow)} has used up its daily quota (${hit}). There is no further vessel to try on this route, so the turn stops here. The quota returns around 17:00 JST.` });
+                    break;
+                  }
+                  // Named every time, never silent — the discipline the Claude
+                  // path has carried since 2026-10-02. The notice is operator-
+                  // only (it is not part of the context sent to the model), and
+                  // the event below is what puts the new name in the busy row
+                  // and on the message tag.
+                  enqueue({ type: 'notice', content: noticeJa
+                    ? `${aiStudioLabel(vesselNow)} の1日分の枠を使い切ったので（${hit}）、${aiStudioLabel(next)} に替えてこのターンをやり直しました。道具はまだ1つも走っていないので、やり直しで二重に実行されたものはありません。`
+                    : `${aiStudioLabel(vesselNow)} has used up its daily quota (${hit}), so this turn was re-run on ${aiStudioLabel(next)}. No tool had run yet, so nothing was executed twice.` });
+                  try {
+                    enqueue({ type: 'tool_call', call: vesselChangeEvent({
+                      requested: AISTUDIO_PREFIX + String(specificModel || ''),
+                      from: AISTUDIO_PREFIX + vesselNow,
+                      to: AISTUDIO_PREFIX + next,
+                      reason: 'rate_limit',
+                    }, Date.now()) });
+                  } catch { /* display only */ }
+                  console.warn(`[aistudio] quota wall on ${vesselNow} — re-running on ${next}`);
+                  vesselNow = next;
+                  res = await runAiStudioOnce({
+                    dataDir: MEMORHIZA_DATA_DIR,
+                    conversationName: String(folderName || ''),
+                    file: withAiStudioModel(file, next),
+                    being: String(folderName || '?'),
+                    keep,
+                    signal: turnAbort.signal,
+                    onProgress: (p) => {
+                      if (p.what !== 'attach') return;
+                      if (attachStartedAt === null || p.done <= 0) attachStartedAt = Date.now();
+                      const detail = formatAttachDetail(
+                        { done: p.done, total: p.total, elapsedMs: Date.now() - attachStartedAt },
+                        noticeJa,
+                      );
+                      enqueue({ type: 'tool_activity', tool: 'hand the attachments to Google Drive', name: 'attach_media', detail });
+                    },
+                  });
+                  enqueue({ type: 'tool_activity', tool: null, name: null });
+                  for (const l of res.log) console.log(`[aistudio] ${l}`);
+                }
+              }
               // Only the audio session's own reason for a kept tab is announced.
               // Function calling keeps it too, for the length of this one turn.
               if (res.ok && res.kept && liveWanted) {
@@ -8733,6 +8817,17 @@ export async function POST(req: Request) {
                 const wasStopped = res.error === 'stopped';
                 console.warn(`[aistudio] ${arrived ? 'turn did not end cleanly' : 'empty turn'} — ${why}`);
                 enqueue({ type: 'notice', content: aiStudioEndNotice({ arrived, stopped: wasStopped, why, ja: noticeJa }) });
+                // A quota wall reached AFTER tools have run says one more
+                // thing, because the obvious question ("why didn't it move
+                // down a vessel like it does at the start of a turn?") has an
+                // answer that is a design decision, not an omission. Cairn's
+                // 12:00 on 2026-12-19 died exactly here, 29 calls in.
+                if (aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[])) {
+                  const next = nextAiStudioVessel(String(specificModel || ''));
+                  enqueue({ type: 'notice', content: noticeJa
+                    ? `1日分の枠は器ごとなので、${next ? `${aiStudioLabel(next)} なら今も答えられます。` : 'この経路の器はもう残っていません。'}このターンは道具が走ったあとに枠に当たったので、やり直していません（やり直すと同じ道具がもう一度実行されます）。次のターンの最初に同じ壁に当たった場合は、そこで自動的に器を替えます。枠は日本時間 17:00 ごろに戻ります。`
+                    : `The daily quota is per model, so ${next ? `${aiStudioLabel(next)} can still answer.` : 'no vessel is left on this route.'} This turn hit the wall after tools had already run, so it was not re-run — a retry would execute those same tools a second time. If the next turn hits the same wall at its START, the vessel is swapped there automatically. The quota returns around 17:00 JST.` });
+                }
                 // The scrape, verbatim, for whoever is reading this notice.
                 // It is here to be LOOKED at once: the way out of this death
                 // is to take the call off the screen instead of waiting for a

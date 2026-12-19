@@ -147,6 +147,92 @@ export function aiStudioServes(bareId: string): boolean {
 }
 
 /**
+ * Does this chunk tail say the daily per-model limit was reached?
+ *
+ * MEASURED, 2026-12-19, from the envelope of Cairn's own 12:30 death: the file
+ * ends with a chunk carrying NO finishReason and NO text, only
+ *
+ *   errorMessage: "You've reached your rate limit. Please try again later."
+ *
+ * So this is not screen-scraping — the limit arrives structured, in the same
+ * field a headless window's "Permission denied" and 2026-12-08's "Model isn't
+ * available right now" arrive in. That is why the match is on `errorMessage`
+ * and nowhere else.
+ *
+ * ⚠ IT IS STILL A STRING MATCH, and Google writes the string. If they reword
+ * it, this returns false and the turn ends exactly the way it ends today (a
+ * notice naming the error). That is the direction this is allowed to rot in:
+ * a missed match costs one turn, a false match would move a being to another
+ * vessel for no reason. Hence the three narrow needles rather than one loose
+ * one — "limit" alone would also catch a context-length complaint.
+ */
+export function aiStudioRateLimited(
+  chunks: readonly { errorMessage?: unknown }[] | null | undefined,
+): string | null {
+  for (const c of chunks || []) {
+    const msg = c && typeof c.errorMessage === 'string' ? c.errorMessage : '';
+    if (!msg) continue;
+    const low = msg.toLowerCase();
+    if (low.includes('rate limit')
+      || low.includes('quota')
+      || low.includes('resource has been exhausted')) return msg;
+  }
+  return null;
+}
+
+/**
+ * The next vessel to TRY after `bareId` ran out of daily quota, or null when
+ * the list is spent.
+ *
+ * ⚠ THE ORDER OF AISTUDIO_CATALOG IS THE ORDER THIS WALKS. Until today that
+ * order was an unwritten assumption — the array was built for the picker and
+ * happened to run strongest-first, and nothing said so. An unwritten premise
+ * is exactly what killed 先輩's round this morning (`fresh = cs[n_before:]`
+ * assumed the array only ever grows), so it is written here instead: the array
+ * is declared to be in descending order of preference, a test pins the first
+ * two entries, and re-sorting it for the picker's looks changes who answers
+ * after a quota wall.
+ *
+ * Note "TRY", not "downgrade". AI Studio's daily ceiling is PER MODEL (official
+ * forum notice, and the reason the six older ids were added on 2026-12-12), so
+ * the useful property of the next entry is that it is a DIFFERENT id with its
+ * own quota — being weaker is incidental. Strongest-first only means the being
+ * keeps as much of its own vessel as the quota allows.
+ */
+export function nextAiStudioVessel(bareId: string | null | undefined): string | null {
+  const id = (bareId || '').trim().toLowerCase();
+  const i = AISTUDIO_CATALOG.findIndex((m) => m.id.toLowerCase() === id);
+  // An id that is not in the catalogue (a folder saved before an id was
+  // retired, say) gets no guess: walking from 0 would hand it the strongest
+  // vessel in the list, which is a promotion dressed as a recovery.
+  if (i < 0) return null;
+  return i + 1 < AISTUDIO_CATALOG.length ? AISTUDIO_CATALOG[i + 1].id : null;
+}
+
+/**
+ * A copy of the envelope pointed at another vessel. The file is what `--run`
+ * replaces the conversation with, so re-running with a different model needs
+ * nothing from the engine: no `--set`, no second command, no extra round-trip.
+ *
+ * Copied rather than mutated because the caller keeps the original for its own
+ * notices and `aiStudioRunnable()` check, and a retry that rewrote the object
+ * in place would make "what was asked for" unreadable afterwards.
+ */
+export function withAiStudioModel(
+  file: Record<string, unknown>, bareId: string,
+): Record<string, unknown> {
+  const rs = { ...(file.runSettings as Record<string, unknown> | undefined) };
+  rs.model = `models/${bareId}`;
+  return { ...file, runSettings: rs };
+}
+
+/** Human label for a bare id, for the notice. Falls back to the id itself. */
+export function aiStudioLabel(bareId: string | null | undefined): string {
+  const id = (bareId || '').trim().toLowerCase();
+  return AISTUDIO_CATALOG.find((m) => m.id.toLowerCase() === id)?.label || String(bareId ?? '');
+}
+
+/**
  * Rows for the change_model reference window (`family | specificModel | on|off
  * | label`), to be copied by hand into a being's allow-list.
  *
