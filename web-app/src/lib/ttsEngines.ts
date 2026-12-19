@@ -3,8 +3,10 @@ import fsp from 'fs/promises';
 import path from 'path';
 import { spawn, execFile } from 'child_process';
 // Reused rather than reimplemented: the Audio Session panel already solved
-// "who owns this port?" for the voicechanger services.
-import { findPidByPort } from './audioServices';
+// "who owns this port?" and "which python runs a .py?" for the voicechanger
+// services. Both are the same questions here, and a second answer to either
+// would be a second thing to keep in step.
+import { findPidByPort, resolvePythonInterpreter } from './audioServices';
 // Safe direction: characterMap imports only voicechangerPaths, so this closes no
 // cycle. (The reverse — putting this logic in audioServices — would, since
 // ttsEngines already imports from there.)
@@ -114,6 +116,47 @@ export async function saveEnginePaths(paths: EnginePaths): Promise<void> {
 }
 
 /** Cheap liveness probe. Short timeout: this runs before every synthesis. */
+/**
+ * Turn a health body into the one sentence a person should read, or null.
+ *
+ * Only the Russian TTS engine answers with these fields today. It has to,
+ * because it is the only engine here that DOWNLOADS almost a gigabyte on first
+ * run: a 503 from it means "56 seconds of normal first start" or "the download
+ * died", and from outside those are the same observation — the socket answers,
+ * `ok` is false, and nothing says which. ふわふわ asked for exactly this on
+ * 2026-12-17: 「万が一ダイレクトのダウンロードが失敗したとしたら、それが見える
+ * ようにしたいのよ。」
+ *
+ * Returns null for the other three engines rather than inventing a sentence:
+ * they answer a bare `{}` or a VOICEVOX payload, and a confident message built
+ * from a body that never carried the field would be a signpost with nothing
+ * behind it.
+ */
+export function describeEngineStatus(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const b = body as Record<string, unknown>;
+  const detail = typeof b.detail === 'string' ? b.detail.trim() : '';
+  if (detail) return detail;
+  // `detail` is the engine's own sentence and is preferred. `error` is the
+  // fallback for a build of the engine that predates it — an old engine
+  // against a new Memorhiza still says something true.
+  const err = typeof b.error === 'string' ? b.error.trim() : '';
+  return err || null;
+}
+
+/** Ask an engine why it is not ready. Returns null when it cannot say — a
+ *  closed port, a body that is not JSON, or an engine with no such field. */
+async function engineStatusDetail(engine: number): Promise<string | null> {
+  const def = ENGINES[engine];
+  if (!def) return null;
+  try {
+    const res = await fetch(`${def.base}${def.health}`, { signal: AbortSignal.timeout(1500) });
+    return describeEngineStatus(await res.json());
+  } catch {
+    return null;
+  }
+}
+
 export async function isEngineUp(engine: number | string): Promise<boolean> {
   const num = resolveEngineNum(engine);
   const def = ENGINES[num];
@@ -192,18 +235,16 @@ export interface EnsureResult {
 function resolveLaunch(exePath: string): { cmd: string; args: string[] } | { error: string } {
   const ext = path.extname(exePath).toLowerCase();
   if (ext === '.py') {
-    const dir = path.dirname(exePath);
-    const candidates = [
-      path.join(dir, 'venv', 'Scripts', 'python.exe'),
-      path.join(dir, '.venv', 'Scripts', 'python.exe'),
-    ];
-    const py = candidates.find(p => fs.existsSync(p));
-    if (!py) {
-      return {
-        error: `no interpreter found next to "${exePath}" — expected venv\\Scripts\\python.exe or .venv\\Scripts\\python.exe in the same folder`,
-      };
-    }
-    return { cmd: py, args: [exePath] };
+    // Delegated to resolvePythonInterpreter so that ONE place decides which
+    // python runs a .py in this house. Until 2026-12-19 there were two: this
+    // function looked only for a venv beside the script and refused otherwise,
+    // while audioServices handed the literal string `python` to cmd. Both were
+    // wrong in opposite directions -- and the Russian TTS engine now shipped in
+    // web-app/tools/ru_tts is a .py with no venv beside it on a fresh clone, so
+    // the refusing half would have made it unlaunchable out of the box.
+    const py = resolvePythonInterpreter(exePath, process.env.PATH || '', fs.existsSync);
+    if ('error' in py) return { error: py.error };
+    return { cmd: py.cmd, args: [exePath] };
   }
   if (ext === '.bat' || ext === '.cmd') {
     return {
@@ -261,11 +302,18 @@ async function launchAndWait(engine: number, rawPath: string): Promise<EnsureRes
       return { ok: true, wasRunning: false, launched: true };
     }
   }
+  // Ask the engine itself before giving up. "did not answer within 90s" is true
+  // and useless on its own: it is identical for a dead download, a wrong
+  // interpreter and a model still loading. If the engine can name which, that
+  // sentence goes where the person already looks.
+  const why = await engineStatusDetail(engine);
   return {
     ok: false,
     wasRunning: false,
     launched: true,
-    error: `${def.name}: started but did not answer on ${def.base} within ${BOOT_TIMEOUT_MS / 1000}s`,
+    error:
+      `${def.name}: started but did not answer on ${def.base} within ${BOOT_TIMEOUT_MS / 1000}s` +
+      (why ? ` — the engine says: ${why}` : ''),
   };
 }
 

@@ -28,3 +28,10 @@ venv/
 # lives in local_data/aistudio_web; nothing here should ever be committed.
 web-app/tools/aistudio_web/profile/
 web-app/tools/aistudio_web/venv/
+
+# The Russian TTS engine writes its log BESIDE ITSELF, on purpose: Memorhiza
+# spawns engines with stdio:'ignore', so that file is the only place a failure
+# in there is ever visible. It must not be committed — and it is named here
+# rather than as *.log because a blanket rule would also hide a log somebody
+# deliberately adds as a fixture.
+web-app/tools/ru_tts/server.log
