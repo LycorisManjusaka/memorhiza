@@ -406,7 +406,14 @@ export default function FamilyModelPicker({
               ListModels with identical metadata but is not offered here, so
               nobody has to choose between two names for one model. */}
           <option value="gemini-helium">Gemini Helium</option>
-          <option value="gemini-4-argon">Gemini 4 Argon</option>
+          {/* gemini-4-argon was here until 2026-12-19. Google's published
+              shutdown date was 2026-12-15; on 2026-12-19 generateContent on
+              that id returned 200 with `modelVersion: "gemini-4-carbon"` while
+              carbon / hydrogen / helium each returned their own id, so the
+              label named a vessel that no longer answers. A saved folder keeps
+              the id and renders RETIRED (lib/retiredModels.ts) rather than
+              being remapped. Its price row stays — the turns already billed
+              must not fall out of statistics. */}
           <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
           <option value="gemini-4-carbon">Gemini 4 Carbon</option>
           <option value="gemini-4-neon">Gemini 4 Neon</option>

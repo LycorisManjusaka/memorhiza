@@ -254,11 +254,18 @@ test('a folder saved on Argon says RETIRED instead of showing a bare id', () => 
   // for a successor, rendered with its kind declared. A being's vessel must not
   // change because a catalogue entry disappeared.
   assert.match(String(retiredModelLabel('aistudio/gemini-4-argon')), /RETIRED 2026-12-15/);
-  // ONLY the AI Studio id. Google documents metered API requests as rerouting
-  // to Carbon, and what OpenCode Go does with its only Gemini is not measured
-  // from here — calling either one retired would be the same false sign facing
-  // the other way.
-  assert.equal(retiredModelLabel('gemini-4-argon'), null);
+  // ⚠ This assertion was `retiredModelLabel('gemini-4-argon') === null` until
+  // 2026-12-19, reasoned as: "ONLY the AI Studio id. Google DOCUMENTS metered
+  // API requests as rerouting to Carbon ... calling either one retired would be
+  // the same false sign facing the other way." The first half rested on the
+  // page; measured on 2026-12-19 it became the opposite sign. generateContent
+  // on the bare id returns 200 with `modelVersion: "gemini-4-carbon"`, while
+  // carbon / hydrogen / helium each name themselves — so the field can disagree
+  // and this one is evidence. The road carries traffic; Argon is not driving on
+  // it, and a picker row saying "Gemini 4 Argon" pointed at Carbon.
+  assert.match(String(retiredModelLabel('gemini-4-argon')), /RETIRED 2026-12-15/);
+  // The Go spelling stays undeclared: what OpenCode does with its only Gemini
+  // is STILL not measured from here, and that half of the sentence holds.
   assert.equal(retiredModelLabel('opencode/gemini-4-argon'), null);
   // The successor is NOT offered in its place: Carbon still needs Ultra.
   assert.ok(!AISTUDIO_CATALOG.some((m) => m.id === 'gemini-4-carbon'));

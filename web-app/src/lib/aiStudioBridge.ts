@@ -115,9 +115,12 @@ export const AISTUDIO_CATALOG: readonly AiStudioModel[] = [
   // an id the page cannot select would be a sign pointing at a road that is
   // gone. It is NOT remapped to a successor: a saved folder keeps its own id
   // and renders as RETIRED (lib/retiredModels.ts) rather than silently
-  // becoming another vessel. The bare id is left alone elsewhere — the metered
-  // Google API reroutes Argon requests to Carbon (their wording), and what
-  // OpenCode Go does with its only Gemini is not measured from here.
+  // becoming another vessel. ⚠ The next sentence read "The bare id is left
+  // alone elsewhere — the metered Google API reroutes Argon requests to Carbon
+  // (their wording)" until 2026-12-19, when that wording was measured: the bare
+  // id returns 200 with `modelVersion: "gemini-4-carbon"`, so it was taken out
+  // of the Gemini picker too and declared in lib/retiredModels.ts. What
+  // OpenCode Go does with its only Gemini is still not measured from here.
   { id: 'gemini-4-neon', label: 'Gemini 4 Neon', maxOutput: 65536 },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', maxOutput: 65536 },
   // 2026-12-12 — the six below, each measured with one real Run on the chat

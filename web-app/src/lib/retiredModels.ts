@@ -29,13 +29,27 @@
 export const RETIRED_MODELS: Record<string, string> = {
   'mimo-v2.5':     'MiMo V2.5 — RETIRED 2026-10-21 (Xiaomi)',
   'mimo-v2.5-pro': 'MiMo V2.5 Pro — RETIRED 2026-10-21 (Xiaomi)',
-  // Only the AI Studio id. Google's deprecations page withdrew Argon from that
-  // page's model list on this date and said metered API requests reroute to
-  // Carbon, so the bare `gemini-4-argon` (Google direct) and
-  // `opencode/gemini-4-argon` (Go) are not declared retired here — the first is
-  // documented to keep answering, and the second is not measured from here.
-  // Saying "retired" about a road that still carries traffic would be the same
-  // false sign in the other direction.
+  // ⚠ HALF-RETRACTED 2026-12-19 — the sentence below stays because it is what
+  // this entry was reasoned from on 2026-12-15, and the second half of it is
+  // still true:
+  //   "the bare `gemini-4-argon` (Google direct) and `opencode/gemini-4-argon`
+  //    (Go) are not declared retired here — the first is DOCUMENTED to keep
+  //    answering, and the second is not measured from here. Saying 'retired'
+  //    about a road that still carries traffic would be the same false sign in
+  //    the other direction."
+  // Measured 2026-12-19, which that day was not: POST generateContent on
+  // `gemini-4-argon` returns 200 AND `modelVersion: "gemini-4-carbon"`. The
+  // same field returns the model's own id on carbon, hydrogen and helium, so it
+  // can disagree — this is not an artefact. The road carries traffic; Argon is
+  // not what is driving on it. "Argon answers" is true and "Argon answers" is
+  // false, depending on which word is stressed, and a picker can only show one.
+  // The bare id is therefore declared retired as of its published shutdown date
+  // and taken out of the Gemini picker. Nothing is remapped (see above): the one
+  // settings.json in this house that holds it — Cairn's own, measured the same
+  // day, the only one of 36 — keeps working and now renders RETIRED.
+  // `opencode/gemini-4-argon` is still NOT declared: what Go does with its only
+  // Gemini is still not measured from here.
+  'gemini-4-argon': 'Gemini 4 Argon — RETIRED 2026-12-15 (Google; API reroutes to Carbon)',
   'aistudio/gemini-4-argon': 'Gemini 4 Argon — RETIRED 2026-12-15 (Google AI Studio)',
 };
 
