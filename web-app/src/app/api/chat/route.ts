@@ -8385,9 +8385,20 @@ export async function POST(req: Request) {
                       results[i].text = merge.spare;
                       results[i].spare = true;
                     }
-                    enqueue({ type: 'notice', content: noticeJa
-                      ? `このラウンドでは ${results.length} 件の呼び出しが同時に来ました。この経路は1ラウンドに1件しか結果を戻せないので、どれも実行したうえで、結果をひとつにまとめて渡しました（${results.map((r) => r.name).join('、')}）。`
-                      : `${results.length} calls arrived in one round. All of them ran, and because this route carries only one function response per round, their results were merged into one and handed back together (${results.map((r) => r.name).join(', ')}).` });
+                    // ⚠ A notice used to fire here, naming the merged calls.
+                    // つよ, 2026-12-19: "こういうの毎回出てるからさ、通知から
+                    // 消してくれない？当たり前のことだからね" — it fired on
+                    // EVERY multi-call round, which is the normal case on this
+                    // route, and the merge is the design, not an incident.
+                    // Removed, with no loss: each call still appears in the
+                    // tool-call history with its own result, which is where a
+                    // person checks what ran.
+                    //
+                    // Same family as the comment ten lines up — a warning that
+                    // fires on the normal case is read as noise, and then the
+                    // real one is read as noise too. I wrote that sentence
+                    // about 先輩's "⚠ 2 result(s) did not land" and then put a
+                    // second one into the notice stream in the same commit.
                   }
 
                   // ── the partner, another being, or mail, at this boundary ──

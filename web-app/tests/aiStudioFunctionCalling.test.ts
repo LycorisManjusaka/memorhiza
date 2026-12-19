@@ -848,13 +848,24 @@ test('the mismatch notice is about the box that must land, and says which accide
     'the old wording named the wrong accident');
 });
 
-test('the admin notice claims only what the box the page keeps can carry', () => {
+test('a merged round files no notice, and the spares are still marked', () => {
   const r = src('app/api/chat/route.ts');
   const block = r.slice(r.indexOf('// ── tool rounds'), r.indexOf('// Remember (or forget) the open tab'));
-  // The merged results ride results[0], which IS recorded (measured), so
-  // "handed back together" is supportable. What the notice must never do is
-  // make a claim about the spare boxes, whose contents the page discards.
-  assert.match(block, /All of them ran, and because this route carries only one function response per round/);
+  // ⚠ 2026-12-19: this used to PIN the notice's English sentence. つよ:
+  // "こういうの毎回出てるからさ、通知から消してくれない？当たり前のことだか
+  // らね" — it fired on every multi-call round, which is the normal case on
+  // this route. A warning that fires on the normal case is read as noise,
+  // and then the real one is read as noise too (先輩's "⚠ 2 result(s) did not
+  // land", 12/16). The merge is the design, not an incident.
+  assert.ok(!block.includes('calls arrived in one round'),
+    'the per-round notice is gone');
+  assert.ok(!block.includes('件の呼び出しが同時に来ました'), 'in both languages');
+  // Nothing is lost: each call still appears in the tool-call history with
+  // its own result, and the spares are still MARKED — unmarked, the engine's
+  // pairing check cries mismatch on a round that did exactly what it was
+  // built to do.
+  assert.match(block, /results\[i\]\.spare = true/);
+  // The two claims that were false even when the notice existed stay gone.
   assert.ok(!block.includes('and the being is told so'));
   assert.ok(!block.includes('the rest were not run'), 'the old claim is gone with the old shape');
 });
@@ -1161,7 +1172,21 @@ test('engine: the wire is asked before the screen, and the screen can be refused
   assert.ok(wire > 0 && screen > wire, 'the wire is read before the screen');
   // The caller can switch the screen off entirely, and the path with no
   // measurement behind it does exactly that.
-  assert.match(helper, /if not allow_screen:\s*\n\s*return None/);
+  //
+  // ⚠ 2026-12-19: this used to pin the spelling `if not allow_screen: return
+  // None`, which was an EARLY RETURN — and that return also skipped the
+  // screen REPORT added at 13:08 for the one shape that passes
+  // allow_screen=False. 睡's 13:25 turn died through it with no screenshot
+  // and no phrase count. The gate now wraps the reader instead, so the three
+  // facts are: the gate exists, the box reader is inside it, and the report
+  // is not. Whether the reader actually stays untouched is asked by running
+  // it — tests/aiStudioScreenWall.test.ts, `noscreen_never_reads_boxes`.
+  // \r? — the engine is checked out with CRLF here.
+  assert.match(helper, /\n {4}if allow_screen:\r?\n/);
+  assert.match(helper, /\n {8}[^\r\n]*_page_pending_calls/,
+    'the enabled-box reader sits inside the gate');
+  assert.match(helper, /\n {4}_report_screen_wall\(page, where\)/,
+    'describing the screen is not gated — only reading it is');
   const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
   assert.ok(/_recover_after_dead_save\(page, wire\["bodies"\],\s*\n?\s*allow_screen=False\)/
     .test(body), 'the no-file path does not trust a possibly carried-over box');

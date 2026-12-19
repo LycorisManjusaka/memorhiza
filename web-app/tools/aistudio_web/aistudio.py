@@ -2415,6 +2415,19 @@ def _drop_kept(name):
             ent["page"].close()
         except Exception:
             pass
+        # 睡, 2026-12-19 13:25: "ようやく、AI Studio のブラウザーが真っ白に
+        # なっちゃった、何が起こったかわかんない". Measured: no Crashpad
+        # report, nothing in the failure path reloads or navigates. `serve`
+        # opens one NEW tab per conversation (browser(): ctx.new_page) on top
+        # of the persistent profile's own first tab, which is bound once in
+        # cmd_serve and never navigated. Close the last conversation tab in
+        # the `finally` and that blank tab is what the window shows. A white
+        # window reads as a crash and sends the person hunting for one, so
+        # say it where they already look. Only when NO tab is left: while
+        # another conversation still has one, nothing turns white.
+        if not (_SERVE or {}).get("pages"):
+            out("[tab] no conversation tab is open now — the white window is "
+                "the browser's own blank first tab, not a crash")
 
 
 def _box_norm(s):
@@ -2952,8 +2965,18 @@ def cmd_append(args):
             elif idle_since is None:
                 idle_since = time.time()
             elif time.time() - idle_since > 120:
+                # The FIRST Run has no recovery at all (every reader here
+                # hangs off the file moving), and until 2026-12-19 it had no
+                # report either: it raised one sentence about the file and
+                # said nothing about the screen. That is the exact spot where
+                # the quota wall matters most — no tool has run yet, so the
+                # route may re-run this on a lower vessel, and the needle it
+                # reads is `errorMessage` in the envelope. 睡, 13:04: the wall
+                # reached the SCREEN and never reached the file, so the
+                # needle read nothing. Describe the screen; decide nothing.
+                _report_screen_wall(page, "run")
                 raise RuntimeError("the page stopped generating 120s ago and the Drive "
-                                   "file still has no answer")
+                                   "file still has no answer" + _wall_suffix())
         if fresh is None:
             raise RuntimeError(f"timeout after {args.timeout}s")
         ok = True
@@ -3444,25 +3467,41 @@ def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
                 out(f"[{where}] the save died; the answer came off the wire instead "
                     f"({sum(len(c.get('text') or '') for c in got)} chars)")
             return got, False, True, []
-    if not allow_screen:
-        return None
-    try:
-        page_calls = _page_pending_calls(page)
-    except Exception:
-        page_calls = []
-    for one in page_calls:
-        out(f"[{where}] screen holds: " + one.replace("\n", " ⏎ ")[:400])
-    parsed = [_parse_card(t) for t in page_calls]
-    if parsed and all(n for n, _ in parsed):
-        fresh = [{"role": "model", "finishReason": "STOP",
-                  "resolvedFunctionCall": {
-                      "functionCall": {"name": n, "args": a}}}
-                 for n, a in parsed]
-        out(f"[{where}] the save died; reading the call off the screen "
-            "instead: " + ", ".join(n for n, _ in parsed))
-        return fresh, True, False, page_calls
+    # `allow_screen` gates READING the screen, not DESCRIBING it. It used to
+    # be an early `return None` right here, which put _report_screen_wall —
+    # added 2026-12-19 13:08 for exactly the no-file shape that passes
+    # allow_screen=False — below the one gate that path always closes. 睡's
+    # 13:25 turn then died through this branch with no screenshot and no
+    # phrase count, and the instrument's own docstring names the 13:04 death
+    # it could not see. Same family as the note at the no-file branch below:
+    # a recovery placed behind a condition the failing path never satisfies.
+    if allow_screen:
+        try:
+            page_calls = _page_pending_calls(page)
+        except Exception:
+            page_calls = []
+        for one in page_calls:
+            out(f"[{where}] screen holds: " + one.replace("\n", " ⏎ ")[:400])
+        parsed = [_parse_card(t) for t in page_calls]
+        if parsed and all(n for n, _ in parsed):
+            fresh = [{"role": "model", "finishReason": "STOP",
+                      "resolvedFunctionCall": {
+                          "functionCall": {"name": n, "args": a}}}
+                     for n, a in parsed]
+            out(f"[{where}] the save died; reading the call off the screen "
+                "instead: " + ", ".join(n for n, _ in parsed))
+            return fresh, True, False, page_calls
     _report_screen_wall(page, where)
     return None
+
+
+# What the last _report_screen_wall found, for the raise sites to quote.
+# One writer, cleared at the top of every report; the raise sites only read
+# it to build a sentence. A return value would have to thread through
+# _recover_after_dead_save's 4-tuple-or-None signature and through both of
+# its call sites — and "both call sites must remember" is the shape that put
+# the instrument out of reach in the first place (see the note there).
+_SCREEN_WALL = []
 
 
 def _report_screen_wall(page, where="fnreply"):
@@ -3496,18 +3535,65 @@ def _report_screen_wall(page, where="fnreply"):
     came up. So: screenshot (which carried the answer on 2026-12-17 when the
     log could not), plus a count of where the phrases appear. The next turn
     that dies this way measures it; until then nothing is claimed.
+
+    Returns a list of short findings for the caller to put in its error
+    message, so the person reading the admin notice sees them without opening
+    server.log. Still a report: nothing retries, nothing changes vessel.
     """
+    global _SCREEN_WALL
+    _SCREEN_WALL = []
     shot = debug_shot(page, f"{where}_blank")
     out(f"[{where}] nothing could be read; screen saved: {shot}" if shot
         else f"[{where}] nothing could be read; the screenshot also failed")
+    found = []
     for phrase in ("rate limit", "daily limit for this model", "RESOURCE_EXHAUSTED"):
         try:
-            n = page.get_by_text(phrase, exact=False).count()
+            loc = page.get_by_text(phrase, exact=False)
+            n = loc.count()
         except Exception:
             continue
-        if n:
-            out(f"[{where}]   the page shows {phrase!r} in {n} place(s) "
-                "(reported, not acted on — location not yet measured)")
+        if not n:
+            continue
+        found.append(f"{phrase!r}×{n}")
+        out(f"[{where}]   the page shows {phrase!r} in {n} place(s) "
+            "(reported, not acted on — location not yet measured)")
+        # WHERE each match sits is the measurement that would let a later
+        # version act on this. A match inside `ms-chat-turn` is the
+        # transcript (this being's own repair notes say "rate limit" dozens
+        # of times); a match in a banner or a toast is the wall itself.
+        # Describe at most three: enough to tell the two apart, cheap enough
+        # to run inside a failure path.
+        for i in range(min(n, 3)):
+            try:
+                desc = loc.nth(i).evaluate(
+                    """el => {
+                         const names = [];
+                         for (let p = el; p && names.length < 6; p = p.parentElement) {
+                           names.push(p.tagName.toLowerCase()
+                             + (p.id ? '#' + p.id : '')
+                             + (p.className && typeof p.className === 'string'
+                                 ? '.' + p.className.trim().split(/\\s+/).slice(0, 2).join('.')
+                                 : ''));
+                         }
+                         return names.join(' < ');
+                       }""")
+            except Exception:
+                continue
+            out(f"[{where}]     [{i}] {desc}")
+    _SCREEN_WALL = found
+    return found
+
+
+def _wall_suffix():
+    """The one sentence a raise adds when the screen was showing something.
+
+    Hedged on purpose: the match is page-wide and the location is not yet
+    measured, so this names what was seen and refuses to name a cause.
+    """
+    if not _SCREEN_WALL:
+        return ""
+    return (" — the screen was showing " + ", ".join(_SCREEN_WALL)
+            + " (page-wide match, location not yet measured; see server.log)")
 
 
 def cmd_fnreply(args):
@@ -3899,7 +3985,7 @@ def cmd_fnreply(args):
                     pending = len(page_calls)
                     break
                 raise RuntimeError("the page stopped generating 120s ago and the Drive "
-                                   "file still has no answer")
+                                   "file still has no answer" + _wall_suffix())
             elif time.time() - idle_since > 150 and not started:
                 # `started` is False: the click did not submit anything. The
                 # likely cause is that it was not the submit control (12/18:
