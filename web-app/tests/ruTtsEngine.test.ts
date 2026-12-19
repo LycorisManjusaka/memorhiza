@@ -129,3 +129,42 @@ test('the big files are kept out of the working tree', () => {
   const ignore = fs.readFileSync(path.resolve(process.cwd(), '..', '.gitignore'), 'utf8');
   assert.match(ignore, /web-app\/tools\/ru_tts\/server\.log/, 'the engine log is not ignored');
 });
+
+// ⚠ The one instrument for a boundary no compiler reads.
+//
+// 2026-12-19: the setup route invoked `engines.vosk_obj()` — a name written
+// from memory that has never existed in engines.py (the loader is
+// `_vosk_synth_obj`). tsc does not read Python; `node --test` does not import
+// it; the engine's own test suite above checks only the Python side. So the
+// mistake was invisible on both sides and shipped. It then died with
+// AttributeError AFTER installing 304 MB of dependencies, on both ふわふわ's
+// machines, which is how it was found.
+//
+// This walks every `engines.<name>` appearing in the route and demands a
+// matching `def <name>` in the file — so the next invented name fails here
+// instead of on somebody's machine, minutes into a download.
+test('every engines.<name> the setup route calls is defined in engines.py', () => {
+  const route = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'app', 'api', 'tts', 'ru-setup', 'route.ts'),
+    'utf8',
+  );
+  const eng = fs.readFileSync(path.join(ENGINE_DIR, 'engines.py'), 'utf8');
+
+  // Comments explain this bug by name, so they must not count as call sites —
+  // the instrument hitting its own docstring is this week's recurring defect.
+  const code = route
+    .split(/\r?\n/)
+    .filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l))
+    .join('\n');
+
+  const names = [...code.matchAll(/engines\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)].map(m => m[1]);
+  assert.ok(names.length > 0, 'the route no longer calls into engines.py — this check is now blind');
+
+  for (const n of names) {
+    assert.match(
+      eng,
+      new RegExp(`^def ${n}\\s*\\(`, 'm'),
+      `route.ts calls engines.${n}() but engines.py defines no such function`,
+    );
+  }
+});

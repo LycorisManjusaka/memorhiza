@@ -137,13 +137,18 @@ export function isStorePythonStub(p: string): boolean {
  * that have it, not a better default.
  *
  * Returns an error string rather than throwing, so the caller can put the
- * reason in the panel where a person reads it.
+ * reason in the panel where a person reads it. The error also carries a
+ * `code`, because this is one of the two failures Memorhiza AUTHORS rather
+ * than quotes: pip's and vosk's output can only be shown verbatim, but
+ * "no Python on this machine" is our own sentence and can therefore be said
+ * in the reader's language. ふわふわ's 180W, 2026-12-19: a new user met this
+ * exact string, in English, as their first and only explanation.
  */
 export function resolvePythonInterpreter(
   scriptPath: string,
   pathEnv: string,
   exists: (p: string) => boolean,
-): { cmd: string; via: string } | { error: string } {
+): { cmd: string; via: string } | { error: string; code: 'no-python'; stub: boolean } {
   const dir = path.dirname(normalizePath(scriptPath));
   for (const rel of [['venv', 'Scripts', 'python.exe'], ['.venv', 'Scripts', 'python.exe']]) {
     const p = path.join(dir, ...rel);
@@ -159,14 +164,26 @@ export function resolvePythonInterpreter(
     }
   }
 
-  const sawStub = entries.some(e => isStorePythonStub(path.join(e, 'python.exe')));
+  // ⚠ `exists` is part of this test. Until 2026-12-19 it was absent, and the
+  // sentence below was therefore emitted whenever ANY WindowsApps folder sat
+  // on PATH — which on Windows 11 is always, because that is also where winget
+  // lives. ふわふわ's 180W had no python.exe there at all (`where python` ->
+  // "could not find files"), and Memorhiza told her PATH "has only the
+  // Microsoft Store placeholder". A cause nobody observed, stated as fact, in
+  // the one line she had to work from.
+  const sawStub = entries.some(e => {
+    const p = path.join(normalizePath(e), 'python.exe');
+    return isStorePythonStub(p) && exists(p);
+  });
   return {
+    code: 'no-python',
+    stub: sawStub,
     error:
-      `no Python found for "${scriptPath}" — expected venv\\Scripts\\python.exe next to it ` +
-      `(run: pip install -r requirements.txt in that folder), or a real python.exe on PATH` +
+      `no Python found for "${scriptPath}" — looked for venv\\Scripts\\python.exe next to it, ` +
+      `then python.exe and py.exe on PATH` +
       (sawStub
-        ? '. PATH has only the Microsoft Store placeholder, which opens the Store and exits'
-        : ''),
+        ? '. The only one on PATH is the Microsoft Store placeholder, which opens the Store and exits'
+        : '. There is no Python installed for this account'),
   };
 }
 

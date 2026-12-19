@@ -744,3 +744,40 @@ def synth(engine, voice_id, text, tag="", speech_rate=None, pitch=None):
             "stats": st, "pitch": pm}
     meta.update(extra)      # the accent read-out from vosk_ra_synth, chunk counts
     return meta
+
+
+def warm():
+    """
+    Load both models, downloading them on first call. Entry point for the
+    one-button setup in Preferences.
+
+    WHY THIS FUNCTION EXISTS AT ALL, rather than the caller importing and
+    calling the two loaders itself: on 2026-12-19 it did exactly that, with
+    the names written from memory --
+
+        import engines; engines.vosk_obj(); engines.ruaccent_obj()
+
+    One of those two was invented. `vosk_obj` has never existed here (the
+    loader is `_vosk_synth_obj`, and it is private precisely because it is an
+    internal detail), so every press of the button died with AttributeError
+    after the 304 MB of dependencies had already been installed -- the one
+    stage that cannot be undone by deleting a folder.
+
+    A name typed on the far side of a language boundary is checked by nothing:
+    tsc does not read Python, and `node --test` does not import it. So the
+    boundary gets ONE public name, and a test in the TypeScript suite asserts
+    that every `engines.<name>` appearing in the route is defined in this file.
+
+    Returns a dict rather than printing only, so the caller can distinguish
+    "loaded" from "already present" later without parsing prose.
+    """
+    out = {}
+    t0 = time.time()
+    _vosk_synth_obj()
+    out["vosk_s"] = round(time.time() - t0, 1)
+    t1 = time.time()
+    ruaccent_obj()
+    out["ruaccent_s"] = round(time.time() - t1, 1)
+    out["ruaccent_patched"] = ruaccent_patched_models()
+    print("warm %s" % (out,))
+    return out

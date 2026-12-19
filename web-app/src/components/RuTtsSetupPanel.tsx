@@ -110,6 +110,26 @@ export default function RuTtsSetupPanel({ onChanged }: { onChanged?: () => void 
         {data.message}
       </p>
 
+      {/* The one failure Memorhiza authors itself, said in the reader's
+          language and with the next step in it. The verbatim line above stays:
+          it names which folder was searched, which a translated sentence
+          cannot. ふわふわ, 2026-12-19: a new user's first explanation was this
+          case, in English, telling them to run pip on a file they could not
+          find. */}
+      {failed && data?.job?.code === 'no-python' && (
+        <p className="text-[10px] text-rose-600 dark:text-rose-400 leading-relaxed">
+          {t('settings.rutts.nopython')}{' '}
+          <a
+            href="https://www.python.org/downloads/windows/"
+            target="_blank"
+            rel="noreferrer"
+            className="underline hover:opacity-80"
+          >
+            python.org
+          </a>
+        </p>
+      )}
+
       {!ready && !running && (
         <p className="text-[10px] text-muted-foreground leading-relaxed">
           {t('settings.rutts.help')}

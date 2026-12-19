@@ -55,6 +55,13 @@ export interface RuTtsJob {
   phase: SetupPhase;
   /** The sentence a person reads. Never a guess. */
   detail: string;
+  /**
+   * Set only for failures Memorhiza AUTHORS, so the panel can say them in the
+   * reader's language. Absent for anything quoted from pip, vosk or
+   * HuggingFace: those are their words, and translating them would mean
+   * inventing text nobody emitted.
+   */
+  code?: 'no-python';
   startedAt: number;
   endedAt?: number;
 }

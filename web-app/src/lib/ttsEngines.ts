@@ -46,9 +46,11 @@ export const ENGINES: Record<number, EngineDef> = {
   0: { key: 'voicevox',    name: 'VOICEVOX',    base: 'http://127.0.0.1:50021', health: '/version' },
   1: { key: 'coeiroink',   name: 'COEIROINK',   base: 'http://127.0.0.1:50032', health: '/v1/speakers' },
   2: { key: 'aivisspeech', name: 'AivisSpeech', base: process.env.NEXUS_AIVISSPEECH_URL || 'http://127.0.0.1:10101', health: '/speakers' },
-  // Russian: vosk-tts + RUAccent, both Apache-2.0. Not a bundled binary — a
-  // small HTTP service (server.py) living wherever the user unpacked it, named
-  // by absolute path in Preferences like the three above. /health answers 200
+  // Russian: vosk-tts + RUAccent, both Apache-2.0. SHIPPED IN THIS REPOSITORY
+  // since 2026-12-19 (web-app/tools/ru_tts) — until then it was "a service
+  // living wherever the user unpacked it", which is what this line said while
+  // the field below it offered a path into a folder nobody had. The path field
+  // still works, for a user who keeps their own copy. /health answers 200
   // only once BOTH models are loaded (MEASURED: 44.9s + 11.5s = 56.4s cold,
   // inside BOOT_TIMEOUT_MS below), so "running" never means "will 503".
   3: { key: 'vosk_ra',     name: 'vosk-tts + RUAccent', base: process.env.NEXUS_RU_TTS_URL || 'http://127.0.0.1:50040', health: '/health' },

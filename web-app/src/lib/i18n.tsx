@@ -379,6 +379,7 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.rutts.stress': 'stress model',
   'settings.rutts.help': 'This button installs what the engine needs and downloads its models (about 900 MB in total). It takes a few minutes. If it stops, the reason appears here.',
   'settings.rutts.where': 'Everything downloaded goes into this one folder — delete it to undo:',
+  'settings.rutts.nopython': 'This machine has no Python installed, and the engine is a Python service. Install Python, tick "Add python.exe to PATH" in the installer, then press the button again:',
   'settings.engines.refresh.title': 'Re-check which engines are currently running',
   'settings.engines.help':
     "Full path to each engine's `.exe` — or, for a script engine, its `.py` (Memorhiza runs it with the `venv` beside it). A `.bat` cannot be launched in the background and is refused with that reason. When TTS needs an engine that isn't running, Memorhiza starts it automatically and waits for it to finish loading. Leave a field empty to disable auto-start for that engine.",
@@ -2631,6 +2632,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.rutts.stress': 'アクセントのモデル',
   'settings.rutts.help': 'このボタンが、エンジンに必要なものを入れて、モデル（あわせて約900MB）をダウンロードします。数分かかります。途中で失敗したら、理由がここに出ます。',
   'settings.rutts.where': 'ダウンロードされたものは、すべてこのフォルダに入ります（消せば元に戻ります）：',
+  'settings.rutts.nopython': 'この機械には Python が入っていません。このエンジンは Python で動くので、先に Python を入れてください。インストールの途中で「Add python.exe to PATH」に必ずチェックを入れて、そのあともう一度このボタンを押してください：',
   'settings.engines.refresh.title': '各エンジンが現在起動しているか再確認します',
   'settings.engines.help':
     '各エンジンの `.exe`（スクリプト型のエンジンは `.py`。隣にある `venv` で実行します）へのフルパスを指定します。`.bat` はバックグラウンドで起動できないため、理由を添えて拒否します。TTS が必要とするエンジンが起動していない場合、Memorhiza が自動的に起動し、読み込み完了まで待機します。空欄にすると、そのエンジンの自動起動は行いません。',

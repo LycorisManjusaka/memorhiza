@@ -75,11 +75,49 @@ test('the Store placeholder is never launched, even when it is the only match', 
   );
 });
 
-test('the refusal names the fix, not just the problem', () => {
+// Until 2026-12-19 this read:
+//
+//   assert.match(r.error, /requirements\.txt/, 'the reader needs the next action')
+//
+// RETRACTED, not loosened. The claim "the reader needs the next action" is
+// still true; "run pip install -r requirements.txt" was the wrong action to
+// name. ふわふわ met that sentence on a fresh install and answered: 「という
+// ファイルを検索してもどこにもないのよ」 — the file is inside the repo, a new
+// user has no reason to know the word, and on her 180W there was no Python to
+// run it with anyway. The next action now lives where a person can take it
+// (the button, in their language); this string's job is to say what was
+// searched and WHICH of the two causes was observed.
+test('the refusal says what was searched and which cause was seen', () => {
   const r = resolvePythonInterpreter('C:\\tools\\vc\\s.py', 'C:\\nothing', () => false);
   assert.ok('error' in r);
-  assert.match((r as any).error, /requirements\.txt/, 'the reader needs the next action');
-  assert.match((r as any).error, /venv/, 'and where the interpreter is expected');
+  assert.match((r as any).error, /venv/, 'where the interpreter is expected');
+  assert.equal((r as any).code, 'no-python', 'the UI needs a code to say this in the reader language');
+});
+
+// ⚠ THE DEFECT THIS FILE EXISTS FOR, second round.
+//
+// `sawStub` had no existence test. On Windows 11 the WindowsApps folder is on
+// every account's PATH — it is where winget lives — so the sentence "PATH has
+// only the Microsoft Store placeholder" was emitted on machines with no
+// python.exe there at all. ふわふわ's 180W on 2026-12-19: `where python`
+// answered 「情報: 与えられたパターンのファイルが見つかりませんでした。」 and
+// Memorhiza told her about a placeholder nobody had observed.
+test('the placeholder is only named when one is actually there', () => {
+  const pathEnv = [WINAPPS, 'C:\\empty'].join(path.delimiter);
+
+  // (a) WindowsApps on PATH, but no python.exe in it — the 180W case.
+  const absent = resolvePythonInterpreter('C:\\tools\\vc\\s.py', pathEnv, () => false);
+  assert.ok('error' in absent);
+  assert.equal((absent as any).stub, false, 'claimed a placeholder that was never looked for');
+  assert.doesNotMatch((absent as any).error, /Store/i, 'a cause nobody observed, stated as fact');
+  assert.match((absent as any).error, /no Python installed/i, 'the true cause goes unsaid');
+
+  // (b) The placeholder really is the only python.exe on PATH.
+  const stub = `${WINAPPS}\\python.exe`;
+  const present = resolvePythonInterpreter('C:\\tools\\vc\\s.py', pathEnv, p => p === stub);
+  assert.ok('error' in present);
+  assert.equal((present as any).stub, true);
+  assert.match((present as any).error, /Store/i, 'this is the one case where naming it is earned');
 });
 
 test('the py launcher is a fallback, not the default', () => {

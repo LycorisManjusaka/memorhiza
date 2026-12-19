@@ -90,8 +90,8 @@ function lastMeaningfulLine(tail: string): string {
 
 async function runSetup(): Promise<void> {
   const { paths, state } = readiness();
-  const fail = (detail: string) => setJob({
-    phase: 'failed', detail, startedAt: job()?.startedAt ?? Date.now(), endedAt: Date.now(),
+  const fail = (detail: string, code?: RuTtsJob['code']) => setJob({
+    phase: 'failed', detail, code, startedAt: job()?.startedAt ?? Date.now(), endedAt: Date.now(),
   });
   const stage = (detail: string) => setJob({
     phase: 'running', detail, startedAt: job()?.startedAt ?? Date.now(),
@@ -103,7 +103,7 @@ async function runSetup(): Promise<void> {
   //    automatically, so nothing else has to be told this happened.
   if (!state.deps) {
     const py = resolvePythonInterpreter(paths.serverPy, process.env.PATH || '', fs.existsSync);
-    if ('error' in py) { fail(py.error); return; }
+    if ('error' in py) { fail(py.error, py.code); return; }
 
     if (!fs.existsSync(path.join(paths.engineDir, 'venv'))) {
       stage(stageDetail('venv'));
@@ -120,12 +120,20 @@ async function runSetup(): Promise<void> {
   // 2. The downloads. Done by importing the engine and asking it to load both
   //    models — the same code path the service uses, so "setup succeeded" and
   //    "the service will start" cannot disagree.
+  //
+  //    ⚠ ONE name crosses this language boundary, and it is checked by a test
+  //    (ruTtsEngine.test.ts) rather than by a compiler, because no compiler
+  //    reads both sides. The first version of this line called
+  //    `engines.vosk_obj()` — a name written from memory that has never
+  //    existed — and every press of the button died with AttributeError
+  //    AFTER installing 304 MB of dependencies. ふわふわ found it on two
+  //    machines before anything here could.
   stage(stageDetail('models'));
   const venvPy = fs.existsSync(paths.venvPython) ? paths.venvPython : null;
   if (!venvPy) { fail('the Python environment was created but its python.exe is not where it should be'); return; }
   const warm = await run(
     venvPy,
-    ['-c', 'import engines; engines.vosk_obj(); engines.ruaccent_obj(); print("warm")'],
+    ['-c', 'import engines; engines.warm()'],
     paths.engineDir,
   );
   if (!warm.ok) { fail(`downloading the models: ${lastMeaningfulLine(warm.tail)}`); return; }
