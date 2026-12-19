@@ -91,6 +91,85 @@ export function normalizePath(p: string): string {
   return s;
 }
 
+// ── Python interpreter resolution ────────────────────────────────────────────
+
+/**
+ * Is this the Microsoft Store stub rather than a real Python?
+ *
+ * Windows ships `%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe`, which is a
+ * reparse point to AppInstallerPythonRedirector.exe: running it opens the Store
+ * and exits. It sits on PATH for every account, so `python` resolves to
+ * SOMETHING even on a machine with no Python at all — and the launch then
+ * "succeeds" while nothing starts.
+ *
+ * MEASURED 2026-12-19 on this machine: the file is a symlink to
+ * `...WindowsApps\Microsoft.DesktopAppInstaller_1.28.239.0_x64__8wekyb3d8bbwe\
+ * AppInstallerPythonRedirector.exe`. Matching on the WindowsApps folder rather
+ * than the redirector's filename, because the version in that folder name moves
+ * with every DesktopAppInstaller update and the target is only readable when
+ * the reparse point can be followed.
+ */
+export function isStorePythonStub(p: string): boolean {
+  return /[\\/]Microsoft[\\/]WindowsApps[\\/]/i.test(p || '');
+}
+
+/**
+ * Which interpreter should run this .py service?
+ *
+ * Before 2026-12-19 this was the literal string `python`, handed to cmd, which
+ * meant Memorhiza never knew which interpreter (if any) would answer. Two
+ * measurements made that a real defect rather than a tidiness problem:
+ *
+ *  • This machine has NO venv next to voicechanger, and its PATH python
+ *    (C:\Program Files\Python310) imports all five requirements. So the old
+ *    behaviour is correct HERE and must not change — hence PATH is still a
+ *    candidate, just resolved to an absolute path instead of delegated.
+ *
+ *  • A fresh account can have ONLY the Store stub on PATH. There the old code
+ *    launched the redirector, which exits immediately: the window closes, the
+ *    port never opens, and the panel reports no reason at all. That is the
+ *    "silently dies" half of Tsuyo's report from the pilot account (2026-12-16).
+ *
+ * Order: venv beside the script (what `requirements.txt` creates) → a real
+ * python on PATH → the `py` launcher. The py launcher is LAST deliberately:
+ * Doc measured in November that swapping `python` for `py` changed nothing on
+ * this machine while fixing his company PC, so it is a fallback for machines
+ * that have it, not a better default.
+ *
+ * Returns an error string rather than throwing, so the caller can put the
+ * reason in the panel where a person reads it.
+ */
+export function resolvePythonInterpreter(
+  scriptPath: string,
+  pathEnv: string,
+  exists: (p: string) => boolean,
+): { cmd: string; via: string } | { error: string } {
+  const dir = path.dirname(normalizePath(scriptPath));
+  for (const rel of [['venv', 'Scripts', 'python.exe'], ['.venv', 'Scripts', 'python.exe']]) {
+    const p = path.join(dir, ...rel);
+    if (exists(p)) return { cmd: p, via: 'venv beside the script' };
+  }
+
+  const entries = String(pathEnv || '').split(path.delimiter).filter(Boolean);
+  for (const name of ['python.exe', 'py.exe']) {
+    for (const entry of entries) {
+      const p = path.join(normalizePath(entry), name);
+      if (isStorePythonStub(p)) continue;
+      if (exists(p)) return { cmd: p, via: `${name} on PATH` };
+    }
+  }
+
+  const sawStub = entries.some(e => isStorePythonStub(path.join(e, 'python.exe')));
+  return {
+    error:
+      `no Python found for "${scriptPath}" — expected venv\\Scripts\\python.exe next to it ` +
+      `(run: pip install -r requirements.txt in that folder), or a real python.exe on PATH` +
+      (sawStub
+        ? '. PATH has only the Microsoft Store placeholder, which opens the Store and exits'
+        : ''),
+  };
+}
+
 // ── Config ───────────────────────────────────────────────────────────────────
 
 type ServicesFile = Record<
@@ -250,7 +329,17 @@ export async function findPidByCommandLine(match: string, imageName?: string): P
   return Number.isFinite(pid) ? pid : 0;
 }
 
-/** Image name a service's process will appear under in the process table. */
+/**
+ * Image name a service's process will appear under in the process table.
+ *
+ * `python.exe` is right for both interpreters resolvePythonInterpreter normally
+ * picks: a venv's Scripts\python.exe and a PATH install are both named
+ * python.exe. ⚠ NOT MEASURED: what the `py` launcher (last candidate, absent
+ * from this machine's services) shows up as — if it stays as py.exe rather than
+ * re-execing python.exe, the probe would miss it and report a running service
+ * as stopped. Unchanged from before this note; a machine that actually uses the
+ * launcher is the only place it can be measured.
+ */
 function imageNameFor(def: ServiceDef): string | undefined {
   if (def.kind === 'python') return 'python.exe';
   if (def.kind === 'bat') return undefined;   // cmd.exe wrapper may already be gone
@@ -803,7 +892,14 @@ export async function startService(def: ServiceDef): Promise<ActionResult> {
   let command: string;
   let argv: string[];
   if (def.kind === 'python') {
-    command = 'python';
+    // Refuse rather than launch an interpreter that will die on import or on
+    // the Store redirector: the console window closes with it, so a launch that
+    // "worked" is indistinguishable from one that never ran. See
+    // resolvePythonInterpreter for what each outcome was measured to mean.
+    const py = resolvePythonInterpreter(exePath, process.env.PATH || '', fs.existsSync);
+    if ('error' in py) return { ...base, ok: false, message: py.error };
+    console.log(`[audio-session] "${def.label}" interpreter: ${py.cmd} (${py.via})`);
+    command = py.cmd;
     argv = [exePath, ...resolvedArgs];
   } else if (def.kind === 'bat') {
     command = 'cmd.exe';
