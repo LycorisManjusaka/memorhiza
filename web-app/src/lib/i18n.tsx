@@ -370,7 +370,9 @@ export const UI_STRINGS_EN: Record<string, string> = {
   ...RUNNER_NOTICES_EN,
   'settings.engines.heading': 'TTS Engine Executables',
   'settings.engines.refresh': 'Refresh status',
-  'settings.engines.bundled': 'This engine ships with Memorhiza. Leave the field empty to use it (the path above is where it lives).',
+  'settings.engines.bundled': 'This engine ships with Memorhiza. There is no path to set.',
+  'settings.engines.bundled.override': 'A path you set earlier is still here. To use the bundled engine,',
+  'settings.engines.bundled.clear': 'remove it',
   'settings.rutts.prepare': 'Set up Russian speech',
   'settings.rutts.working': 'Working…',
   'settings.rutts.retry': 'Try again',
@@ -2623,7 +2625,12 @@ export const UI_STRINGS_JA: Record<string, string> = {
   ...RUNNER_NOTICES_JA,
   'settings.engines.heading': 'TTSエンジンの実行ファイル',
   'settings.engines.refresh': '状態を再確認',
-  'settings.engines.bundled': 'このエンジンは Memorhiza に同梱されています。空欄のままで使えます（上のパスがその場所です）。',
+  // ⚠ 2026-12-19: 旧文は「空欄のままで使えます（上のパスがその場所です）」。
+  //   同梱エンジンのパス欄を消した時点で、どちらの半分も画面と合わなくなった
+  //   ——空欄にする欄がもう無く、指すべき「上のパス」も無い。撤回して置き換え。
+  'settings.engines.bundled': 'このエンジンは Memorhiza に同梱されています。場所を指定する必要はありません。',
+  'settings.engines.bundled.override': '以前に指定したパスが残っています。同梱のエンジンを使うなら、',
+  'settings.engines.bundled.clear': 'この指定を消す',
   'settings.rutts.prepare': 'ロシア語の音声を準備する',
   'settings.rutts.working': '準備中…',
   'settings.rutts.retry': 'もう一度',

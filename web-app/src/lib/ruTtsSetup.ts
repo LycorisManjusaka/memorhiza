@@ -29,23 +29,59 @@ export interface RuTtsPaths {
   requirements: string;
   /** Interpreter the setup creates; resolveLaunch() prefers it automatically. */
   venvPython: string;
-  /** Where the voice model lands — the folder a person deletes to undo this. */
+  /** Embeddable Python the setup fetches when the machine has none. */
+  runtimeDir: string;
+  runtimePython: string;
+  /** The folder a person deletes to undo this — and where HF lands. */
   models: string;
   /** HuggingFace cache, pointed inside `models` by engines.py. */
   hfCache: string;
+  /**
+   * Every folder vosk-tts itself will look in for the voice, newest-first.
+   *
+   * ⚠ WHY THIS IS A LIST AND NOT `models`
+   * Until 2026-12-19 this code asked one question — "is there a vosk-model-*
+   * directory under local_data/ru_tts_models?" — and the answer was NO on a
+   * machine that has had the 894 MB voice since October 14. vosk-tts decides
+   * its own location:
+   *
+   *   vosk_tts/model.py:19   MODEL_DIRS = [os.getenv("VOSK_MODEL_PATH"),
+   *       Path("/usr/share/vosk"), Path.home()/"AppData/Local/vosk",
+   *       Path.home()/".cache/vosk"]
+   *
+   * and that list is built when the module is IMPORTED, so setting the env var
+   * afterwards (which engines.py did) changes nothing. Worse, the download
+   * target is the loop variable left over after the search loop falls through
+   * — always the LAST entry — so even a correctly-set VOSK_MODEL_PATH does not
+   * move where a fresh download lands.
+   *
+   * So the location is vosk's to choose and ours to find. Read 2026-12-19 from
+   * the installed vosk_tts; if upstream changes the list, this goes stale and
+   * the symptom is a voice reported missing while it sits on disk.
+   */
+  voskDirs: string[];
 }
 
-export function ruTtsPaths(webAppDir: string): RuTtsPaths {
+export function ruTtsPaths(webAppDir: string, home: string): RuTtsPaths {
   const engineDir = path.join(webAppDir, 'tools', 'ru_tts');
   // local_data sits beside web-app, the same resolution DATA_DIR uses.
   const models = path.join(webAppDir, '..', 'local_data', 'ru_tts_models');
+  const norm = path.normalize(models);
   return {
     engineDir,
     serverPy: path.join(engineDir, 'server.py'),
     requirements: path.join(engineDir, 'requirements.txt'),
     venvPython: path.join(engineDir, 'venv', 'Scripts', 'python.exe'),
-    models: path.normalize(models),
+    runtimeDir: path.join(engineDir, 'runtime'),
+    runtimePython: path.join(engineDir, 'runtime', 'python.exe'),
+    models: norm,
     hfCache: path.normalize(path.join(models, 'hf')),
+    voskDirs: [
+      norm,
+      path.join(home, '.cache', 'vosk'),
+      path.join(home, 'AppData', 'Local', 'vosk'),
+      '/usr/share/vosk',
+    ],
   };
 }
 
@@ -75,6 +111,9 @@ export interface RuTtsReadiness {
   vosk: boolean;
   /** RUAccent's models have been downloaded. */
   ruaccent: boolean;
+  /** Which of `voskDirs` the voice was found in — shown, because this house
+   *  spent an evening believing a present model was absent. */
+  voskDir?: string;
 }
 
 /** True when pressing Start will actually produce speech rather than a 90s
@@ -107,23 +146,105 @@ export function ruTtsReadiness(
       return false;
     }
   };
+  const voskDir = paths.voskDirs.find(d => hasNamed(d, 'vosk-model'));
   return {
     bundled: exists(paths.serverPy) && exists(paths.requirements),
-    deps: exists(paths.venvPython),
-    vosk: hasNamed(paths.models, 'vosk-model'),
+    // Either interpreter counts: a venv on a machine that had Python, or the
+    // embeddable runtime on one that did not. Checking only the venv would
+    // leave a fully-working ComfyUI-style install reported as "missing
+    // dependencies" and send the reader to press the button forever.
+    deps: exists(paths.venvPython) || exists(paths.runtimePython),
+    vosk: voskDir !== undefined,
+    voskDir,
     // HuggingFace stores under <cache>/hub/models--<org>--<name>.
     ruaccent: hasNamed(path.join(paths.hfCache, 'hub'), 'ruaccent'),
   };
 }
 
+/**
+ * Bytes currently on disk across everything this setup fetches.
+ *
+ * ⚠ WHY THIS EXISTS, having argued against progress two hours earlier
+ * The header above still says no percentage, and that stands: the byte counts
+ * live inside vosk's and HuggingFace's loaders, which report into a stdio this
+ * process discards. But ふわふわ pushed back with the question that had no
+ * answer — "if you cannot show %, you can still show how many MB arrived,
+ * can't you?" — and she was right. The downloads land in folders. Folders can
+ * be measured. A size read off the disk is not an invented number; it is the
+ * one honest progress signal available, and it is the difference between
+ * "still working" and "stopped" that she asked for on 2026-12-17.
+ *
+ * `du` is injected so this stays testable where the folders already exist.
+ */
+export function setupBytes(
+  paths: RuTtsPaths,
+  state: RuTtsReadiness,
+  du: (p: string) => number,
+): number {
+  const dirs = [paths.hfCache, state.voskDir ?? paths.voskDirs[0]];
+  let total = 0;
+  for (const d of dirs) {
+    try { total += du(d); } catch { /* not created yet — contributes 0 */ }
+  }
+  return total;
+}
+
+/** MB, one decimal, for a line a person reads. */
+export function mb(bytes: number): string {
+  return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
 /** The stages, in order, with the sentence each one shows while it runs. */
 export const RU_TTS_STAGES = [
+  { key: 'runtime', detail: 'fetching a Python runtime for the engine (11 MB)' },
   { key: 'venv', detail: 'creating a Python environment for the engine' },
   { key: 'pip', detail: 'installing dependencies (48 packages, about 304 MB)' },
-  { key: 'models', detail: 'downloading the voice models (about 900 MB) — this is the long one' },
+  // ⚠ NOT "downloading". This stage calls engines.warm(), which downloads the
+  //   models only if they are absent and otherwise just loads them — and the
+  //   two are indistinguishable from out here, because the single thing this
+  //   process sees is the loader taking a long time. On 2026-12-19 this house
+  //   watched "downloading the voice models" sit at 43s while nothing was
+  //   being downloaded at all: the 894 MB voice had been in ~/.cache/vosk
+  //   since October and the loader was reading 280 MB of onnx and dictionary
+  //   off local disk. A stage name that asserts which one is happening is a
+  //   claim nobody measured.
+  { key: 'models', detail: 'fetching and loading the voice models (about 900 MB on a first run) — this is the long one' },
 ] as const;
 
 export type RuTtsStageKey = typeof RU_TTS_STAGES[number]['key'];
+
+/**
+ * The embeddable Python the setup unpacks when the machine has none.
+ *
+ * Pinned, not "latest": a version that moves under us turns a working install
+ * into a bug report nobody can reproduce, and the two things that have to keep
+ * working here (get-pip, and onnxruntime wheels for cp312) are properties of a
+ * specific build. 3.12.8 was measured end-to-end on 2026-12-19 — zip 11.09 MB,
+ * pip 26.3.1 bootstrapped, `pip install vosk-tts ruaccent` resolved 44
+ * packages, `import vosk_tts, ruaccent` returned clean, 355 MB unpacked.
+ *
+ * `._pth` must have `import site` uncommented or pip is installed and then
+ * unimportable: the embeddable build ships with site disabled, which is what
+ * makes it embeddable and also what makes it refuse its own site-packages.
+ */
+export const RU_TTS_RUNTIME = {
+  url: 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip',
+  getPip: 'https://bootstrap.pypa.io/get-pip.py',
+  pthFile: 'python312._pth',
+  /** Measured; used only to reject a truncated or redirected download. */
+  approxBytes: 11094114,
+} as const;
+
+/** The `._pth` edit, as a pure string transform so it can be tested without a
+ *  download. Returns null when the file already allows site (idempotent). */
+export function enableSiteInPth(contents: string): string | null {
+  if (/^import site$/m.test(contents)) return null;
+  if (!/^#\s*import site$/m.test(contents)) {
+    // Unknown layout — append rather than guess at an edit.
+    return `${contents.replace(/\s*$/, '')}\nimport site\n`;
+  }
+  return contents.replace(/^#\s*import site$/m, 'import site');
+}
 
 export function stageDetail(key: RuTtsStageKey): string {
   return RU_TTS_STAGES.find(s => s.key === key)?.detail ?? key;
@@ -134,10 +255,18 @@ export function stageDetail(key: RuTtsStageKey): string {
  * the feature: ふわふわ asked for a failed download to be VISIBLE, and "visible"
  * means this string differs between "still working" and "stopped".
  */
-export function describeSetup(r: RuTtsReadiness, job: RuTtsJob | null): string {
+export function describeSetup(
+  r: RuTtsReadiness,
+  job: RuTtsJob | null,
+  bytes?: number,
+): string {
   if (job && job.phase === 'running') {
     const secs = Math.max(0, Math.round((Date.now() - job.startedAt) / 1000));
-    return `working (${secs}s): ${job.detail}`;
+    // The size is appended only when it was actually measured. An absent
+    // measurement prints nothing rather than "0 MB", which reads as a stalled
+    // download when it really means "nobody looked".
+    const size = typeof bytes === 'number' ? ` · ${mb(bytes)} on disk` : '';
+    return `working (${secs}s): ${job.detail}${size}`;
   }
   if (job && job.phase === 'failed') return `failed: ${job.detail}`;
   if (!r.bundled) return 'the engine files are missing from this copy of Memorhiza';

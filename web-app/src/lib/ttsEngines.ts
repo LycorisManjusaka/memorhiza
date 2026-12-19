@@ -136,10 +136,26 @@ export function bundledEnginePaths(
  * the repository moved. The window shows it as a PLACEHOLDER instead, so an
  * empty field keeps meaning "use whatever ships with this copy".
  */
-export function effectiveEnginePaths(saved: EnginePaths, bundled: EnginePaths): EnginePaths {
+export function effectiveEnginePaths(
+  saved: EnginePaths,
+  bundled: EnginePaths,
+  exists?: (p: string) => boolean,
+): EnginePaths {
   const out: EnginePaths = { ...bundled };
   for (const [k, v] of Object.entries(saved || {})) {
-    if (String(v || '').trim()) out[k] = v;
+    const p = String(v || '').trim();
+    if (!p) continue;
+    // ⚠ A saved path that points at nothing loses to the bundled engine.
+    //   Added 2026-12-19: ru_tts moved INTO the repository that day, and every
+    //   machine that had ever configured the old laboratory copy kept a
+    //   setting aimed at a folder that no longer exists — ふわふわ's panel
+    //   still read ...\workspace\ru_tts_lab\server.py while a working engine
+    //   sat in web-app\tools\ru_tts. The old value won, silently, forever.
+    //   A path the user set deliberately still wins whenever it is real; this
+    //   only breaks the tie when the file is gone, where there is nothing to
+    //   respect and a working engine to fall back to.
+    if (exists && !exists(p)) continue;
+    out[k] = p;
   }
   return out;
 }
@@ -148,7 +164,11 @@ export function effectiveEnginePaths(saved: EnginePaths, bundled: EnginePaths): 
  *  engines filling the blanks. Everything that spawns a process uses this;
  *  loadEnginePaths stays the raw file for the save round-trip. */
 export async function loadLaunchablePaths(): Promise<EnginePaths> {
-  return effectiveEnginePaths(await loadEnginePaths(), bundledEnginePaths(process.cwd()));
+  return effectiveEnginePaths(
+    await loadEnginePaths(),
+    bundledEnginePaths(process.cwd()),
+    fs.existsSync,
+  );
 }
 
 export async function saveEnginePaths(paths: EnginePaths): Promise<void> {

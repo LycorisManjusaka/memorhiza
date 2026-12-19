@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bundledEnginePaths, effectiveEnginePaths } from '@/lib/ttsEngines';
 import { defaultVrchatPath } from '@/lib/machineDefaults';
-import { ruTtsPaths, ruTtsReadiness, ruTtsReady, describeSetup } from '@/lib/ruTtsSetup';
+import {
+  ruTtsPaths, ruTtsReadiness, ruTtsReady, describeSetup, setupBytes,
+  RU_TTS_RUNTIME, enableSiteInPth,
+} from '@/lib/ruTtsSetup';
+import { resolvePythonInterpreter } from '@/lib/audioServices';
 
 // ── 2026-12-19: "install Memorhiza and it works" ─────────────────────────────
 // ふわふわ installed a fresh clone on the 180W machine and found three things
@@ -80,7 +84,7 @@ test('no source file hands out this account name as a VRChat default', () => {
 });
 
 // ── The setup button says something true ─────────────────────────────────────
-const PATHS = ruTtsPaths('C:\\clone\\web-app');
+const PATHS = ruTtsPaths('C:\\clone\\web-app', 'C:\\Users\\someone');
 
 const readinessWith = (present: string[]) =>
   ruTtsReadiness(
@@ -131,6 +135,142 @@ test('ready only when all four parts are there', () => {
 
 test('a missing engine folder is reported as that, not as a missing download', () => {
   assert.match(describeSetup(readinessWith([]), null), /missing from this copy/);
+});
+
+// ── A voice already on disk is found where vosk actually keeps it ────────────
+test('the voice is looked for in every folder vosk-tts itself searches', () => {
+  // ⚠ The failure this replaces: on 2026-12-19 this house had the 894 MB voice
+  //   in ~/.cache/vosk since October, and the panel said "missing: voice model"
+  //   while the loader sat at 43s doing nothing but READING it. The readiness
+  //   check asked about one folder; vosk-tts chooses among four, builds that
+  //   list at import time, and downloads into the last one regardless of what
+  //   VOSK_MODEL_PATH says.
+  const onlyCache = (dir: string) =>
+    dir.includes('.cache') ? ['vosk-model-tts-ru-0.9-multi'] : [];
+  const r = ruTtsReadiness(PATHS, () => true, onlyCache);
+  assert.equal(r.vosk, true, 'a voice in ~/.cache/vosk was reported as absent');
+  assert.ok(r.voskDir?.includes('.cache'), 'the panel must be able to say WHERE it found it');
+
+  // And the opposite answer is still reachable, or this test proves nothing.
+  const nowhere = ruTtsReadiness(PATHS, () => true, () => []);
+  assert.equal(nowhere.vosk, false);
+  assert.equal(nowhere.voskDir, undefined);
+});
+
+test('the search list still contains the folder vosk downloads into', () => {
+  // Read from vosk_tts/model.py on 2026-12-19. If upstream moves it, the
+  // symptom is silent: a present voice reported missing, forever.
+  assert.ok(
+    PATHS.voskDirs.some(d => d.includes('.cache') && d.includes('vosk')),
+    "~/.cache/vosk is vosk-tts's download target and must stay in the list",
+  );
+});
+
+// ── Progress a person can read ───────────────────────────────────────────────
+test('a running setup reports megabytes on disk, not a percentage', () => {
+  // ふわふわ, 2026-12-19: "if you cannot show %, you can still show how many MB
+  // arrived, can't you?" — the question that had no answer, against a header
+  // in ruTtsSetup.ts arguing no progress was measurable at all. The bytes are
+  // not in the loader's stdout, but they are on the disk.
+  const r = readinessWith(['server.py', 'requirements.txt', 'venv']);
+  const job = { phase: 'running' as const, detail: 'fetching', startedAt: Date.now() - 31_000 };
+
+  const withSize = describeSetup(r, job, 432 * 1048576);
+  assert.match(withSize, /432\.0 MB on disk/);
+  assert.doesNotMatch(withSize, /%/, 'a percentage would be a number nobody measured');
+
+  // Unmeasured prints nothing rather than "0 MB", which reads as a stall.
+  assert.doesNotMatch(describeSetup(r, job), /MB on disk/);
+});
+
+test('setupBytes adds the folders the downloads actually land in', () => {
+  const seen: string[] = [];
+  const total = setupBytes(
+    PATHS,
+    { bundled: true, deps: true, vosk: true, ruaccent: false, voskDir: 'C:\\Users\\someone\\.cache\\vosk' },
+    (p: string) => { seen.push(p); return 1048576; },
+  );
+  assert.equal(total, 2 * 1048576);
+  assert.ok(seen.some(p => p.includes('.cache')), 'the real voice folder was not measured');
+  assert.ok(seen.some(p => p.includes('hf')), 'the HF cache was not measured');
+});
+
+// ── The ComfyUI shape: Memorhiza brings its own Python ───────────────────────
+test('the embeddable runtime is pinned, not "latest"', () => {
+  // A version that moves turns a working install into an unreproducible bug
+  // report. 3.12.8 was measured end-to-end on 2026-12-19.
+  assert.match(RU_TTS_RUNTIME.url, /python-3\.12\.8-embed-amd64\.zip$/);
+  assert.match(RU_TTS_RUNTIME.url, /^https:\/\/www\.python\.org\//);
+});
+
+test('the runtime gets site enabled, or pip installs and then cannot be imported', () => {
+  // The embeddable build ships `#import site`. That single comment character
+  // is the difference between a runtime that takes packages and one that
+  // accepts get-pip and then raises ModuleNotFoundError for everything.
+  const shipped = 'python312.zip\n.\n\n# Uncomment to run site.main() automatically\n#import site\n';
+  const fixed = enableSiteInPth(shipped);
+  assert.ok(fixed !== null);
+  assert.match(fixed!, /^import site$/m);
+  assert.doesNotMatch(fixed!, /^#\s*import site$/m);
+
+  // Idempotent: pressing the button twice must not append a second line.
+  assert.equal(enableSiteInPth(fixed!), null);
+});
+
+test('a bundled runtime counts as dependencies being installed', () => {
+  // Otherwise a working ComfyUI-style install reads as "missing dependencies"
+  // and the reader presses the button forever.
+  const runtimeOnly = ruTtsReadiness(
+    PATHS,
+    (p: string) => p.includes('server.py') || p.includes('requirements') || p.includes('runtime'),
+    () => [],
+  );
+  assert.equal(runtimeOnly.deps, true);
+
+  const neither = ruTtsReadiness(
+    PATHS,
+    (p: string) => p.includes('server.py') || p.includes('requirements'),
+    () => [],
+  );
+  assert.equal(neither.deps, false);
+});
+
+test('resolvePythonInterpreter finds the bundled runtime when the machine has no Python', () => {
+  // ふわふわ's 180W: `where python` -> "could not find files", and no winget.
+  const serverPy = path.join(PATHS.engineDir, 'server.py');
+  const found = resolvePythonInterpreter(
+    serverPy,
+    'C:\\Windows\\System32',
+    (p: string) => p.toLowerCase().includes(`runtime${path.sep}python.exe`.toLowerCase()),
+  );
+  assert.ok('cmd' in found, 'the bundled runtime was not reachable');
+  assert.match((found as { via: string }).via, /bundled/);
+
+  // A venv the user made still outranks it.
+  const withVenv = resolvePythonInterpreter(
+    serverPy,
+    'C:\\Windows\\System32',
+    () => true,
+  );
+  assert.match((withVenv as { via: string }).via, /venv/);
+});
+
+// ── A saved path that points at nothing loses to the bundled engine ──────────
+test('a stale saved engine path does not beat a working bundled one', () => {
+  // ふわふわ's panel on 2026-12-19 still pointed at the laboratory copy that
+  // moved into the repository that morning. The dead value won silently.
+  const bundled = { vosk_ra: 'C:\\clone\\web-app\\tools\\ru_tts\\server.py' };
+  const stale = { vosk_ra: 'C:\\gone\\ru_tts_lab\\server.py' };
+  const live = (p: string) => p.startsWith('C:\\clone');
+
+  assert.equal(effectiveEnginePaths(stale, bundled, live).vosk_ra, bundled.vosk_ra);
+
+  // A path the user set deliberately still wins whenever it is real.
+  const real = { vosk_ra: 'C:\\clone\\elsewhere\\server.py' };
+  assert.equal(effectiveEnginePaths(real, bundled, live).vosk_ra, real.vosk_ra);
+
+  // And with no way to check, the saved value is respected as before.
+  assert.equal(effectiveEnginePaths(stale, bundled).vosk_ra, stale.vosk_ra);
 });
 
 // ── The engine points HuggingFace at the shared folder ───────────────────────

@@ -1073,13 +1073,34 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
                         className={`${btn} bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/25`}
                       >{t('settings.engines.restart')}</button>
                     </label>
-                    <input
-                      type="text"
-                      value={enginePaths[eng.key] ?? ''}
-                      onChange={e => setEnginePaths({ ...enginePaths, [eng.key]: e.target.value })}
-                      placeholder={bundledPath || eng.ph}
-                      className={inputCls}
-                    />
+                    {/* A bundled engine has no path to ask for. ふわふわ,
+                        2026-12-19: "the path field really isn't needed any
+                        more, is it? ... a user has no business installing a
+                        path." The field stays for engines the user really does
+                        have to locate (VOICEVOX, COEIROINK, AivisSpeech) and
+                        disappears for the one that ships inside Memorhiza —
+                        EXCEPT when an old saved value is still sitting there,
+                        which must stay visible and removable rather than be
+                        hidden while it keeps doing something. */}
+                    {(!bundledPath || (enginePaths[eng.key] || '').trim()) && (
+                      <input
+                        type="text"
+                        value={enginePaths[eng.key] ?? ''}
+                        onChange={e => setEnginePaths({ ...enginePaths, [eng.key]: e.target.value })}
+                        placeholder={bundledPath || eng.ph}
+                        className={inputCls}
+                      />
+                    )}
+                    {bundledPath && (enginePaths[eng.key] || '').trim() && (
+                      <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1">
+                        {t('settings.engines.bundled.override')}{' '}
+                        <button
+                          type="button"
+                          onClick={() => setEnginePaths({ ...enginePaths, [eng.key]: '' })}
+                          className="underline hover:no-underline"
+                        >{t('settings.engines.bundled.clear')}</button>
+                      </p>
+                    )}
                     {eng.key === 'vosk_ra' && bundledPath && (
                       <RuTtsSetupPanel onChanged={() => refreshEngines()} />
                     )}

@@ -155,6 +155,22 @@ export function resolvePythonInterpreter(
     if (exists(p)) return { cmd: p, via: 'venv beside the script' };
   }
 
+  // A Python that Memorhiza fetched for itself, ComfyUI-style: an embeddable
+  // runtime unzipped beside the script, owning its own site-packages and
+  // touching nothing else on the machine. ふわふわ asked for this shape by
+  // name on 2026-12-19 after her 180W — which has no Python for that account
+  // at all — could not get past the first stage of the setup button, and
+  // after winget turned out to be absent there too. Measured the same evening:
+  // python-3.12.8-embed-amd64.zip is 11.09 MB, takes get-pip, installs
+  // vosk-tts + ruaccent, and imports both (355 MB unpacked, no torch).
+  //
+  // Ranked below a venv because a venv is something a person made deliberately
+  // and above PATH because this one's version is known rather than inherited.
+  {
+    const p = path.join(dir, 'runtime', 'python.exe');
+    if (exists(p)) return { cmd: p, via: 'runtime bundled by Memorhiza' };
+  }
+
   const entries = String(pathEnv || '').split(path.delimiter).filter(Boolean);
   for (const name of ['python.exe', 'py.exe']) {
     for (const entry of entries) {

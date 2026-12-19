@@ -167,8 +167,24 @@ def vosk_list_voices():
 
 def _vosk_synth_obj():
     if "synth" not in _vosk:
-        from vosk_tts import Model, Synth
+        # NOTE (2026-12-19): the env var is set BEFORE the import on purpose,
+        # and even so it only half-works. vosk_tts/model.py builds
+        #
+        #   MODEL_DIRS = [os.getenv("VOSK_MODEL_PATH"), Path("/usr/share/vosk"),
+        #                 Path.home()/"AppData/Local/vosk", Path.home()/".cache/vosk"]
+        #
+        # at IMPORT time, so setting it afterwards -- which this function did
+        # until today -- was a dead line that read like a working one. Setting
+        # it first does make vosk FIND a voice we placed under MODELS.
+        #
+        # It does NOT control where a fresh download lands. get_model_by_name()
+        # falls through its search loop and then calls
+        # download_model(Path(directory, ...)) using the leftover loop
+        # variable, which is always the last entry: ~/.cache/vosk. So the
+        # download target belongs to vosk, and Memorhiza's job is to look in
+        # all four places rather than to assert one (see ruTtsSetup.voskDirs).
         os.environ.setdefault("VOSK_MODEL_PATH", MODELS)
+        from vosk_tts import Model, Synth
         m = Model(model_name=VOSK_MODEL)
         _vosk["synth"] = Synth(m)
     return _vosk["synth"]

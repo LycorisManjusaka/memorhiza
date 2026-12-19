@@ -2,8 +2,10 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
+import os from 'os';
 import {
-  ruTtsPaths, ruTtsReadiness, describeSetup, stageDetail,
+  ruTtsPaths, ruTtsReadiness, describeSetup, stageDetail, setupBytes,
+  RU_TTS_RUNTIME, enableSiteInPth,
   type RuTtsJob,
 } from '@/lib/ruTtsSetup';
 import { resolvePythonInterpreter } from '@/lib/audioServices';
@@ -36,7 +38,7 @@ function setJob(j: RuTtsJob | null) {
 }
 
 function readiness() {
-  const p = ruTtsPaths(process.cwd());
+  const p = ruTtsPaths(process.cwd(), os.homedir());
   return {
     paths: p,
     state: ruTtsReadiness(
@@ -47,16 +49,34 @@ function readiness() {
   };
 }
 
+/** Recursive size of a folder, or 0 if it is not there yet. Called only while
+ *  a setup is running, so a machine idling in Preferences does no disk walk. */
+function duBytes(p: string): number {
+  let total = 0;
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (e.isFile()) {
+        try { total += fs.statSync(full).size; } catch { /* vanished mid-walk */ }
+      }
+    }
+  };
+  try { walk(p); } catch { return 0; }
+  return total;
+}
+
 export async function GET() {
   const { paths, state } = readiness();
   const j = job();
+  const bytes = j?.phase === 'running' ? setupBytes(paths, state, duBytes) : undefined;
   return NextResponse.json({
     state,
     job: j,
     // Shown in the panel so "how do I undo this?" has an answer on screen
     // rather than in a report somebody has to still have open.
     paths: { models: paths.models, engineDir: paths.engineDir },
-    message: describeSetup(state, j),
+    message: describeSetup(state, j, bytes),
   });
 }
 
@@ -88,6 +108,66 @@ function lastMeaningfulLine(tail: string): string {
   return lines.length ? lines[lines.length - 1].slice(0, 300) : 'no output';
 }
 
+/**
+ * Unpack an embeddable Python beside the engine and give it pip.
+ * Returns null on success, or the sentence that explains the failure.
+ *
+ * Everything lands inside `dir`. Deleting that folder undoes all of it, which
+ * is the property that makes this acceptable to run on someone else's machine
+ * without asking: nothing is registered, nothing is on PATH, no installer runs.
+ */
+async function fetchRuntime(dir: string): Promise<string | null> {
+  const tmp = `${dir}.part`;
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(tmp, { recursive: true });
+
+    const zipPath = path.join(tmp, 'python.zip');
+    const res = await fetch(RU_TTS_RUNTIME.url);
+    if (!res.ok) return `python.org answered ${res.status} for the runtime download`;
+    const buf = Buffer.from(await res.arrayBuffer());
+    // Guards against a captive portal or redirect handing back an HTML page
+    // with a 200 — the same shape that made web_search report "(no results)"
+    // for a search that never ran.
+    if (buf.length < RU_TTS_RUNTIME.approxBytes / 2) {
+      return `the runtime download returned ${buf.length} bytes, far short of the expected ~11 MB`;
+    }
+    fs.writeFileSync(zipPath, buf);
+
+    const unzip = await run('powershell.exe', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+      `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${tmp}' -Force`,
+    ], tmp);
+    if (!unzip.ok) return `unpacking the runtime: ${lastMeaningfulLine(unzip.tail)}`;
+    fs.rmSync(zipPath, { force: true });
+
+    const pth = path.join(tmp, RU_TTS_RUNTIME.pthFile);
+    if (!fs.existsSync(pth)) return `the runtime unpacked without ${RU_TTS_RUNTIME.pthFile}`;
+    const patched = enableSiteInPth(fs.readFileSync(pth, 'utf-8'));
+    if (patched !== null) fs.writeFileSync(pth, patched);
+
+    const getPipPath = path.join(tmp, 'get-pip.py');
+    const gp = await fetch(RU_TTS_RUNTIME.getPip);
+    if (!gp.ok) return `pypa.io answered ${gp.status} for get-pip.py`;
+    fs.writeFileSync(getPipPath, Buffer.from(await gp.arrayBuffer()));
+
+    const py = path.join(tmp, 'python.exe');
+    const boot = await run(py, [getPipPath, '--no-warn-script-location'], tmp);
+    if (!boot.ok) return `installing pip into the runtime: ${lastMeaningfulLine(boot.tail)}`;
+    fs.rmSync(getPipPath, { force: true });
+
+    // Rename last: a half-built runtime never carries the name the resolver
+    // looks for, so an interrupted setup leaves nothing that looks finished.
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(tmp, dir);
+    return null;
+  } catch (e: any) {
+    return e?.message || 'unknown error while fetching the runtime';
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 async function runSetup(): Promise<void> {
   const { paths, state } = readiness();
   const fail = (detail: string, code?: RuTtsJob['code']) => setJob({
@@ -99,21 +179,48 @@ async function runSetup(): Promise<void> {
 
   if (!state.bundled) { fail('the engine files are missing from this copy of Memorhiza'); return; }
 
-  // 1. A virtualenv beside the script. resolveLaunch() prefers it over PATH
-  //    automatically, so nothing else has to be told this happened.
-  if (!state.deps) {
-    const py = resolvePythonInterpreter(paths.serverPy, process.env.PATH || '', fs.existsSync);
-    if ('error' in py) { fail(py.error, py.code); return; }
+  // 1. An interpreter. Three sources, in the order resolvePythonInterpreter
+  //    itself ranks them, and the third is fetched here if the first two are
+  //    absent — the ComfyUI shape ふわふわ named on 2026-12-19: "Python is not
+  //    this machine's, it brings its own, and that is convenient, isn't it?"
+  //    Her 180W has no Python for that account and no winget either, so a
+  //    button that needs a working Python before it can install Python is not
+  //    a button at all.
+  let interpreter: string;
+  {
+    const found = resolvePythonInterpreter(paths.serverPy, process.env.PATH || '', fs.existsSync);
+    if ('cmd' in found) {
+      interpreter = found.cmd;
+    } else {
+      stage(stageDetail('runtime'));
+      const got = await fetchRuntime(paths.runtimeDir);
+      // ⚠ The failure text keeps the ORIGINAL no-python sentence as its first
+      //   half. The reader's problem is still "this machine has no Python";
+      //   the fetch was the way out and it did not work, which is a second
+      //   fact, not a replacement for the first.
+      if (got) { fail(`${found.error}. Fetching one failed: ${got}`, found.code); return; }
+      interpreter = paths.runtimePython;
+    }
+  }
 
-    if (!fs.existsSync(path.join(paths.engineDir, 'venv'))) {
-      stage(stageDetail('venv'));
-      const r = await run(py.cmd, ['-m', 'venv', 'venv'], paths.engineDir);
-      if (!r.ok) { fail(`creating the Python environment: ${lastMeaningfulLine(r.tail)}`); return; }
+  // 2. Dependencies. A venv when we are standing on a system Python (so the
+  //    machine's own site-packages stay untouched); straight into the
+  //    embeddable runtime when that is what we fetched, because it is already
+  //    its own isolated tree and a venv built from it would just be a second
+  //    copy of one.
+  if (!state.deps || interpreter === paths.runtimePython) {
+    let pipPython = interpreter;
+    if (interpreter !== paths.runtimePython) {
+      if (!fs.existsSync(path.join(paths.engineDir, 'venv'))) {
+        stage(stageDetail('venv'));
+        const r = await run(interpreter, ['-m', 'venv', 'venv'], paths.engineDir);
+        if (!r.ok) { fail(`creating the Python environment: ${lastMeaningfulLine(r.tail)}`); return; }
+      }
+      pipPython = fs.existsSync(paths.venvPython) ? paths.venvPython : interpreter;
     }
 
     stage(stageDetail('pip'));
-    const venvPy = fs.existsSync(paths.venvPython) ? paths.venvPython : py.cmd;
-    const r = await run(venvPy, ['-m', 'pip', 'install', '-r', 'requirements.txt'], paths.engineDir);
+    const r = await run(pipPython, ['-m', 'pip', 'install', '--no-warn-script-location', '-r', 'requirements.txt'], paths.engineDir);
     if (!r.ok) { fail(`installing dependencies: ${lastMeaningfulLine(r.tail)}`); return; }
   }
 
@@ -129,10 +236,10 @@ async function runSetup(): Promise<void> {
   //    AFTER installing 304 MB of dependencies. ふわふわ found it on two
   //    machines before anything here could.
   stage(stageDetail('models'));
-  const venvPy = fs.existsSync(paths.venvPython) ? paths.venvPython : null;
-  if (!venvPy) { fail('the Python environment was created but its python.exe is not where it should be'); return; }
+  const loader = [paths.venvPython, paths.runtimePython].find(p => fs.existsSync(p));
+  if (!loader) { fail('the Python environment was created but its python.exe is not where it should be'); return; }
   const warm = await run(
-    venvPy,
+    loader,
     ['-c', 'import engines; engines.warm()'],
     paths.engineDir,
   );

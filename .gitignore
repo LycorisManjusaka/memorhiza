@@ -35,3 +35,11 @@ web-app/tools/aistudio_web/venv/
 # rather than as *.log because a blanket rule would also hide a log somebody
 # deliberately adds as a fixture.
 web-app/tools/ru_tts/server.log
+
+# The embeddable Python the Preferences button unpacks when a machine has none
+# (ComfyUI's shape). 355 MB once dependencies are in, fetched per-machine from
+# python.org, and deletable — it is a build artefact of one install, never
+# source. `.part` is the half-built one an interrupted setup leaves behind.
+web-app/tools/ru_tts/runtime/
+web-app/tools/ru_tts/runtime.part/
+web-app/tools/ru_tts/venv/
