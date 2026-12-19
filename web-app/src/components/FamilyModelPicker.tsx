@@ -400,6 +400,12 @@ export default function FamilyModelPicker({
           onChange={(e) => onModel(e.target.value)} keep={ks}
           className="w-full px-3 py-2 bg-background border border-border rounded-lg text-sm appearance-none cursor-pointer hover:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
         >
+          {/* Gemini Helium — released 2026-12-18, measured 2026-12-19 (price row,
+              image/audio/video, function calling, minimal+xhigh thinking). The
+              docs name carries no "4"; the 4-prefixed spelling exists in
+              ListModels with identical metadata but is not offered here, so
+              nobody has to choose between two names for one model. */}
+          <option value="gemini-helium">Gemini Helium</option>
           <option value="gemini-4-argon">Gemini 4 Argon</option>
           <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
           <option value="gemini-4-carbon">Gemini 4 Carbon</option>

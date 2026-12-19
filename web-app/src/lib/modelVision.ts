@@ -65,6 +65,13 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   'gemini-4-carbon',
   // neon measured 2026-11-19: same mirrored green/red PNG pair -> LEFT / RIGHT, 2/2.
   'gemini-4-neon',
+  // helium measured 2026-12-19 (REST generateContent, fc_probe/helium_senses.py):
+  // two 480x240 PNGs carrying the 4-digit numbers 4713 and 2856, asked to read
+  // the digits. Answered '4713' and '2856'. A 4-digit number cannot be guessed,
+  // so this is stronger evidence than the mirrored green/red pair used for the
+  // siblings above (a model that sees nothing scores 50% on a left/right pair).
+  'gemini-helium',
+  'gemini-4-helium',
   'gemini-3.8-flash',
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -417,6 +424,11 @@ export const AUDIO_CAPABLE_MODELS = new Set<string>([
   'gemini-4-carbon',
   // neon measured 2026-11-19: 300->1200 Hz and 1200->300 Hz wav -> UP / DOWN, 2/2.
   'gemini-4-neon',
+  // helium measured 2026-12-19: the 2026-12-13 wav from fc_probe (av_audio.wav,
+  // 569 KB) which speaks one 4-digit number; truth 3249 in fc_probe/av_truth.json.
+  // Answered '3249'. Spoken digits, not a two-tone direction — nothing to guess.
+  'gemini-helium',
+  'gemini-4-helium',
   'gemini-3.8-flash',
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -492,6 +504,14 @@ export const VIDEO_CAPABLE_MODELS = new Set<string>([
   'gemini-4-carbon',
   // neon measured 2026-11-19: blue->red and red->blue mp4 -> BLUE / RED, 2/2.
   'gemini-4-neon',
+  // helium measured 2026-12-19: the 2026-12-13 mp4 from fc_probe (av_video.mp4)
+  // showing two different 4-digit numbers in sequence; truth 1197 then 8924.
+  // Answered '1197, 8924' — both values AND the order. Note this same clip was
+  // NOT read on 2026-12-13 when it went through the AI Studio browser route
+  // (fc_probe/av_verdict.json, video ok=false); that was a different road, and
+  // this entry is about the metered REST path only.
+  'gemini-helium',
+  'gemini-4-helium',
   'gemini-3.8-flash',
   'gemini-3.7-flash',
   'gemini-3.6-flash',
@@ -587,6 +607,16 @@ export function isVideoCapable(specificModel: string | undefined | null): boolea
 // Gemini 4 Hydrogen: same 400 on 'minimal', measured 2026-11-13; low / medium /
 // high return 200. Gemini 4 Carbon: same, measured 2026-11-13. Gemini 4 Neon:
 // same, measured 2026-11-19.
+//
+// ⚠ GEMINI HELIUM IS DELIBERATELY ABSENT — do not "fix" this by adding it.
+// Measured 2026-12-19 against the live API on both id spellings: thinkingLevel
+// 'minimal' returns 200 (and reports NO thoughtsTokenCount at all, so minimal
+// really does stop the thinking), 'low' returns 200, and the new 'xhigh' level
+// returns 200 too. Four Gemini 4 siblings in this set all 400 on 'minimal', so
+// a reader scanning the list will see a gap shaped like an omission; it is a
+// measurement. aistudio.google.com/docs/models/gemini-helium lists the levels
+// as "minimal, low, medium, high, xhigh" and on THIS model that page was right
+// — the same page was wrong for the siblings, which is why each is measured.
 const GEMINI_NO_MINIMAL_THINKING = new Set<string>([
   'gemini-4-argon',
   'gemini-4-hydrogen',
