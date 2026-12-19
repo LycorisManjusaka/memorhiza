@@ -265,6 +265,17 @@ async function runSetup(): Promise<void> {
       pipPython = fs.existsSync(paths.venvPython) ? paths.venvPython : interpreter;
     }
 
+    // ⚠ Before the requirements, not inside fetchRuntime. A runtime fetched
+    //   BEFORE this line existed is already on disk on at least one machine,
+    //   and the resolver finds it, so fetchRuntime never runs again there —
+    //   a fix that lived in the fetch would reach only new installs and
+    //   would look, from here, like it had shipped. pip makes no network
+    //   call when both are already present, so this costs nothing on a
+    //   machine that is already complete.
+    stage(stageDetail('buildtools'));
+    const b = await run(pipPython, ['-m', 'pip', 'install', '--no-warn-script-location', 'setuptools', 'wheel'], paths.engineDir);
+    if (!b.ok) { fail(`preparing the package builder: ${recordFailure(paths.setupLog, pipPython, ['-m', 'pip', 'install', 'setuptools', 'wheel'], b.tail)}`); return; }
+
     stage(stageDetail('pip'));
     const r = await run(pipPython, ['-m', 'pip', 'install', '--no-warn-script-location', '-r', 'requirements.txt'], paths.engineDir);
     if (!r.ok) { fail(`installing dependencies: ${recordFailure(paths.setupLog, pipPython, ['-m', 'pip', 'install', '-r', 'requirements.txt'], r.tail)}`); return; }

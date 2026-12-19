@@ -7,6 +7,7 @@ import { defaultVrchatPath } from '@/lib/machineDefaults';
 import {
   ruTtsPaths, ruTtsReadiness, ruTtsReady, describeSetup, setupBytes,
   RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure, WARM_CODE, missingPackages,
+  RU_TTS_STAGES, stageDetail,
 } from '@/lib/ruTtsSetup';
 import { resolvePythonInterpreter } from '@/lib/audioServices';
 
@@ -532,4 +533,46 @@ test('an unreadable site-packages is "not measured", never "nothing installed"',
   assert.equal(seeing.deps, false, 'a readable site-packages missing a package must re-arm the button');
   assert.deepEqual(seeing.missingPkgs, ['num2words']);
   assert.match(describeSetup(seeing, null), /num2words/, 'the reader must be told WHICH package');
+});
+
+// ── An sdist in the tree needs a builder in the environment ──────────────────
+
+test('setuptools is installed before the requirements, on the same interpreter', () => {
+  // ⚠ WHAT THIS GUARDS, AND WHY IT IS NOT VISIBLE FROM THIS MACHINE
+  // num2words depends on docopt, docopt is published as an sdist with no
+  // wheel, and building any sdist needs setuptools. Both Pythons this house
+  // can reach already carry it; a fetched embeddable runtime does not, and
+  // pip's build isolation cannot supply it there because isolation passes the
+  // backend through PYTHONPATH and a `._pth` file makes CPython ignore
+  // PYTHONPATH. Reproduced in a throwaway runtime on 2026-12-20 — identical
+  // to the log ふわふわ's 180W produced — and fixed by this ordering.
+  const code = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/app/api/tts/ru-setup/route.ts'), 'utf8',
+  ).split(/\r?\n/).filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+
+  const buildTools = code.indexOf("'setuptools', 'wheel'");
+  const requirements = code.indexOf("'-r', 'requirements.txt'");
+  assert.ok(buildTools > 0, 'the setup never installs setuptools, so an sdist cannot be built');
+  assert.ok(requirements > 0, 'the setup no longer installs from requirements.txt — this test is blind');
+  assert.ok(
+    buildTools < requirements,
+    'setuptools must be installed BEFORE the requirements, or the build it exists for has already failed',
+  );
+
+  // Both must run on the interpreter the setup picked. An earlier bug in this
+  // same file ran a stage on a name resolved somewhere else entirely.
+  const lines = code.split('\n');
+  for (const needle of ["'setuptools', 'wheel'", "'-r', 'requirements.txt'"]) {
+    const l = lines.find(x => x.includes(needle) && x.includes('run('));
+    assert.ok(l, `no run() call carries ${needle}`);
+    assert.match(l!, /run\(pipPython,/, `${needle} must run on pipPython, not on some other interpreter`);
+  }
+});
+
+test('the build-tools stage has a name a reader can see', () => {
+  // A stage that fails without a label leaves "it stopped somewhere" — the
+  // shape that cost three photographs yesterday.
+  assert.equal(RU_TTS_STAGES.some(s => s.key === 'buildtools'), true);
+  assert.match(stageDetail('buildtools'), /setuptools/);
+  assert.notEqual(stageDetail('buildtools'), 'buildtools', 'the key leaked into the UI as its own label');
 });

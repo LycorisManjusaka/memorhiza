@@ -317,6 +317,15 @@ export function mb(bytes: number): string {
 export const RU_TTS_STAGES = [
   { key: 'runtime', detail: 'fetching a Python runtime for the engine (11 MB)' },
   { key: 'venv', detail: 'creating a Python environment for the engine' },
+  // ⚠ One of the four requirements (num2words) pulls docopt, and docopt is
+  //   published as an sdist with no wheel — so pip has to BUILD it, and every
+  //   build needs setuptools. An embeddable runtime ships without setuptools,
+  //   and pip's own build isolation cannot supply it there: isolation hands
+  //   the backend over through PYTHONPATH, and a `._pth` file makes CPython
+  //   ignore PYTHONPATH. Measured on 2026-12-20 in a throwaway runtime — the
+  //   failure reproduced byte-for-byte against ふわふわ's 180W log, and
+  //   installing setuptools into the runtime made the same command succeed.
+  { key: 'buildtools', detail: 'preparing the package builder (setuptools)' },
   { key: 'pip', detail: 'installing dependencies (48 packages, about 304 MB)' },
   // ⚠ NOT "downloading". This stage calls engines.warm(), which downloads the
   //   models only if they are absent and otherwise just loads them — and the
