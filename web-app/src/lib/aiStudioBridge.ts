@@ -122,6 +122,24 @@ export const AISTUDIO_CATALOG: readonly AiStudioModel[] = [
   // of the Gemini picker too and declared in lib/retiredModels.ts. What
   // OpenCode Go does with its only Gemini is still not measured from here.
   { id: 'gemini-4-neon', label: 'Gemini 4 Neon', maxOutput: 65536 },
+  // 2026-12-19 — Helium, released 2026-12-18, measured here the same way as the
+  // six below (clone `_template`, --set, one real Run): `pong`, finishReason
+  // STOP, 36s, free. One thing the 2026-12-12 round did NOT check was measured
+  // this time, and it mattered: --show was read BOTH before and after the Run,
+  // and the file still said `models/gemini-helium` afterwards. The control is
+  // what makes that worth writing down — the sibling id `gemini-4-helium` took
+  // the same --set with `[ok] model=models/gemini-4-helium`, answered a Run, and
+  // then --show reported `models/gemini-4-hydrogen`. The page silently rewrites
+  // an id it does not know, and the rewrite appears nowhere in the --set log,
+  // because writing the id into the file really did succeed. So `--set` saying
+  // ok is not evidence the page accepted the model; only a --show after the Run
+  // is. ⚠ The six below have never had that check, so whether each of them
+  // answers as itself is still unmeasured (pending-tasks.md).
+  // Placed above Hydrogen because they are the same price tier ($1.50/$7.50,
+  // measured 2026-12-19) and this one is newer — that ordering is a JUDGEMENT,
+  // not a measurement: nothing here establishes that the newer vessel is the
+  // better next stop when a daily limit is hit.
+  { id: 'gemini-helium', label: 'Gemini Helium', maxOutput: 65536 },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', maxOutput: 65536 },
   // 2026-12-12 — the six below, each measured with one real Run on the chat
   // page (clone `_template`, --set model, "Reply with the single word: pong"):

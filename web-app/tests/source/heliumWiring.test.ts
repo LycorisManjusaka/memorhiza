@@ -19,12 +19,20 @@
  * gate below is what stops someone from "fixing" the apparent gap in a list
  * where its four Gemini 4 siblings all sit.
  *
- * ⚠ NOT measured on 2026-12-19: whether the AI Studio browser route's picker
- * offers this id. The 3001 serve held the Chromium profile all through the
- * attempt (ProcessSingleton), and the 12:00 wake was due, so the probe that
- * added six ids to AISTUDIO_CATALOG on 2026-12-12 could not be run. Helium is
- * therefore absent from that catalogue on purpose: an id the page may not be
- * able to select would be a sign pointing at a road that might not exist.
+ * ⚠ This header said the AI Studio browser route was "NOT measured on
+ * 2026-12-19" until 14:25 that same day, when it was. The blocker named here
+ * was that the 3001 serve held the Chromium profile — true, and the way past it
+ * was not to stop the browser but to ask the serve itself: it reads commands
+ * from req_<id>.json with the same argv as the CLI, so --ensure / --set / --run
+ * / --show all went through the process already holding the page. Worth keeping
+ * because the reason that road was not taken for two days was that nobody
+ * looked at the protocol, not that it was shut.
+ *
+ * What that probe found is in gate 5 and in lib/aiStudioBridge.ts: `--set`
+ * reporting ok is NOT evidence the page accepted a model, because the page
+ * rewrites an id it does not know and the rewrite appears nowhere in that log.
+ * Only a --show read AFTER the Run can say. The six ids added on 2026-12-12
+ * have never had that check.
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -82,9 +90,21 @@ describe('Gemini Helium wiring', () => {
     }
   });
 
-  it('5. is NOT in the AI Studio catalogue — that route was never measured for this id', () => {
+  it('5. IS in the AI Studio catalogue, and the sibling id the page rewrites is not', () => {
+    // ⚠ This gate read "is NOT in the AI Studio catalogue — that route was never
+    // measured for this id" until 14:25 on 2026-12-19, and it was doing its job:
+    // it existed to stop the id being added on the strength of the API probe
+    // alone. The probe ran at 14:19 (serve takes commands through req_<id>.json,
+    // so the browser did not have to be stopped) and answered `pong`, STOP, 36s,
+    // free. The gate is kept, pointing the other way: the id now has to STAY.
     const ids = AISTUDIO_CATALOG.map((m) => m.id);
-    assert.ok(!ids.includes(ID), 'helium was added to AISTUDIO_CATALOG without the picker probe being run');
-    assert.ok(!ids.includes(ID4));
+    assert.ok(ids.includes(ID), 'helium answered a real Run on 2026-12-19');
+    // The sibling stays out, and this half is a measurement too: the page took
+    // `--set gemini-4-helium`, answered a Run, and then --show read back
+    // `models/gemini-4-hydrogen`. Copies of both envelopes are on the desk
+    // (aistudio_probe/envelopes/20261219_helium_id_*.json) — one holds
+    // `models/gemini-helium`, the other `models/gemini-4-hydrogen`, which is
+    // what makes it evidence rather than a story.
+    assert.ok(!ids.includes(ID4), 'the page rewrites this id to hydrogen');
   });
 });

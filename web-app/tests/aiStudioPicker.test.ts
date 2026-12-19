@@ -288,6 +288,21 @@ test('a folder saved on Argon says RETIRED instead of showing a bare id', () => 
   assert.ok(!AISTUDIO_CATALOG.some((m) => m.id === 'gemini-4-carbon'));
 });
 
+test('the catalog offers gemini-helium and NOT the sibling id the page rewrites', () => {
+  const ids = AISTUDIO_CATALOG.map((m) => m.id);
+  // 2026-12-19: one real Run answered `pong` (STOP, 36s, free) and --show after
+  // the Run still read `models/gemini-helium`.
+  assert.ok(ids.includes('gemini-helium'));
+  // ⚠ The absence below is a MEASUREMENT, not an oversight, and this assertion
+  // exists so nobody reads it as one. `gemini-4-helium` also exists in the API's
+  // ListModels with identical metadata, also took `--set` with
+  // `[ok] model=models/gemini-4-helium`, and also answered a Run — and then
+  // --show reported `models/gemini-4-hydrogen`. The page rewrote an id it does
+  // not know, silently, with nothing about it in the --set log. Offering that id
+  // would be a picker row naming one vessel while another answers.
+  assert.ok(!ids.includes('gemini-4-helium'), 'the page rewrites this id to hydrogen');
+});
+
 test('the catalog offers the measured Flash ids, never Carbon, and the engine copies from any conversation', () => {
   // 2026-12-12: six ids answered a real one-word Run; gemini-4-carbon did not
   // (it needs Ultra or a key). The daily limit is per model, so more ids here

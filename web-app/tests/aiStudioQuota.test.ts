@@ -53,11 +53,17 @@ test('the catalogue order IS the order the retry walks', () => {
   // property of an array built for the picker; nextAiStudioVessel() now depends
   // on it, so re-sorting the list for the picker's looks has to fail here
   // rather than quietly change who answers after a quota wall.
+  //
+  // This test did its job the same day it was written: adding gemini-helium
+  // above Hydrogen (2026-12-19, measured with one Run) failed here first, so
+  // the second entry was changed deliberately rather than drifting. Whoever
+  // edits these three lines next is changing who answers after a quota wall.
   assert.equal(AISTUDIO_CATALOG[0].id, 'gemini-4-neon');
-  assert.equal(AISTUDIO_CATALOG[1].id, 'gemini-4-hydrogen');
-  assert.equal(nextAiStudioVessel('gemini-4-neon'), 'gemini-4-hydrogen');
+  assert.equal(AISTUDIO_CATALOG[1].id, 'gemini-helium');
+  assert.equal(nextAiStudioVessel('gemini-4-neon'), 'gemini-helium');
+  assert.equal(nextAiStudioVessel('gemini-helium'), 'gemini-4-hydrogen');
   // Case does not matter: the id reaches here from a saved text field.
-  assert.equal(nextAiStudioVessel('GEMINI-4-NEON'), 'gemini-4-hydrogen');
+  assert.equal(nextAiStudioVessel('GEMINI-4-NEON'), 'gemini-helium');
 });
 
 test('the walk ends instead of wrapping, and an unknown id gets no guess', () => {
