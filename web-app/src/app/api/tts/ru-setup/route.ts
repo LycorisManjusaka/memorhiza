@@ -5,7 +5,7 @@ import { spawn } from 'child_process';
 import os from 'os';
 import {
   ruTtsPaths, ruTtsReadiness, describeSetup, stageDetail, setupBytes,
-  RU_TTS_RUNTIME, enableSiteInPth,
+  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure,
   type RuTtsJob,
 } from '@/lib/ruTtsSetup';
 import { resolvePythonInterpreter } from '@/lib/audioServices';
@@ -75,7 +75,18 @@ export async function GET() {
     job: j,
     // Shown in the panel so "how do I undo this?" has an answer on screen
     // rather than in a report somebody has to still have open.
-    paths: { models: paths.models, engineDir: paths.engineDir },
+    //
+    // The last two are sent only when the file is actually there. A path to
+    // something that does not exist is a signpost pointing at nothing — and
+    // the runtime one answers a question ふわふわ asked out loud ("I could not
+    // find where the ComfyUI-style Python is"), which it can only answer on a
+    // machine that fetched one.
+    paths: {
+      models: paths.models,
+      engineDir: paths.engineDir,
+      runtime: fs.existsSync(paths.runtimePython) ? paths.runtimeDir : undefined,
+      log: j?.phase === 'failed' && fs.existsSync(paths.setupLog) ? paths.setupLog : undefined,
+    },
     message: describeSetup(state, j, bytes),
   });
 }
@@ -85,8 +96,11 @@ export async function GET() {
 function run(cmd: string, args: string[], cwd: string): Promise<{ ok: boolean; tail: string }> {
   return new Promise(resolve => {
     let tail = '';
+    // 20 KB, not 2 KB. pip's retry storms push the cause of a network failure
+    // far above the verdict, and the whole point of keeping output is to still
+    // have the cause when the verdict turns out to say nothing.
     const keep = (buf: Buffer) => {
-      tail = (tail + buf.toString('utf-8')).slice(-2000);
+      tail = (tail + buf.toString('utf-8')).slice(-20000);
     };
     let child;
     try {
@@ -102,10 +116,28 @@ function run(cmd: string, args: string[], cwd: string): Promise<{ ok: boolean; t
   });
 }
 
-/** Last line that looks like a reason, for the one-line failure message. */
-function lastMeaningfulLine(tail: string): string {
-  const lines = tail.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  return lines.length ? lines[lines.length - 1].slice(0, 300) : 'no output';
+/**
+ * Keep the whole output of a failed command where someone on another machine
+ * can read it, and hand back the short form for the screen.
+ *
+ * The screen gets three lines at most. This gets everything. ふわふわ's two
+ * machines have now failed in three different places, each time reported by a
+ * photograph of a one-line error — and each time the full text existed, in
+ * this process, for a few milliseconds.
+ */
+function recordFailure(logPath: string, cmd: string, args: string[], tail: string): string {
+  try {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fs.writeFileSync(logPath, [
+      `# Memorhiza — Russian TTS setup failed`,
+      `# ${new Date().toISOString()}`,
+      `# command: ${cmd} ${args.join(' ')}`,
+      '',
+      tail,
+      '',
+    ].join('\n'), 'utf-8');
+  } catch { /* the log is an aid, never the reason a setup fails */ }
+  return summarizeFailure(tail);
 }
 
 /**
@@ -116,7 +148,7 @@ function lastMeaningfulLine(tail: string): string {
  * is the property that makes this acceptable to run on someone else's machine
  * without asking: nothing is registered, nothing is on PATH, no installer runs.
  */
-async function fetchRuntime(dir: string): Promise<string | null> {
+async function fetchRuntime(dir: string, logPath: string): Promise<string | null> {
   const tmp = `${dir}.part`;
   try {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -138,7 +170,7 @@ async function fetchRuntime(dir: string): Promise<string | null> {
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
       `Expand-Archive -LiteralPath '${zipPath}' -DestinationPath '${tmp}' -Force`,
     ], tmp);
-    if (!unzip.ok) return `unpacking the runtime: ${lastMeaningfulLine(unzip.tail)}`;
+    if (!unzip.ok) return `unpacking the runtime: ${recordFailure(logPath, 'Expand-Archive', [zipPath], unzip.tail)}`;
     fs.rmSync(zipPath, { force: true });
 
     const pth = path.join(tmp, RU_TTS_RUNTIME.pthFile);
@@ -152,8 +184,15 @@ async function fetchRuntime(dir: string): Promise<string | null> {
     fs.writeFileSync(getPipPath, Buffer.from(await gp.arrayBuffer()));
 
     const py = path.join(tmp, 'python.exe');
+    // ⚠ get-pip.py does NOT install from a wheel it carries. It puts a pip on
+    //   sys.path and then runs `pip install --upgrade pip`, which goes to
+    //   PyPI. So this step needs the network, and when it fails pip's verdict
+    //   is "No matching distribution found for pip" — a sentence that names
+    //   neither PyPI nor the network. That verdict is what ふわふわ's 180W
+    //   photographed on 2026-12-19; the cause is in the retry lines above it,
+    //   which is why the whole tail now goes to the log.
     const boot = await run(py, [getPipPath, '--no-warn-script-location'], tmp);
-    if (!boot.ok) return `installing pip into the runtime: ${lastMeaningfulLine(boot.tail)}`;
+    if (!boot.ok) return `installing pip into the runtime: ${recordFailure(logPath, py, [getPipPath], boot.tail)}`;
     fs.rmSync(getPipPath, { force: true });
 
     // Rename last: a half-built runtime never carries the name the resolver
@@ -177,6 +216,12 @@ async function runSetup(): Promise<void> {
     phase: 'running', detail, startedAt: job()?.startedAt ?? Date.now(),
   });
 
+  // A log from a previous attempt is a false signpost the moment this one
+  // starts: someone reading it would be reading about a failure that may no
+  // longer be happening. Removed at the start, not at the end, so a run that
+  // dies without reaching its own failure path still leaves nothing stale.
+  try { fs.rmSync(paths.setupLog, { force: true }); } catch { /* best effort */ }
+
   if (!state.bundled) { fail('the engine files are missing from this copy of Memorhiza'); return; }
 
   // 1. An interpreter. Three sources, in the order resolvePythonInterpreter
@@ -193,7 +238,7 @@ async function runSetup(): Promise<void> {
       interpreter = found.cmd;
     } else {
       stage(stageDetail('runtime'));
-      const got = await fetchRuntime(paths.runtimeDir);
+      const got = await fetchRuntime(paths.runtimeDir, paths.setupLog);
       // ⚠ The failure text keeps the ORIGINAL no-python sentence as its first
       //   half. The reader's problem is still "this machine has no Python";
       //   the fetch was the way out and it did not work, which is a second
@@ -214,14 +259,14 @@ async function runSetup(): Promise<void> {
       if (!fs.existsSync(path.join(paths.engineDir, 'venv'))) {
         stage(stageDetail('venv'));
         const r = await run(interpreter, ['-m', 'venv', 'venv'], paths.engineDir);
-        if (!r.ok) { fail(`creating the Python environment: ${lastMeaningfulLine(r.tail)}`); return; }
+        if (!r.ok) { fail(`creating the Python environment: ${recordFailure(paths.setupLog, interpreter, ['-m', 'venv'], r.tail)}`); return; }
       }
       pipPython = fs.existsSync(paths.venvPython) ? paths.venvPython : interpreter;
     }
 
     stage(stageDetail('pip'));
     const r = await run(pipPython, ['-m', 'pip', 'install', '--no-warn-script-location', '-r', 'requirements.txt'], paths.engineDir);
-    if (!r.ok) { fail(`installing dependencies: ${lastMeaningfulLine(r.tail)}`); return; }
+    if (!r.ok) { fail(`installing dependencies: ${recordFailure(paths.setupLog, pipPython, ['-m', 'pip', 'install', '-r', 'requirements.txt'], r.tail)}`); return; }
   }
 
   // 2. The downloads. Done by importing the engine and asking it to load both
@@ -243,7 +288,7 @@ async function runSetup(): Promise<void> {
     ['-c', 'import engines; engines.warm()'],
     paths.engineDir,
   );
-  if (!warm.ok) { fail(`downloading the models: ${lastMeaningfulLine(warm.tail)}`); return; }
+  if (!warm.ok) { fail(`downloading the models: ${recordFailure(paths.setupLog, loader, ['-c', 'import engines; engines.warm()'], warm.tail)}`); return; }
 
   const after = readiness().state;
   if (!after.vosk || !after.ruaccent) {

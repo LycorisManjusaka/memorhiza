@@ -331,6 +331,16 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
   // meaning "use whatever ships here", instead of baking today's absolute path
   // into tts_engines.json the first time somebody presses Save.
   const [engineBundled, setEngineBundled] = useState<Record<string, string>>({});
+  // Which engine rows had their stale saved path cleared in THIS sitting.
+  //
+  // ふわふわ, 2026-12-19: "I had to press 保存 — I did not realise at first.
+  // Some things in Preferences need that button and some do not, which is
+  // unsteady and a little hard to read." She is right: Start/Stop, 状態を再確認
+  // and the setup button all act at once, while every field and this clear
+  // button only act on Save, and nothing on screen says which is which. This
+  // does not fix the inconsistency; it stops this one control from looking
+  // like it did nothing.
+  const [clearedPaths, setClearedPaths] = useState<Record<string, boolean>>({});
   // Account-dependent defaults from the server (the VRChat screenshot folder).
   const machineDefaults = useMachineDefaults();
   // Which engine row has an action in flight, and the last message from it.
@@ -1096,9 +1106,17 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
                         {t('settings.engines.bundled.override')}{' '}
                         <button
                           type="button"
-                          onClick={() => setEnginePaths({ ...enginePaths, [eng.key]: '' })}
+                          onClick={() => {
+                            setEnginePaths({ ...enginePaths, [eng.key]: '' });
+                            setClearedPaths(p => ({ ...p, [eng.key]: true }));
+                          }}
                           className="underline hover:no-underline"
                         >{t('settings.engines.bundled.clear')}</button>
+                      </p>
+                    )}
+                    {clearedPaths[eng.key] && !(enginePaths[eng.key] || '').trim() && (
+                      <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1">
+                        {t('settings.engines.bundled.cleared')}
                       </p>
                     )}
                     {eng.key === 'vosk_ra' && bundledPath && (

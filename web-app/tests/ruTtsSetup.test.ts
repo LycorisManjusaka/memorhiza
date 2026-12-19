@@ -6,7 +6,7 @@ import { bundledEnginePaths, effectiveEnginePaths } from '@/lib/ttsEngines';
 import { defaultVrchatPath } from '@/lib/machineDefaults';
 import {
   ruTtsPaths, ruTtsReadiness, ruTtsReady, describeSetup, setupBytes,
-  RU_TTS_RUNTIME, enableSiteInPth,
+  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure,
 } from '@/lib/ruTtsSetup';
 import { resolvePythonInterpreter } from '@/lib/audioServices';
 
@@ -280,4 +280,60 @@ test('engines.py redirects the HuggingFace cache into the models folder', () => 
   assert.match(code, /setdefault\(\s*["']HF_HOME["']/, 'HF_HOME is no longer redirected');
   // setdefault, not assignment: an operator who set it keeps theirs.
   assert.doesNotMatch(code, /environ\[\s*["']HF_HOME["']\s*\]\s*=/, 'HF_HOME is being overwritten');
+});
+
+// ── 2026-12-19 late: the verdict that names no cause ─────────────────────────
+// ふわふわ's 180W reached the runtime fetch and died with:
+//
+//   installing pip into the runtime: ERROR: No matching distribution found for pip
+//
+// Four words that fit every one of: no network, a proxy, dead DNS, a blocked
+// index, a wrong Python. pip ALWAYS ends that way; the cause sits in the
+// retry lines above it, and this process had them in a buffer and threw them
+// away on the way to the screen — a silent truncation of exactly the part the
+// reader needed. These pin the fix so it cannot quietly come back.
+
+const PIP_NETWORK_FAILURE = [
+  "WARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError(\"<pip._vendor.urllib3.connection.HTTPSConnection object at 0x000001>: Failed to establish a new connection: [Errno 11001] getaddrinfo failed\")': /simple/pip/",
+  "WARNING: Retrying (Retry(total=3, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError(\"<pip._vendor.urllib3.connection.HTTPSConnection object at 0x000002>: Failed to establish a new connection: [Errno 11001] getaddrinfo failed\")': /simple/pip/",
+  "WARNING: Retrying (Retry(total=2, connect=None, read=None, redirect=None, status=None)) after connection broken by 'NewConnectionError(\"<pip._vendor.urllib3.connection.HTTPSConnection object at 0x000003>: Failed to establish a new connection: [Errno 11001] getaddrinfo failed\")': /simple/pip/",
+  'ERROR: Could not find a version that satisfies the requirement pip (from versions: none)',
+  'ERROR: No matching distribution found for pip',
+].join('\n');
+
+test('summarizeFailure keeps the cause pip buries above its verdict', () => {
+  const out = summarizeFailure(PIP_NETWORK_FAILURE);
+  // The verdict is still there — it is what the tool decided.
+  assert.ok(out.includes('No matching distribution found for pip'), out);
+  // ...and so is the thing that actually went wrong, which the old
+  // last-line-only form dropped every single time.
+  assert.ok(/getaddrinfo failed/.test(out), out);
+});
+
+test('summarizeFailure collapses a retry storm instead of printing it four times', () => {
+  const out = summarizeFailure(PIP_NETWORK_FAILURE);
+  const hits = out.match(/getaddrinfo failed/g) || [];
+  assert.equal(hits.length, 1, out);
+});
+
+test('summarizeFailure still works when the last line IS the whole story', () => {
+  // Most tools are not pip. A single-line failure must not be padded with
+  // invented context.
+  const out = summarizeFailure('AttributeError: module \'engines\' has no attribute \'vosk_obj\'');
+  assert.equal(out, "AttributeError: module 'engines' has no attribute 'vosk_obj'");
+});
+
+test('summarizeFailure says so when a command produced nothing at all', () => {
+  // "no output" is a measurement. An empty string would read as success.
+  assert.equal(summarizeFailure('   \n\n  '), 'no output');
+});
+
+test('the failure log lives inside the folder that undoes the setup', () => {
+  // Otherwise "delete this folder to undo" would leave a file behind, and the
+  // sentence on screen would be false.
+  const p = ruTtsPaths(path.join('C:', 'x', 'web-app'), path.join('C:', 'home'));
+  assert.ok(
+    path.normalize(p.setupLog).startsWith(path.normalize(p.models) + path.sep),
+    `${p.setupLog} is not inside ${p.models}`,
+  );
 });

@@ -34,6 +34,16 @@ export interface RuTtsPaths {
   runtimePython: string;
   /** The folder a person deletes to undo this — and where HF lands. */
   models: string;
+  /**
+   * Full output of the command that failed, written only on failure.
+   *
+   * The on-screen sentence is bounded — three lines, 300 chars each — because
+   * it has to fit under a button. This file is not bounded, so the one case
+   * that keeps happening (a failure on a machine the author cannot reach) has
+   * somewhere to put its evidence. It lives inside `models`, so the folder a
+   * person deletes to undo the setup also takes the log with it.
+   */
+  setupLog: string;
   /** HuggingFace cache, pointed inside `models` by engines.py. */
   hfCache: string;
   /**
@@ -75,6 +85,7 @@ export function ruTtsPaths(webAppDir: string, home: string): RuTtsPaths {
     runtimeDir: path.join(engineDir, 'runtime'),
     runtimePython: path.join(engineDir, 'runtime', 'python.exe'),
     models: norm,
+    setupLog: path.join(norm, 'setup-error.log'),
     hfCache: path.normalize(path.join(models, 'hf')),
     voskDirs: [
       norm,
@@ -248,6 +259,52 @@ export function enableSiteInPth(contents: string): string | null {
 
 export function stageDetail(key: RuTtsStageKey): string {
   return RU_TTS_STAGES.find(s => s.key === key)?.detail ?? key;
+}
+
+/** Lines that carry a cause rather than a verdict. */
+const CAUSE = /\b(errno|refused|timed?\s*out|unreachable|certificate|ssl|tls|proxy|getaddrinfo|resolve|denied|permission|no space|disk|403|404|407|502|503|connection|network)\b/i;
+
+/**
+ * Turn the captured output of a failed command into the sentence a person
+ * reads — the CAUSE plus the verdict, not the verdict alone.
+ *
+ * ⚠ WHY THE LAST LINE IS NOT ENOUGH
+ * Until 2026-12-19 this took `lines[lines.length - 1]`, which is correct for
+ * most tools and structurally wrong for pip. pip always ends with a verdict
+ * that names no reason:
+ *
+ *   WARNING: Retrying (...) after connection broken by 'NewConnectionError(
+ *       ... [Errno 11001] getaddrinfo failed)': /simple/pip/
+ *   ERROR: Could not find a version that satisfies the requirement pip
+ *   ERROR: No matching distribution found for pip
+ *
+ * ふわふわ's 180W reported exactly that last line, four words long, and it is
+ * compatible with: no network, a proxy, a dead DNS, a blocked index, a wrong
+ * Python version. The reason was two lines up and in this process's own buffer
+ * the whole time — captured, then discarded on the way to the screen. A
+ * silent truncation of the one thing the reader needed.
+ *
+ * Retry storms repeat the same cause four times, so identical causes collapse
+ * to one; the full text goes to disk either way (see `setupLog`).
+ */
+export function summarizeFailure(tail: string, maxLines = 3): string {
+  const lines = tail.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) return 'no output';
+  const verdict = lines[lines.length - 1];
+  const causes: string[] = [];
+  const seen = new Set<string>();
+  for (const line of lines.slice(0, -1)) {
+    if (!CAUSE.test(line)) continue;
+    // Retry storms differ only in the countdown; the first 60 chars after the
+    // level prefix are enough to recognise a repeat.
+    const fingerprint = line.replace(/\(Retry\([^)]*\)\)/g, '').slice(0, 80);
+    if (seen.has(fingerprint)) continue;
+    seen.add(fingerprint);
+    causes.push(line.length > 300 ? `${line.slice(0, 300)}…` : line);
+    if (causes.length >= maxLines - 1) break;
+  }
+  const verdictText = verdict.length > 300 ? `${verdict.slice(0, 300)}…` : verdict;
+  return [...causes, verdictText].join(' | ');
 }
 
 /**

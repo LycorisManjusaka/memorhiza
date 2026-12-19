@@ -373,6 +373,7 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.engines.bundled': 'This engine ships with Memorhiza. There is no path to set.',
   'settings.engines.bundled.override': 'A path you set earlier is still here. To use the bundled engine,',
   'settings.engines.bundled.clear': 'remove it',
+  'settings.engines.bundled.cleared': 'Removed. Press Save below to apply it.',
   'settings.rutts.prepare': 'Set up Russian speech',
   'settings.rutts.working': 'Working…',
   'settings.rutts.retry': 'Try again',
@@ -381,6 +382,8 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.rutts.stress': 'stress model',
   'settings.rutts.help': 'This button installs what the engine needs and downloads its models (about 900 MB in total). It takes a few minutes. If it stops, the reason appears here.',
   'settings.rutts.where': 'Everything downloaded goes into this one folder — delete it to undo:',
+  'settings.rutts.log': 'The full text of what went wrong is in this file — sending it as-is is what makes the cause readable:',
+  'settings.rutts.runtime': "The engine's own Python lives here — nothing was installed onto this machine; deleting the folder undoes it:",
   'settings.rutts.nopython': 'This machine has no Python installed, and the engine is a Python service. Install Python, tick "Add python.exe to PATH" in the installer, then press the button again:',
   'settings.engines.refresh.title': 'Re-check which engines are currently running',
   'settings.engines.help':
@@ -2631,6 +2634,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.engines.bundled': 'このエンジンは Memorhiza に同梱されています。場所を指定する必要はありません。',
   'settings.engines.bundled.override': '以前に指定したパスが残っています。同梱のエンジンを使うなら、',
   'settings.engines.bundled.clear': 'この指定を消す',
+  'settings.engines.bundled.cleared': '消しました。下の「変更を保存」を押すと反映されます。',
   'settings.rutts.prepare': 'ロシア語の音声を準備する',
   'settings.rutts.working': '準備中…',
   'settings.rutts.retry': 'もう一度',
@@ -2639,6 +2643,8 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.rutts.stress': 'アクセントのモデル',
   'settings.rutts.help': 'このボタンが、エンジンに必要なものを入れて、モデル（あわせて約900MB）をダウンロードします。数分かかります。途中で失敗したら、理由がここに出ます。',
   'settings.rutts.where': 'ダウンロードされたものは、すべてこのフォルダに入ります（消せば元に戻ります）：',
+  'settings.rutts.log': 'うまくいかなかったときの記録は、全文がこのファイルに入っています（そのまま送ってもらえれば原因がわかります）：',
+  'settings.rutts.runtime': 'このエンジン専用の Python は、ここに入っています（この機械には何も入れていません。フォルダを消せば元どおりです）：',
   'settings.rutts.nopython': 'この機械には Python が入っていません。このエンジンは Python で動くので、先に Python を入れてください。インストールの途中で「Add python.exe to PATH」に必ずチェックを入れて、そのあともう一度このボタンを押してください：',
   'settings.engines.refresh.title': '各エンジンが現在起動しているか再確認します',
   'settings.engines.help':

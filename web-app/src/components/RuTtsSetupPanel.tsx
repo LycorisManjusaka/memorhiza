@@ -135,10 +135,30 @@ export default function RuTtsSetupPanel({ onChanged }: { onChanged?: () => void 
           {t('settings.rutts.help')}
         </p>
       )}
+      {/* Where the full text of a failure is. The sentence above is bounded —
+          it has to fit under a button — and on 2026-12-19 that bound ate the
+          only part that mattered: pip's verdict ("No matching distribution
+          found for pip") names no cause, and the cause was in the retry lines
+          the screen dropped. This path is how a machine the author cannot
+          reach can still hand over the whole thing. */}
+      {data?.paths?.log && (
+        <p className="text-[10px] text-rose-600/80 dark:text-rose-400/80 leading-relaxed">
+          {t('settings.rutts.log')}<br />
+          <span className="font-mono opacity-80">{data.paths.log}</span>
+        </p>
+      )}
       {data?.paths?.models && (
         <p className="text-[10px] text-muted-foreground leading-relaxed">
           {t('settings.rutts.where')}<br />
           <span className="font-mono opacity-80">{data.paths.models}</span>
+        </p>
+      )}
+      {/* Only on a machine that actually fetched one — the answer to "I could
+          not find where the ComfyUI-style Python is". */}
+      {data?.paths?.runtime && (
+        <p className="text-[10px] text-muted-foreground leading-relaxed">
+          {t('settings.rutts.runtime')}<br />
+          <span className="font-mono opacity-80">{data.paths.runtime}</span>
         </p>
       )}
     </div>
