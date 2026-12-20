@@ -3141,6 +3141,10 @@ def _describe_fn_boxes(page):
         nm, ar = _parse_card(best)
         rows.append({"box": i, "name": nm,
                      "argKeys": sorted(ar.keys()) if isinstance(ar, dict) else None,
+                     # How much this box is holding right now. 先輩, 2026-12-17:
+                     # the two values WERE in the DOM at 37557 and 36 chars, and
+                     # that was found by hand after the turn had already died.
+                     "held": _filled_length(b),
                      "head": re.sub(r"\s+", " ", best)[:200]})
     return rows
 
@@ -3313,6 +3317,57 @@ def _fn_send_button(page):
         if _ok(b):
             return b, name
     return None, None
+
+
+def _fill_mismatch(expected, got):
+    """A note for the log when the box does not hold what fill() was given.
+
+    ⚠ MEASURED 2026-12-20: 睡 died three times in a row on the same round —
+    `Bash: 38780 chars / Read: 36 / Read: 36`, byte-identical each time, into
+    the same 0.73 MB conversation — and the screenshot taken two minutes after
+    the third death shows the function-response box EMPTY with its Send button
+    still sitting there. The log said `38780 chars in 1.3s` all three times.
+
+    That number is the length of the string handed to fill(). It was never the
+    length of anything the page holds. Same shape as `--set gemini-4-helium`
+    logging `[ok] model=models/gemini-4-helium` while the page quietly wrote
+    hydrogen: the line is true about what it did and silent about whether it
+    landed, and nobody reads it as silent.
+
+    Returns "" when the lengths agree or when the box could not be read — a
+    check that cannot see is not a check that failed, and a warning that fires
+    on every healthy round is read as noise and then so is the real one.
+    """
+    if got is None or expected == got:
+        return ""
+    return f" ⚠ the box holds {got}"
+
+
+def _fill_suffix(short_fills):
+    """Carry a fill mismatch into the sentence a person actually reads.
+
+    The log line already says it, but 2026-12-20 measured what happens to a
+    true observation printed in the middle of a long log: the wall's own two
+    buttons sat at rows 68 and 69 of 86 and nobody read them. A death sentence
+    is read every time; the body of the log is read when someone goes looking.
+    """
+    if not short_fills:
+        return ""
+    return " — the page did not keep what was typed: " + "; ".join(short_fills)
+
+
+def _filled_length(box):
+    """How many characters the box actually holds, or None if unreadable.
+
+    Reads the length in the page rather than pulling the value across the wire:
+    a 38 KB round-trip per box on a conversation the engine already decided
+    needs 132 s to render is a cost with no answer attached to it.
+    """
+    try:
+        n = box.evaluate("el => (el.value ?? el.textContent ?? '').length")
+        return int(n)
+    except Exception:
+        return None
 
 
 def _wait_fn_send_button(page, seconds=15.0):
@@ -3777,12 +3832,18 @@ def cmd_fnreply(args):
                         f"but {len(results)} result(s) were prepared",
                         page_boxes=seen)
 
+        short_fills = []
         for b, r in zip(usable, results):
             text = str(r.get("text") or "")
             t0 = time.time()
             b.click(timeout=act_limit(args))
             b.fill(text, timeout=max(60000, act_limit(args)))
-            out(f"[fnreply] {r.get('name')}: {len(text)} chars in {time.time() - t0:.1f}s")
+            got = _filled_length(b)
+            note = _fill_mismatch(len(text), got)
+            if note:
+                short_fills.append(f"{r.get('name')}: sent {len(text)}, box holds {got}")
+            out(f"[fnreply] {r.get('name')}: {len(text)} chars "
+                f"in {time.time() - t0:.1f}s{note}")
         # Angular needs a moment before it offers Send (see _fn_send_button).
         btn, waited, how = _wait_fn_send_button(page)
         if btn is None:
@@ -4017,7 +4078,8 @@ def cmd_fnreply(args):
                     pending = len(page_calls)
                     break
                 raise RuntimeError("the page stopped generating 120s ago and the Drive "
-                                   "file still has no answer" + _wall_suffix())
+                                   "file still has no answer" + _wall_suffix()
+                                   + _fill_suffix(short_fills))
             elif time.time() - idle_since > 150 and not started:
                 # `started` is False: the click did not submit anything. The
                 # likely cause is that it was not the submit control (12/18:
@@ -4055,7 +4117,7 @@ def cmd_fnreply(args):
                 _drop_kept(name)
                 return fail("the page never started a turn after the function "
                             f"response was sent (clicked {btn_text!r} via {how})"
-                            + _wall_suffix(),
+                            + _wall_suffix() + _fill_suffix(short_fills),
                             buttons=seen, button_total=n_btn, picture=shot)
         if fresh is None:
             raise RuntimeError(f"timeout after {args.timeout}s")
