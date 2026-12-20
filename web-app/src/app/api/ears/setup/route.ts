@@ -174,6 +174,18 @@ async function runDownload(model: EarModel, cacheDir: string): Promise<void> {
 
   const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
 
+  // ⚠ The engine's own requirements BEFORE the 1,447 MB, not after. A machine
+  // that cannot install faster-whisper cannot run the ear it just spent twenty
+  // minutes downloading for, and the cheap failure has to come first. On a
+  // machine that already has them this costs pip a few seconds and changes
+  // nothing — the same shape as ru_tts's stage, which 180W proved on 12/20.
+  const req = path.join(path.dirname(bundledEarEngine()), 'requirements.txt');
+  if (fs.existsSync(req)) {
+    step('installing what the ear needs (about 183 MB)');
+    const deps = await run(py.cmd, ['-m', 'pip', 'install', '--disable-pip-version-check', '-r', req], env);
+    if (!deps.ok) { fail('installing the ear requirements: ' + deps.tail.slice(-400)); return; }
+  }
+
   step('checking the downloader');
   const have = await run(py.cmd, ['-c', 'import huggingface_hub'], env);
   if (!have.ok) {

@@ -386,6 +386,7 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.rutts.via.venv': 'a venv beside the engine',
   'settings.rutts.via.bundled-engine': 'fetched by Memorhiza (beside the engine)',
   'settings.rutts.via.bundled-shared': 'fetched by Memorhiza (shared by every engine)',
+  'settings.rutts.via.bundled-sibling': 'fetched by Memorhiza for another engine, shared with this one',
   // Speech models for the ears (recognize.exe). Present ones show a check, the
   // missing ones a button.
   'settings.ears.getJa': 'Get the Japanese speech model',
@@ -2673,6 +2674,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.rutts.via.venv': 'エンジンの隣にある venv',
   'settings.rutts.via.bundled-engine': 'Memorhiza が取ってきたもの（エンジンの隣）',
   'settings.rutts.via.bundled-shared': 'Memorhiza が取ってきたもの（全エンジン共通）',
+  'settings.rutts.via.bundled-sibling': 'Memorhiza が別のエンジンのために取ってきたもの（共用）',
   // 耳（recognize.exe）の音声モデル。入っているものは ✓、足りないものはボタン。
   'settings.ears.getJa': '日本語の音声モデルを準備する',
   'settings.ears.getOther': '日本語以外の音声モデルを準備する',

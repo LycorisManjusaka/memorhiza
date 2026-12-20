@@ -136,7 +136,44 @@ export function isStorePythonStub(p: string): boolean {
  * has both a ja and an en string, so adding a candidate without a translation
  * fails loudly instead of showing a reader a raw key.
  */
-export type PythonVia = 'venv' | 'bundled-engine' | 'bundled-shared' | 'path';
+export type PythonVia = 'venv' | 'bundled-engine' | 'bundled-shared' | 'bundled-sibling' | 'path';
+
+/**
+ * The runtimes Memorhiza fetched for OTHER engines under the same tools folder.
+ *
+ * ふわふわ's 180W, 2026-12-21, with both sentences on screen two lines apart:
+ * ru_tts says "the Python running this engine: tools\ru_tts\runtime\python.exe"
+ * and the ears say "no Python installed for this account". Both were true of
+ * the thing each one asked about. Neither was true of the machine.
+ *
+ * The per-engine runtime predates the shared one and only ever belonged to the
+ * engine it sat beside, so an account whose only interpreter arrived that way
+ * has exactly one engine that can see it. Scanned rather than hardcoded: the
+ * next engine must not have to be named here to be found.
+ */
+export function siblingEngineRuntimes(
+  engineDir: string,
+  listDirs: (dir: string) => string[],
+): string[] {
+  const toolsDir = path.dirname(normalizePath(engineDir));
+  const self = path.basename(normalizePath(engineDir)).toLowerCase();
+  let names: string[] = [];
+  try { names = listDirs(toolsDir) || []; } catch { return []; }
+  return names
+    .filter((n) => n && n.toLowerCase() !== self)
+    .sort()
+    .map((n) => path.join(toolsDir, n, 'runtime', 'python.exe'));
+}
+
+function realListDirs(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Which interpreter should run this .py service?
@@ -174,11 +211,23 @@ export function resolvePythonInterpreter(
   pathEnv: string,
   exists: (p: string) => boolean,
   sharedRuntimePython: string = SHARED_RUNTIME_PYTHON,
+  listDirs: (dir: string) => string[] = realListDirs,
 ): { cmd: string; via: string; viaCode: PythonVia } | { error: string; code: 'no-python'; stub: boolean } {
   const dir = path.dirname(normalizePath(scriptPath));
+
+  // ⚠ Every candidate is recorded here as it is tried, and the failure
+  // sentence is BUILT from this list. The old sentence was written by hand and
+  // said "looked for venv\Scripts\python.exe next to it, then python.exe and
+  // py.exe on PATH" — accurate the day it was typed, and still being shown on
+  // 2026-12-21 after two more candidate kinds had been added below it. A reader
+  // debugging by that sentence would never think to look in a runtime folder,
+  // because the sentence said we had not.
+  const tried: string[] = [];
+  const probe = (p: string) => { tried.push(p); return exists(p); };
+
   for (const rel of [['venv', 'Scripts', 'python.exe'], ['.venv', 'Scripts', 'python.exe']]) {
     const p = path.join(dir, ...rel);
-    if (exists(p)) return { cmd: p, via: 'venv beside the script', viaCode: 'venv' };
+    if (probe(p)) return { cmd: p, via: 'venv beside the script', viaCode: 'venv' };
   }
 
   // A Python that Memorhiza fetched for itself, ComfyUI-style: an embeddable
@@ -198,14 +247,28 @@ export function resolvePythonInterpreter(
   // the shared folder, which is the shape ふわふわ asked for on 2026-12-20:
   // one Python for ru_tts, the voice changer and the ears, rather than one per
   // engine. Per-engine first, so a machine that already paid for one keeps it.
+  //
+  // And then the runtimes that belong to the OTHER engines in the tools folder,
+  // because a per-engine runtime is Memorhiza's own property on that machine,
+  // not that engine's private possession. See siblingEngineRuntimes.
   {
     const legacy = path.join(dir, 'runtime', 'python.exe');
-    if (exists(legacy)) {
+    if (probe(legacy)) {
       return { cmd: legacy, via: 'runtime bundled by Memorhiza (beside the engine)', viaCode: 'bundled-engine' };
     }
     const shared = normalizePath(sharedRuntimePython);
-    if (shared && exists(shared)) {
+    if (shared && probe(shared)) {
       return { cmd: shared, via: 'runtime bundled by Memorhiza (shared)', viaCode: 'bundled-shared' };
+    }
+    for (const p of siblingEngineRuntimes(dir, listDirs)) {
+      if (probe(p)) {
+        const owner = path.basename(path.dirname(path.dirname(p)));
+        return {
+          cmd: p,
+          via: `runtime bundled by Memorhiza (beside ${owner})`,
+          viaCode: 'bundled-sibling',
+        };
+      }
     }
   }
 
@@ -233,8 +296,8 @@ export function resolvePythonInterpreter(
     code: 'no-python',
     stub: sawStub,
     error:
-      `no Python found for "${scriptPath}" — looked for venv\\Scripts\\python.exe next to it, ` +
-      `then python.exe and py.exe on PATH` +
+      `no Python found for "${scriptPath}" — tried: ${tried.join('; ')}; ` +
+      `then python.exe and py.exe across ${entries.length} PATH entries` +
       (sawStub
         ? '. The only one on PATH is the Microsoft Store placeholder, which opens the Store and exits'
         : '. There is no Python installed for this account'),

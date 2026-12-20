@@ -146,3 +146,60 @@ test('startService resolves an interpreter instead of delegating the name to cmd
   assert.match(pythonBranch[1], /resolvePythonInterpreter/, 'resolve it here');
   assert.match(pythonBranch[1], /return[\s\S]*ok:\s*false/, 'an unresolvable interpreter must refuse');
 });
+
+// ── A runtime fetched for one engine belongs to the machine ──────────────────
+
+const TOOLS = 'C:\\dev\\memorhiza\\web-app\\tools';
+const EARS = `${TOOLS}\\ears\\ear_engine.py`;
+const RUTTS_RUNTIME = `${TOOLS}\\ru_tts\\runtime\\python.exe`;
+const NO_SHARED = 'C:\\nowhere\\python_runtime\\python.exe';
+
+test('an engine with no Python of its own uses a sibling engine runtime', () => {
+  // ふわふわ's 180W, 2026-12-21. The ru_tts row printed "the Python running
+  // this engine: tools\ru_tts\runtime\python.exe" and the ears row, two lines
+  // below it on the same screen, said "there is no Python installed for this
+  // account". Both sentences were true of the thing each one asked about. The
+  // machine had a Python the whole time.
+  const r = resolvePythonInterpreter(
+    EARS,
+    WINAPPS,
+    p => p === RUTTS_RUNTIME,
+    NO_SHARED,
+    () => ['ru_tts', 'ears', 'voicechanger'],
+  );
+  assert.ok(!('error' in r), 'a runtime on the machine must not be invisible to its neighbour');
+  assert.equal((r as { cmd: string }).cmd, RUTTS_RUNTIME);
+  assert.equal((r as { viaCode: string }).viaCode, 'bundled-sibling');
+});
+
+test('a sibling runtime never outranks the engine own one', () => {
+  const own = `${TOOLS}\\ears\\runtime\\python.exe`;
+  const r = resolvePythonInterpreter(
+    EARS, WINAPPS,
+    p => p === own || p === RUTTS_RUNTIME,
+    NO_SHARED,
+    () => ['ru_tts', 'ears'],
+  );
+  assert.equal((r as { cmd: string }).cmd, own);
+});
+
+test('the failure sentence lists what was actually tried', () => {
+  // The sentence used to be typed by hand. It said "looked for
+  // venv\Scripts\python.exe next to it, then python.exe and py.exe on PATH" —
+  // true when written, and still being shown after two more candidate kinds had
+  // been added below it. A reader debugging from it would never look inside a
+  // runtime folder, because the sentence said we had not.
+  const r = resolvePythonInterpreter(
+    EARS, 'C:\\nothing', () => false, NO_SHARED, () => ['ru_tts', 'ears'],
+  );
+  assert.ok('error' in r);
+  const msg = (r as { error: string }).error;
+  for (const expected of [
+    `${TOOLS}\\ears\\venv\\Scripts\\python.exe`,
+    `${TOOLS}\\ears\\runtime\\python.exe`,
+    NO_SHARED,
+    RUTTS_RUNTIME,
+  ]) {
+    assert.ok(msg.includes(expected), `the sentence must name ${expected}`);
+  }
+});
