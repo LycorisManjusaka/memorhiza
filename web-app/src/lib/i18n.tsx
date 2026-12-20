@@ -189,8 +189,8 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.wakeList.cancel': 'Cancel',
   'settings.wakeList.stopped': 'Stopped. Fixed times, self-booking, letters and stock are all OFF, and any pending booking or waiting wake was removed (messages a person stocked are kept). The list of times is kept, so you can switch it back on in the Behavior tab.',
   'settings.wakeList.stopFailed': 'Some parts could not be stopped:',
-  'settings.cancel': 'Cancel',
-  'settings.saveChanges': 'Save Changes',
+  'settings.close': 'Close',
+  'settings.autoSaved': 'Changes are saved as you make them',
 
   // ── Sign-in page ─────────────────────────────────────────────────────────
   'login.title': 'Sign in to Memorhiza',
@@ -2453,8 +2453,12 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.wakeList.cancel': 'やめる',
   'settings.wakeList.stopped': '止めました。決まった時刻・自分で予約・手紙・ストックはすべて OFF、残っていた予約と待っていた起床も消しました（人がストックしたメッセージは残っています）。時刻のリストは残してあるので、挙動タブで ON に戻せます。',
   'settings.wakeList.stopFailed': '一部を止められませんでした:',
-  'settings.cancel': 'キャンセル',
-  'settings.saveChanges': '変更を保存',
+  // ⚠ 'settings.cancel'（キャンセル）と 'settings.saveChanges'（変更を保存）は
+  //   2026-12-20 に削除した。基本設定は全項目が即時適用になったので、取り消す
+  //   ボタンは守れない約束になり、保存ボタンは「押さなければ効かない項目」と
+  //   「押さなくても効く項目」の区別を画面に出さないまま残していた。
+  'settings.close': '閉じる',
+  'settings.autoSaved': '変更はすぐに保存されます',
 
   // ── Sign-in page ─────────────────────────────────────────────────────────
   'login.title': 'Memorhiza にログイン',

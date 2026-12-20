@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { X, Save, KeyRound, Volume2, SlidersHorizontal, Users, DownloadCloud, Loader2, Server } from 'lucide-react';
+import { X, KeyRound, Volume2, SlidersHorizontal, Users, DownloadCloud, Loader2, Server } from 'lucide-react';
 import VoiceSelector from './VoiceSelector';
 import UserIdentityEditor from './UserIdentityEditor';
 import AdminLoginEditor from './AdminLoginEditor';
@@ -86,8 +86,9 @@ const SIMPLE_PROVIDERS: { id: string; ph: string; help?: boolean; url?: string }
 export default function SettingsModal({ onClose, globalSettings, setGlobalSettings }: any) {
   // The User Identity editor auto-saves every edit to disk itself (debounced,
   // 300 ms after the last change). It also flushes synchronously on unmount,
-  // so closing this modal — by Cancel, by X, by the modal-level "Save Changes"
-  // — never loses an in-flight edit. No trigger ref needed.
+  // so closing this modal never loses an in-flight edit. No trigger ref needed.
+  // Since 2026-12-20 the rest of this modal works the same way, and the Save
+  // and Cancel buttons are gone.
   const [activeTab, setActiveTabState] = React.useState<'keys'|'audio'|'identity'|'other'>('keys');
   const setActiveTab = (tab: 'keys'|'audio'|'identity'|'other') => setActiveTabState(tab);
   const t = useT();
@@ -269,7 +270,7 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
   // Claude Pro/Max subscription billing instead of pay-per-token API billing.
   // Default is 'api-key' so existing setups keep working exactly as before.
   // See the inline help text in the Anthropic section below for setup steps.
-  const [keys, setKeys] = useState<any>({
+  const [keys, setKeysRaw] = useState<any>({
     gemini: '', claude: '', qwen: '', deepseek: '', glm: '', grok: '',
     kimi: '', cohere: '', minimax: '', openai: '', mimo: '', bytedance: '',
     meta: '',
@@ -287,6 +288,29 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
     obsVideoSourceName: '',
   });
   const [loading, setLoading] = useState(true);
+
+  /**
+   * Has a PERSON changed something in this sitting?
+   *
+   * ⚠ THE ONE THING THIS GUARDS, AND WHY IT IS A REF AND NOT STATE
+   * Since 2026-12-20 there is no Save button: every edit writes itself. The
+   * failure mode that buys is severe and silent — if a write can fire from a
+   * state change that was NOT a person's edit, then the load path itself can
+   * trigger one, and a /api/keys fetch that returned `{}` (offline, 500,
+   * mid-restart) would be posted straight back and take every API key in the
+   * house with it. So the trigger is not "the state changed"; it is "a human
+   * typed", recorded here by the setter wrappers below.
+   *
+   * The two loaders deliberately use the Raw setters and so cannot arm it.
+   * The wrappers are the default on purpose: a NEW edit site that forgets the
+   * distinction saves a value that was already correct (harmless), while one
+   * that forgot to arm a flag would silently drop a setting — which is exactly
+   * what ふわふわ asked to be protected from when she chose this:「今まで
+   * 「変更で保存」が必要なもの、静かにただ効かなくなってしまうところは
+   * 一番怖いので」.
+   */
+  const touched = React.useRef(false);
+  const setKeys = React.useCallback((v: any) => { touched.current = true; setKeysRaw(v); }, []);
 
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   // null until measured on the client. Deliberately not computed during render:
@@ -323,13 +347,17 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
   // not in globalSettings, because the auto-start happens on the server — see
   // src/lib/ttsEngines.ts. `engineStatus` is a live up/down probe so you can see
   // at a glance whether an engine is currently running.
-  const [enginePaths, setEnginePaths] = useState<Record<string, string>>({});
+  const [enginePaths, setEnginePathsRaw] = useState<Record<string, string>>({});
+  const setEnginePaths = React.useCallback((v: Record<string, string>) => {
+    touched.current = true;
+    setEnginePathsRaw(v);
+  }, []);
   const [engineStatus, setEngineStatus] = useState<any[]>([]);
   // Engines that ship inside this copy of Memorhiza (today: the Russian
   // vosk-tts + RUAccent service). Read-only and NEVER written into
   // `enginePaths`: it is shown as the placeholder so an empty field keeps
   // meaning "use whatever ships here", instead of baking today's absolute path
-  // into tts_engines.json the first time somebody presses Save.
+  // into tts_engines.json the first time anything in this modal is written.
   const [engineBundled, setEngineBundled] = useState<Record<string, string>>({});
   // Which engine rows had their stale saved path cleared in THIS sitting.
   //
@@ -337,9 +365,13 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
   // Some things in Preferences need that button and some do not, which is
   // unsteady and a little hard to read." She is right: Start/Stop, 状態を再確認
   // and the setup button all act at once, while every field and this clear
-  // button only act on Save, and nothing on screen says which is which. This
-  // does not fix the inconsistency; it stops this one control from looking
-  // like it did nothing.
+  // button only act on Save, and nothing on screen says which is which.
+  //
+  // ⚠ RESOLVED 2026-12-20: she took the other half herself — "delete both the
+  // Save and the Cancel button, make everything immediate" — so the split she
+  // was reading no longer exists. This flag stays: the row still has to say
+  // out loud that the dead path is gone, because an emptied field that falls
+  // back to a placeholder looks like nothing happened either way.
   const [clearedPaths, setClearedPaths] = useState<Record<string, boolean>>({});
   // Account-dependent defaults from the server (the VRChat screenshot folder).
   const machineDefaults = useMachineDefaults();
@@ -376,7 +408,7 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
         // Stored paths are adopted ONLY on the initial load. A status refresh —
         // manual or polled — must never overwrite a path the user has typed but
         // not saved yet. Same trap the Audio Session panel hit with its 2s poll.
-        if (withPaths) setEnginePaths(d.paths || {});
+        if (withPaths) setEnginePathsRaw(d.paths || {});
         // Safe to refresh every time, unlike `paths`: nothing here is editable,
         // so a poll cannot overwrite something half-typed.
         setEngineBundled(d.bundled || {});
@@ -456,13 +488,16 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
 
   useEffect(() => {
     fetch('/api/keys').then(r => r.json()).then(data => {
-      setKeys(data);
+      // Raw: loading is not editing. See `touched` above — this very line is
+      // the one that could otherwise post an empty object over keys.json.
+      setKeysRaw(data);
       setLoading(false);
     });
 
     // Process-level .bat override for the refusal fallback target. Kept separate
     // from /api/keys on purpose: the keys object round-trips through POST on
-    // Save, so an env value folded into it would get persisted to keys.json.
+    // every edit, so an env value folded into it would get persisted to
+    // keys.json — and since 2026-12-20 that write needs no button at all.
     fetch('/api/runtime-flags').then(r => r.json())
       .then(d => setEnvFallbackModel(typeof d?.refusalFallbackModel === 'string' ? d.refusalFallbackModel : undefined))
       .catch(() => {});
@@ -606,29 +641,68 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
     }).catch(() => {}); // best-effort, never block the UI
   };
 
-  const saveKeys = async () => {
-    mirrorDeviceSettings();
-    // Engine paths save alongside the keys so "Save Changes" means one thing.
-    await Promise.all([
+  // Latest values, readable from a callback that must stay identity-stable.
+  //
+  // ⚠ `persist` MUST NOT depend on anything that changes per render. The
+  //   unmount flush below is an effect whose cleanup calls it, so if its
+  //   identity moved, the "cleanup" would run on every render and post the
+  //   keys file dozens of times while someone types. mirrorDeviceSettings is a
+  //   plain function (new identity each render), hence the ref.
+  const keysRef = React.useRef(keys); keysRef.current = keys;
+  const enginePathsRef = React.useRef(enginePaths); enginePathsRef.current = enginePaths;
+  const mirrorRef = React.useRef(mirrorDeviceSettings); mirrorRef.current = mirrorDeviceSettings;
+
+  /**
+   * Write the two things this modal owns on disk. Never closes anything.
+   *
+   * Guarded by `touched`, which is the whole safety of having no Save button;
+   * see the comment on that ref. Returns a promise so the unmount flush can be
+   * started synchronously before React tears the tree down.
+   */
+  const persist = React.useCallback(() => {
+    if (!touched.current) return Promise.resolve();
+    mirrorRef.current();
+    const done = Promise.all([
       fetch('/api/keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(keys)
+        body: JSON.stringify(keysRef.current),
       }),
       fetch('/api/tts/engines', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paths: enginePaths })
+        body: JSON.stringify({ paths: enginePathsRef.current }),
       }),
     ]);
     // Every model picker hides families and providers that have no key
     // (lib/providerAccess.ts); tell them the keys just changed.
     window.dispatchEvent(new Event('nexus:keys-changed'));
-    // The User Identity editor auto-saves (debounced, flushed on unmount). The
-    // modal's "Save Changes" button still closes immediately — fine, because
-    // the editor's own flush-on-unmount runs before React tears the tree down.
-    onClose();
-  };
+    return done;
+  }, []);
+
+  /**
+   * Autosave, 600 ms after the last keystroke.
+   *
+   * ふわふわ, 2026-12-20, deciding this:「基本設定の「変更を保存」と
+   * 「キャンセル」は両方とも削除して、すべての適用を即座に」— because
+   * Start/Stop, 状態を再確認 and the setup button already acted at once while
+   * every text field waited for a button, and nothing on screen said which was
+   * which. She had already met that: she cleared a dead engine path, saw
+   * nothing happen, and only later found the Save button.
+   *
+   * Debounced rather than per-keystroke because an API key is 100-odd
+   * characters and each one would otherwise be a disk write and a
+   * `nexus:keys-changed` broadcast to every open picker.
+   */
+  React.useEffect(() => {
+    if (loading || !touched.current) return;
+    const id = setTimeout(() => { void persist(); }, 600);
+    return () => clearTimeout(id);
+  }, [keys, enginePaths, loading, persist]);
+
+  // Closing is not a decision any more — there is nothing to confirm — but a
+  // keystroke can still be younger than the debounce when the modal goes away.
+  React.useEffect(() => () => { void persist(); }, [persist]);
 
   if (loading) return null;
 
@@ -916,8 +990,7 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
             <p className="text-[10px] text-muted-foreground leading-relaxed">
               <Tx k="settings.keys.linkNote" />
             </p>
-            {/* Last on purpose: it is a route, not a key, and it has buttons
-                that act at once instead of waiting for Save. */}
+            {/* Last on purpose: it is a route, not a key. */}
             <AiStudioSetupPanel />
           </div>
           )}
@@ -1730,12 +1803,15 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
 
         </div>
 
-        <div className="px-6 py-4 border-t border-border bg-secondary/30 flex justify-end gap-3">
+        {/* No Save, no Cancel. Everything on these tabs applies as it is
+            changed, so there is nothing left to confirm and nothing left to
+            take back — and, more to the point, nothing left for a reader to
+            guess about. Keeping Cancel beside an autosaving form would be the
+            worse half: a button that promises to undo and cannot. */}
+        <div className="px-6 py-4 border-t border-border bg-secondary/30 flex items-center justify-between gap-3">
+          <span className="text-xs text-muted-foreground">{t('settings.autoSaved')}</span>
           <button onClick={onClose} className="px-4 py-2 text-sm font-medium rounded-lg hover:bg-muted transition-colors">
-            {t('settings.cancel')}
-          </button>
-          <button onClick={saveKeys} className="px-4 py-2 text-sm font-medium rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity flex items-center gap-2">
-            <Save size={16} /> {t('settings.saveChanges')}
+            {t('settings.close')}
           </button>
         </div>
       </div>
