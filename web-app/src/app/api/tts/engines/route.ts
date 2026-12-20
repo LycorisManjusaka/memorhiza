@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   loadEnginePaths, saveEnginePaths, isEngineUp, ENGINES,
   startEngine, stopEngine, restartEngine, isLocalEngine, engineEndpoint,
-  bundledEnginePaths, effectiveEnginePaths,
+  bundledEnginePaths, effectiveEnginePaths, engineInterpreters,
 } from '@/lib/ttsEngines';
 
 // Stored executable paths for the local TTS engines, a live up/down probe so
@@ -40,7 +40,11 @@ export async function GET() {
       };
     })
   );
-  return NextResponse.json({ paths, bundled, status });
+  // Which Python runs each .py engine. A SEPARATE top-level key for the same
+  // reason `bundled` is one: the window POSTs `paths` back whole, so anything
+  // synthesised into it gets baked into tts_engines.json.
+  const interpreters = engineInterpreters(effective);
+  return NextResponse.json({ paths, bundled, interpreters, status });
 }
 
 export async function POST(req: Request) {

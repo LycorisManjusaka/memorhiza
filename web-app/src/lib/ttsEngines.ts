@@ -6,7 +6,7 @@ import { spawn, execFile } from 'child_process';
 // "who owns this port?" and "which python runs a .py?" for the voicechanger
 // services. Both are the same questions here, and a second answer to either
 // would be a second thing to keep in step.
-import { findPidByPort, resolvePythonInterpreter } from './audioServices';
+import { findPidByPort, resolvePythonInterpreter, type PythonVia } from './audioServices';
 // Safe direction: characterMap imports only voicechangerPaths, so this closes no
 // cycle. (The reverse — putting this logic in audioServices — would, since
 // ttsEngines already imports from there.)
@@ -322,6 +322,44 @@ function resolveLaunch(exePath: string): { cmd: string; args: string[] } | { err
     };
   }
   return { cmd: exePath, args: [] };
+}
+
+/**
+ * Which Python will run each `.py` engine, for a SCREEN to print.
+ *
+ * Same resolver as `resolveLaunch`, so this cannot drift from what actually
+ * launches — the point is to show the answer, not to compute it a second time.
+ *
+ * ⚠ WHY THIS IS HERE AND NOT IN THE SETUP PANEL. On 2026-12-20 the same line
+ * was added to RuTtsSetupPanel, whose comment said "printed on EVERY machine"
+ * — inside a component that returns null the moment the engine is set up and
+ * idle, which is every working machine. ふわふわ, with the engine running on
+ * two of them: "あれ、どこも出てませんけど？". The gate is one screen above
+ * the claim, in the same file, and reading either one alone shows nothing
+ * wrong. So the answer moved to the engine row, beside the green "this engine
+ * is bundled" line, which is already unconditional for a bundled engine and is
+ * already the sentence about WHERE the thing lives.
+ *
+ * Engines with no `.py` (VOICEVOX, COEIROINK, AivisSpeech) are absent rather
+ * than null: there is no interpreter question to answer for an .exe.
+ */
+export function engineInterpreters(
+  effective: Partial<Record<string, string>>,
+  exists: (p: string) => boolean = fs.existsSync,
+  pathEnv: string = process.env.PATH || '',
+): Record<string, { python: string; via: PythonVia }> {
+  const out: Record<string, { python: string; via: PythonVia }> = {};
+  for (const [key, raw] of Object.entries(effective || {})) {
+    const p = normalizeExePath(String(raw || ''));
+    if (!p || path.extname(p).toLowerCase() !== '.py') continue;
+    const r = resolvePythonInterpreter(p, pathEnv, exists);
+    // A failure is NOT reported here. The setup panel already carries that
+    // sentence, with the way out in it; a second copy beside the green line
+    // would say the same thing twice and in fewer words.
+    if ('error' in r) continue;
+    out[key] = { python: r.cmd, via: r.viaCode };
+  }
+  return out;
 }
 
 async function launchAndWait(engine: number, rawPath: string): Promise<EnsureResult> {

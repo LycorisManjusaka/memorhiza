@@ -359,6 +359,9 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
   // meaning "use whatever ships here", instead of baking today's absolute path
   // into tts_engines.json the first time anything in this modal is written.
   const [engineBundled, setEngineBundled] = useState<Record<string, string>>({});
+  // Which Python runs each .py engine — see engineInterpreters() for why this
+  // answer lives on the row and not inside the setup panel.
+  const [engineInterpreters, setEngineInterpreters] = useState<Record<string, { python: string; via: string }>>({});
   // Which engine rows had their stale saved path cleared in THIS sitting.
   //
   // ふわふわ, 2026-12-19: "I had to press 保存 — I did not realise at first.
@@ -412,6 +415,7 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
         // Safe to refresh every time, unlike `paths`: nothing here is editable,
         // so a poll cannot overwrite something half-typed.
         setEngineBundled(d.bundled || {});
+        setEngineInterpreters(d.interpreters || {});
         setEngineStatus(d.status || []);
       })
       .catch(() => {});
@@ -1198,6 +1202,19 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
                     {bundledPath && !(enginePaths[eng.key] || '').trim() && (
                       <p className="text-[10px] text-emerald-600 dark:text-emerald-400 mt-1">
                         {t('settings.engines.bundled')}
+                      </p>
+                    )}
+                    {/* Which Python runs this engine, on EVERY machine that has
+                        one — including the two in this house, where the setup
+                        panel above renders nothing because the engine is ready.
+                        The `via` label is the answer to "where does the shared
+                        runtime folder get created?": it names which of the four
+                        candidates won, and therefore why the others are empty. */}
+                    {engineInterpreters[eng.key] && (
+                      <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">
+                        {t('settings.rutts.interpreter')}<br />
+                        <span className="font-mono opacity-80">{engineInterpreters[eng.key].python}</span>
+                        <span className="opacity-60"> — {t(`settings.rutts.via.${engineInterpreters[eng.key].via}`)}</span>
                       </p>
                     )}
                     {engineMsg[eng.key] && (

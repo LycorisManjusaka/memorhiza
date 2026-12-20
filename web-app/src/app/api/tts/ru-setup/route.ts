@@ -98,15 +98,13 @@ export async function GET() {
       // nowhere on the screen said so, and the only place that path existed was
       // a sentence I had written to her in a report.
       //
-      // Both fields come from the resolver itself rather than being a second
-      // description of it, so this cannot drift away from what actually
-      // launches. `interpreterVia` is a code, not a sentence: the panel says it
-      // in the reader's language, and ふわふわ's 180W met an English-only
-      // explanation as its first and only one on 2026-12-19.
-      ...(() => {
-        const r = resolvePythonInterpreter(paths.serverPy, process.env.PATH || '', fs.existsSync);
-        return 'cmd' in r ? { interpreter: r.cmd, interpreterVia: r.viaCode } : {};
-      })(),
+      // ⚠ THE ANSWER IS NOT SERVED FROM HERE ANY MORE (same day, 2026-12-20).
+      // It was — `interpreter` + `interpreterVia`, read by RuTtsSetupPanel —
+      // and it reached nobody, because that panel renders nothing once the
+      // engine is set up and idle. The fields are gone rather than left unread:
+      // a payload key with no consumer reads, to the next person, as something
+      // somebody depends on. `GET /api/tts/engines` → `interpreters` now
+      // carries it, for every .py engine, onto the engine row.
     },
     message: describeSetup(state, j, bytes),
   });

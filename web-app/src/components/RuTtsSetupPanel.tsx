@@ -161,21 +161,21 @@ export default function RuTtsSetupPanel({ onChanged }: { onChanged?: () => void 
           <span className="font-mono opacity-80">{data.paths.runtime}</span>
         </p>
       )}
-      {/* Which Python runs the engine here, printed on EVERY machine.
-          2026-12-20: the line above is silent on a machine that resolved to a
-          venv or that has not fetched anything, which is both machines in this
-          house — so "where is the bundled Python?" had no answer on screen, and
-          the folder a person went looking for was one I had named in a report
-          rather than one the resolver had chosen. */}
-      {data?.paths?.interpreter && (
-        <p className="text-[10px] text-muted-foreground leading-relaxed">
-          {t('settings.rutts.interpreter')}<br />
-          <span className="font-mono opacity-80">{data.paths.interpreter}</span>
-          {data.paths.interpreterVia && (
-            <span className="opacity-60"> — {t(`settings.rutts.via.${data.paths.interpreterVia}`)}</span>
-          )}
-        </p>
-      )}
+      {/* ⚠ MOVED OUT, 2026-12-20 — the interpreter line used to be here, with
+          this comment on it:
+
+            "Which Python runs the engine here, printed on EVERY machine."
+
+          It was never printed on any working machine. Twelve lines above, this
+          component returns null when the engine is set up and idle, which is
+          exactly the state a person is in when they ask which Python is being
+          used. ふわふわ, with it running on two: "あれ、どこも出てませんけど？"
+          The claim and the gate that voided it were in the same file, one
+          screen apart, and neither looks wrong on its own.
+
+          It now lives on the engine row (SettingsModal, beside the green
+          "bundled" line), which is unconditional for a bundled engine. Not
+          duplicated here: when this panel IS open the row is showing it too. */}
     </div>
   );
 }

@@ -633,22 +633,44 @@ test('the build-tools stage has a name a reader can see', () => {
 // the engine, so the folder is never created on either. But no part of the
 // SCREEN said which Python was in use, and the only place that path existed
 // was a sentence I had written to her. These tests pin the answer onto the
-// panel, in the reader's language.
+// SCREEN, in the reader's language.
+//
+// ⚠ RETRACTED the same day, and the retraction is the lesson. This test first
+// read:
+//
+//   assert.match(panel, /data\.paths\.interpreter\}/);
+//   assert.match(panel, /settings\.rutts\.via\.\$\{data\.paths\.interpreterVia\}/);
+//
+// and passed, while ふわふわ — running the engine on two machines — saw nothing
+// at all. Both assertions were true. RuTtsSetupPanel renders NOTHING once the
+// engine is set up and idle, so the line they pinned was unreachable on exactly
+// the machines that ask the question. The test checked that the markup EXISTS,
+// which is not the property anyone wanted; the property is that a person can
+// READ it. Pinned below on the engine row, which is unconditional for a bundled
+// engine, plus a guard against moving it back behind the gate.
 
-test('the panel reports which Python runs the engine, on every machine', () => {
+test('which Python runs the engine is readable on a machine that is working', () => {
   const route = fs.readFileSync(
-    path.resolve(process.cwd(), 'src', 'app', 'api', 'tts', 'ru-setup', 'route.ts'), 'utf8');
+    path.resolve(process.cwd(), 'src', 'app', 'api', 'tts', 'engines', 'route.ts'), 'utf8');
+  const modal = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'SettingsModal.tsx'), 'utf8');
   const panel = fs.readFileSync(
     path.resolve(process.cwd(), 'src', 'components', 'RuTtsSetupPanel.tsx'), 'utf8');
 
-  // The route must ask the resolver itself, not describe it a second time.
-  assert.match(route, /interpreter: r\.cmd/);
-  // The code, not the English sentence: the panel has to translate it.
-  assert.match(route, /interpreterVia: r\.viaCode/);
-  assert.doesNotMatch(route, /interpreterVia: r\.via\b/);
+  // Served beside `bundled`, never inside `paths` — the window POSTs `paths`
+  // back whole, so a synthesised field there is baked into the stored file.
+  assert.match(route, /interpreters = engineInterpreters\(effective\)/);
+  assert.match(route, /json\(\{ paths, bundled, interpreters, status \}\)/);
 
-  assert.match(panel, /data\.paths\.interpreter\}/);
-  assert.match(panel, /settings\.rutts\.via\.\$\{data\.paths\.interpreterVia\}/);
+  // Rendered by the row, which has no readiness gate of its own.
+  assert.match(modal, /engineInterpreters\[eng\.key\]\.python/);
+  assert.match(modal, /settings\.rutts\.via\.\$\{engineInterpreters\[eng\.key\]\.via\}/);
+
+  // The gate that made the old home unreachable is still there (it is correct
+  // — a control that is green on every install trains people to stop reading
+  // that area), so the answer must NOT drift back behind it.
+  assert.match(panel, /if \(ready && !running && !failed\) return null;/);
+  assert.doesNotMatch(panel, /\{t\('settings\.rutts\.interpreter'\)\}/);
 });
 
 test('every place an interpreter can come from has a translation', () => {
