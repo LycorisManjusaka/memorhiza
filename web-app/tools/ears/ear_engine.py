@@ -104,6 +104,68 @@ def log(msg: str) -> None:
         pass
 
 
+class Folded:
+    """Reports the 1st, 2nd, 4th, 8th... occurrence of a repeating event.
+
+    ⚠ WHY THIS EXISTS. ふわふわ's log of 2026-12-21 is sixteen seconds long and
+    four of its nine lines are the same ConnectionRefusedError, printed between
+    redraws of the level bar: "the display gets dirty". Her complaint is the
+    house rule turned outward — a warning that fires on a NORMAL condition is
+    read as noise, and after that the real one is read as noise too. No listener
+    on the socket is normal: nobody has started voice_service.py yet.
+
+    Folding keeps the first occurrence (which carries the information) and the
+    doublings (which carry "it is STILL happening, and for how long") and drops
+    everything in between. A changed `key` restarts the run, because a DIFFERENT
+    failure is news even in the middle of a folded run of the previous one —
+    otherwise the fold would swallow the one line worth having.
+    """
+
+    def __init__(self) -> None:
+        self.n = 0
+        self.said = 0
+        self.key = ""
+
+    def hit(self, key: str = "") -> int:
+        """Run length if this occurrence should be reported, else 0."""
+        if key != self.key:
+            self.key = key
+            self.n = 0
+            self.said = 0
+        self.n += 1
+        if self.n == 1 or self.n >= self.said * 2:
+            self.said = self.n
+            return self.n
+        return 0
+
+    def reset(self) -> None:
+        self.n = 0
+        self.said = 0
+        self.key = ""
+
+
+def explain_send_failure(exc_name: str, detail: str, url: str, queued: int) -> str:
+    """One console line for a socket that will not open.
+
+    ⚠ The exception's own text is quoted verbatim, never rewritten: on ふわふわ's
+    machine it arrives in Japanese from Windows itself ("[WinError 1225] リモート
+    コンピューターにより…"), and translating output nobody produced would be
+    inventing a sentence. What this engine ADDS is the part Windows cannot know:
+    that transcription keeps running and nothing already heard is being lost.
+    """
+    refused = exc_name in (
+        "ConnectionRefusedError", "ConnectionResetError",
+        "ConnectionAbortedError", "InvalidStatusCode", "InvalidMessage",
+    ) or "refus" in detail.lower() or "1225" in detail
+    if refused:
+        head = (f"not sending yet: nothing is listening on {url} — start "
+                "voice_service.py or voice_changer.py")
+    else:
+        head = f"not sending: {url} failed to open"
+    waiting = f"; {queued} transcribed line(s) waiting" if queued else ""
+    return f"{head}{waiting}. Listening and transcribing continue."
+
+
 # ---------------------------------------------------------------- level meter
 
 class Meter:
@@ -267,6 +329,14 @@ class State:
         self.language = ""
         self.heard = 0               # utterances sent since start
         self.last_text = ""
+        # ⚠ Utterances that were CUT but transcribed to nothing. Reported
+        # separately from `heard` because the two answer different questions:
+        # heard=0, blank=0 means the level never crossed the threshold, while
+        # heard=0, blank=7 means it crossed seven times and whisper returned
+        # nothing each time. Collapsing them loses the only distinction a person
+        # watching a quiet ear actually needs.
+        self.blank = 0
+        self.sending = False         # the websocket to the house is open
         self.started_at = time.time()
 
     def set(self, **kw) -> None:
@@ -284,6 +354,8 @@ class State:
                 "model": self.model,
                 "language": self.language,
                 "heard": self.heard,
+                "blank": self.blank,
+                "sending": self.sending,
                 "last_text": self.last_text,
                 "elapsed": round(time.time() - self.started_at, 1),
                 # The same numbers the console bar draws, so anything that can
@@ -350,14 +422,27 @@ class Sender(threading.Thread):
         import asyncio
         import websockets
 
+        fold = Folded()
+
         async def pump():
             backoff = 1.0
             while True:
                 try:
                     async with websockets.connect(self.url) as ws:
                         self.connected = True
+                        STATE.set(sending=True)
                         backoff = 1.0
-                        log(f"connected to {self.url}")
+                        queued = self.q.qsize()
+                        if fold.n:
+                            # Says how long the gap was and what it cost, since
+                            # the failures in between were folded away.
+                            log(f"connected to {self.url} after {fold.n} "
+                                f"attempt(s)" +
+                                (f"; delivering {queued} waiting line(s)"
+                                 if queued else ""))
+                        else:
+                            log(f"connected to {self.url}")
+                        fold.reset()
                         while True:
                             text = await asyncio.get_event_loop().run_in_executor(
                                 None, self.q.get
@@ -365,9 +450,19 @@ class Sender(threading.Thread):
                             await ws.send(text)
                 except Exception as e:
                     self.connected = False
-                    # Not fatal and not silent: the listener may simply not be
-                    # running yet, which is normal at startup.
-                    log(f"websocket: {type(e).__name__}: {e} — retrying in {backoff:.0f}s")
+                    STATE.set(sending=False)
+                    # Not fatal: the listener may simply not be running yet,
+                    # which is the normal state of a machine where only the ear
+                    # has been started. Folded — see Folded's docstring.
+                    if fold.hit(type(e).__name__):
+                        log(explain_send_failure(
+                            type(e).__name__, str(e), self.url, self.q.qsize()))
+                        if fold.n == 1:
+                            # Verbatim, once per distinct failure: the operating
+                            # system's own wording is the part a reader can look
+                            # up, and it is the only part this engine did not
+                            # write itself.
+                            log(f"  ({type(e).__name__}: {e})")
                     await asyncio.sleep(backoff)
                     backoff = min(backoff * 2, 30.0)
 
@@ -537,6 +632,7 @@ def run(args) -> int:
     # still being written down. listen_in_background keeps a capture thread
     # running and hands finished chunks over a queue.
     audio_q: "queue.Queue" = queue.Queue()
+    blanks = Folded()
 
     def on_audio(_recognizer, audio) -> None:
         audio_q.put(audio)
@@ -582,12 +678,30 @@ def run(args) -> int:
                 continue
 
             if not text:
-                # ⚠ Not an error and not worth a line every few seconds: whisper
-                # returning nothing for silence is the VAD doing its job. The
-                # Russian ear taught the opposite lesson — it hallucinates ON
-                # silence — which is why vad_filter is on above.
+                # ⚠ RETRACTED 2026-12-21, kept verbatim because it was the
+                # defect: "Not an error and not worth a line every few seconds:
+                # whisper returning nothing for silence is the VAD doing its
+                # job." Both halves are still true — it is not an error, and the
+                # VAD is working. What was false is the conclusion, because a
+                # chunk only ARRIVES here if the level crossed the energy
+                # threshold. Silence does not reach this branch; a cut utterance
+                # that transcribed to nothing does. Staying quiet made those two
+                # identical from the window, and ふわふわ's whole question on
+                # 2026-12-21 was which of them she was looking at: "I can't tell
+                # whether any words were recognised".
+                with STATE.lock:
+                    STATE.blank += 1
+                secs = (len(audio.get_raw_data())
+                        / max(1, audio.sample_width) / max(1, audio.sample_rate))
+                run = blanks.hit()
+                if run:
+                    log(f"no words in {secs:.1f}s of audio"
+                        + (f" ({run} in a row)" if run > 1 else "")
+                        + " — the level crossed the threshold but nothing was"
+                          " transcribed")
                 continue
 
+            blanks.reset()
             with STATE.lock:
                 STATE.heard += 1
                 STATE.last_text = text

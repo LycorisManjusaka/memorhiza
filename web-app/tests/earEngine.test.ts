@@ -236,3 +236,75 @@ test('an unsupported compute type degrades instead of killing the ear', () => {
   assert.match(load[0], /using \{dev\}\/\{ct\} instead of/, 'a degraded choice must be announced');
   assert.match(src, /"device_compute": self\.device_compute/, 'and published in the status');
 });
+
+test('an utterance that transcribed to nothing is reported, not swallowed', () => {
+  // ふわふわ, 2026-12-21, after watching the level bar move for sixteen
+  // seconds: "I can't tell whether any words were recognised at all". Her log
+  // had no `heard` line and no error — and until tonight it could not have had
+  // anything else, because a blank transcription hit a bare `continue`.
+  //
+  // The retracted comment on that branch said a blank was "not worth a line" on
+  // the grounds that whisper returns nothing for silence. Both halves were
+  // true; the conclusion was not. A chunk only REACHES that branch if the level
+  // crossed the energy threshold, so silence never gets there — a cut utterance
+  // that transcribed to nothing does. Staying quiet made "nobody spoke" and
+  // "something was heard and could not be written down" identical from the one
+  // window a person has.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+
+  const branch = src.match(/if not text:[\s\S]*?\n                continue/);
+  assert.ok(branch, 'the blank-transcription branch is gone');
+  assert.match(branch[0], /log\(/, 'a blank utterance must say so — silence here is indistinguishable from no speech at all');
+  assert.match(branch[0], /STATE\.blank \+= 1/, 'and must be counted where the status port can see it');
+
+  // ⚠ Counted SEPARATELY from heard. heard=0/blank=0 means the level never
+  // crossed; heard=0/blank=7 means it crossed seven times and nothing came
+  // back. One number cannot carry both answers.
+  assert.match(src, /"blank": self\.blank/, 'blank must ship in the snapshot');
+  assert.match(src, /"heard": self\.heard/, 'alongside heard, not merged into it');
+
+  // And it must fold, or a noisy room prints a line every two seconds and the
+  // display ふわふわ already called dirty gets dirtier.
+  assert.match(branch[0], /blanks\.hit\(\)/, 'blank reports must be folded');
+  assert.match(src, /blanks\.reset\(\)/, 'and the run must reset once words come through');
+});
+
+test('a socket with no listener says it once, not every retry', () => {
+  // ふわふわ's log, 2026-12-21: nine lines in sixteen seconds, four of them the
+  // same ConnectionRefusedError between redraws of the level bar. Nothing was
+  // wrong — she had started the ear alone, with no voice_service.py on 13000 —
+  // so this is a warning firing on a NORMAL condition, which the house already
+  // knows gets read as noise, taking the real warnings with it.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+
+  const handler = src.match(/except Exception as e:\n                    self\.connected = False[\s\S]*?backoff = min/);
+  assert.ok(handler, 'the sender error handler is gone');
+  assert.match(handler[0], /if fold\.hit\(/, 'repeated identical failures must be folded');
+  assert.ok(!/log\(f"websocket: \{type\(e\)\.__name__\}: \{e\} — retrying/.test(src),
+    'the per-retry line is what made the display dirty');
+
+  // ⚠ Keyed on the exception type: a DIFFERENT failure arriving mid-run is the
+  // one line worth having, and an unkeyed fold would swallow exactly that.
+  assert.match(handler[0], /fold\.hit\(type\(e\)\.__name__\)/, 'the fold must restart on a different failure');
+
+  // The sentence must tell a non-technical reader what to DO. "[WinError 1225]"
+  // names the mechanism and not the remedy.
+  assert.match(src, /nothing is listening on \{url\}/, 'the reader must be told what is missing');
+  assert.match(src, /voice_service\.py or voice_changer\.py/, 'and which program supplies it');
+  assert.match(src, /Listening and transcribing continue/, 'and that nothing heard is being lost');
+
+  // ⚠ The OS's own wording is quoted verbatim exactly once, never rewritten:
+  // on her machine it arrives in Japanese from Windows, and translating output
+  // nobody produced invents a sentence.
+  assert.match(handler[0], /if fold\.n == 1:/, 'the verbatim error belongs to the first occurrence only');
+});
+
+test('the fold reports the first, the doublings, and nothing else', () => {
+  // Measured against the engine itself on 2026-12-21: hit() returns
+  // 1, 2, 0, 4, 0, 0, 0, 8, ... and a changed key restarts the run.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const cls = src.match(/class Folded:[\s\S]*?\n    def reset/);
+  assert.ok(cls, 'Folded is gone');
+  assert.match(cls[0], /if key != self\.key:/, 'a different event must not be folded into the previous one');
+  assert.match(cls[0], /self\.n == 1 or self\.n >= self\.said \* 2/, 'the doubling schedule is the whole point: it carries "still happening"');
+});
