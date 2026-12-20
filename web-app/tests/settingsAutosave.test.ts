@@ -62,17 +62,36 @@ test('persist is identity-stable, so the unmount flush fires once', () => {
   assert.match(persist.slice(0, 900), /mirrorRef\.current\(\)/);
 });
 
-test('the Save and Cancel buttons are gone, and so are their strings', () => {
-  assert.doesNotMatch(code, /settings\.saveChanges/);
-  assert.doesNotMatch(code, /settings\.cancel/);
-  // Replaced, not merely deleted: a footer that says nothing leaves the reader
-  // with the same question the buttons used to answer badly.
-  assert.match(code, /settings\.autoSaved/);
-  assert.match(code, /settings\.close/);
+test('the whole footer is gone — buttons, notice and their strings', () => {
+  // ⚠ RETRACTED 2026-12-20. This test used to end with two assertions that
+  //   REQUIRED a footer to survive:
+  //
+  //       // Replaced, not merely deleted: a footer that says nothing leaves
+  //       // the reader with the same question the buttons used to answer badly.
+  //       assert.match(code, /settings\.autoSaved/);
+  //       assert.match(code, /settings\.close/);
+  //
+  //   Both sentences were mine, written hours after taking Save/Cancel out, and
+  //   ふわふわ opened the window and measured them: Close calls the same
+  //   onClose as the X in the title bar (one scroll apart, no other
+  //   difference), and "changes are saved as you make them" states the default
+  //   every other panel here already behaves by. A notice is worth its row only
+  //   where the opposite was true — and the opposite stopped being true the
+  //   moment the Save button left. The guess was about the reader; the reader
+  //   answered.
+  for (const k of ['settings.saveChanges', 'settings.cancel', 'settings.autoSaved', 'settings.close']) {
+    assert.doesNotMatch(code, new RegExp(k.replace('.', '\\.')), `${k} is still rendered`);
+  }
 
+  // The modal must still be closable — by the X, which is the one that stayed.
+  assert.match(code, /onClick=\{onClose\}[\s\S]{0,200}<X size=/);
+
+  // And the dead strings must not linger in i18n, in either language. Matched
+  // with the colon so the retraction comments above the keys — which quote the
+  // key names — do not count as definitions.
   const i18n = fs.readFileSync(path.resolve(process.cwd(), 'src', 'lib', 'i18n.tsx'), 'utf8');
   for (const k of ['settings.close', 'settings.autoSaved']) {
-    const hits = i18n.split(`'${k}'`).length - 1;
-    assert.equal(hits, 2, `${k} must exist in both ja and en (found ${hits})`);
+    const hits = i18n.split(`'${k}':`).length - 1;
+    assert.equal(hits, 0, `${k} is still defined in i18n (found ${hits})`);
   }
 });

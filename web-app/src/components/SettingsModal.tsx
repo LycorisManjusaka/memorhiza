@@ -1803,17 +1803,25 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
 
         </div>
 
-        {/* No Save, no Cancel. Everything on these tabs applies as it is
-            changed, so there is nothing left to confirm and nothing left to
-            take back — and, more to the point, nothing left for a reader to
-            guess about. Keeping Cancel beside an autosaving form would be the
-            worse half: a button that promises to undo and cannot. */}
-        <div className="px-6 py-4 border-t border-border bg-secondary/30 flex items-center justify-between gap-3">
-          <span className="text-xs text-muted-foreground">{t('settings.autoSaved')}</span>
-          <button onClick={onClose} className="px-4 py-2 text-sm font-medium rounded-lg hover:bg-muted transition-colors">
-            {t('settings.close')}
-          </button>
-        </div>
+        {/* No footer at all: no Save, no Cancel, no Close, no notice.
+            Everything on these tabs applies as it is changed, so there is
+            nothing to confirm and nothing to take back.
+
+            ⚠ RETRACTED 2026-12-20, by the person who reads this screen.
+            When the Save/Cancel pair came out, this footer kept a Close button
+            and the line "Changes are saved as you make them", and the reason
+            written here was: "Replaced, not merely deleted: a footer that says
+            nothing leaves the reader with the same question the buttons used to
+            answer badly." ふわふわ opened it and measured both halves against
+            the window they sit in:
+              - Close duplicated the X in the title bar exactly — same onClose,
+                same flush, two controls one scroll apart.
+              - "Changes are saved as you make them" states the default every
+                other panel in this app already behaves by. It is only worth
+                saying where the opposite was true, and the opposite stopped
+                being true when the Save button left.
+            So the sentence above was written for the reader of the PREVIOUS
+            version, and shipped to the reader of this one. */}
       </div>
     </div>
   );

@@ -125,6 +125,19 @@ export function isStorePythonStub(p: string): boolean {
 }
 
 /**
+ * Where a resolved interpreter came from, as a closed set rather than prose.
+ *
+ * `via` beside it stays an English sentence for logs and reports. This code is
+ * what a SCREEN uses: the panel has to say this in the reader's language, and
+ * translating `via` would mean parsing our own prose in a second place and
+ * letting the two drift. Added 2026-12-20 when the panel started printing which
+ * Python runs the engine — tests/ruTtsSetup.test.ts asserts every value here
+ * has both a ja and an en string, so adding a candidate without a translation
+ * fails loudly instead of showing a reader a raw key.
+ */
+export type PythonVia = 'venv' | 'bundled-engine' | 'bundled-shared' | 'path';
+
+/**
  * Which interpreter should run this .py service?
  *
  * Before 2026-12-19 this was the literal string `python`, handed to cmd, which
@@ -160,11 +173,11 @@ export function resolvePythonInterpreter(
   pathEnv: string,
   exists: (p: string) => boolean,
   sharedRuntimePython: string = SHARED_RUNTIME_PYTHON,
-): { cmd: string; via: string } | { error: string; code: 'no-python'; stub: boolean } {
+): { cmd: string; via: string; viaCode: PythonVia } | { error: string; code: 'no-python'; stub: boolean } {
   const dir = path.dirname(normalizePath(scriptPath));
   for (const rel of [['venv', 'Scripts', 'python.exe'], ['.venv', 'Scripts', 'python.exe']]) {
     const p = path.join(dir, ...rel);
-    if (exists(p)) return { cmd: p, via: 'venv beside the script' };
+    if (exists(p)) return { cmd: p, via: 'venv beside the script', viaCode: 'venv' };
   }
 
   // A Python that Memorhiza fetched for itself, ComfyUI-style: an embeddable
@@ -186,9 +199,13 @@ export function resolvePythonInterpreter(
   // engine. Per-engine first, so a machine that already paid for one keeps it.
   {
     const legacy = path.join(dir, 'runtime', 'python.exe');
-    if (exists(legacy)) return { cmd: legacy, via: 'runtime bundled by Memorhiza (beside the engine)' };
+    if (exists(legacy)) {
+      return { cmd: legacy, via: 'runtime bundled by Memorhiza (beside the engine)', viaCode: 'bundled-engine' };
+    }
     const shared = normalizePath(sharedRuntimePython);
-    if (shared && exists(shared)) return { cmd: shared, via: 'runtime bundled by Memorhiza (shared)' };
+    if (shared && exists(shared)) {
+      return { cmd: shared, via: 'runtime bundled by Memorhiza (shared)', viaCode: 'bundled-shared' };
+    }
   }
 
   const entries = String(pathEnv || '').split(path.delimiter).filter(Boolean);
@@ -196,7 +213,7 @@ export function resolvePythonInterpreter(
     for (const entry of entries) {
       const p = path.join(normalizePath(entry), name);
       if (isStorePythonStub(p)) continue;
-      if (exists(p)) return { cmd: p, via: `${name} on PATH` };
+      if (exists(p)) return { cmd: p, via: `${name} on PATH`, viaCode: 'path' };
     }
   }
 

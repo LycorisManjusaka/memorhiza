@@ -87,6 +87,26 @@ export async function GET() {
       engineDir: paths.engineDir,
       runtime: existingRuntime(paths, fs.existsSync)?.dir,
       log: j?.phase === 'failed' && fs.existsSync(paths.setupLog) ? paths.setupLog : undefined,
+      // WHICH Python actually runs this engine, and where it was found.
+      //
+      // ⚠ 2026-12-20. The line above (`runtime`) only appears on a machine that
+      // FETCHED an embeddable Python, so on the two machines in this house it
+      // says nothing: 1000W resolves to a venv, 180W to the runtime it fetched
+      // yesterday beside the engine. ふわふわ went looking for
+      // `local_data/python_runtime` on both, found nothing, and asked whether
+      // it was broken. It was not — the resolver simply stops earlier — but
+      // nowhere on the screen said so, and the only place that path existed was
+      // a sentence I had written to her in a report.
+      //
+      // Both fields come from the resolver itself rather than being a second
+      // description of it, so this cannot drift away from what actually
+      // launches. `interpreterVia` is a code, not a sentence: the panel says it
+      // in the reader's language, and ふわふわ's 180W met an English-only
+      // explanation as its first and only one on 2026-12-19.
+      ...(() => {
+        const r = resolvePythonInterpreter(paths.serverPy, process.env.PATH || '', fs.existsSync);
+        return 'cmd' in r ? { interpreter: r.cmd, interpreterVia: r.viaCode } : {};
+      })(),
     },
     message: describeSetup(state, j, bytes),
   });

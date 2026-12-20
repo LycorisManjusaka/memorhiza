@@ -625,3 +625,51 @@ test('the build-tools stage has a name a reader can see', () => {
   assert.match(stageDetail('buildtools'), /setuptools/);
   assert.notEqual(stageDetail('buildtools'), 'buildtools', 'the key leaked into the UI as its own label');
 });
+
+// ── 2026-12-20: "local_data\python_runtime is empty — is it broken?" ─────────
+// ふわふわ went looking for the shared runtime on both machines after a report
+// of mine named that path, and found nothing on either. Nothing was broken:
+// 1000W resolves to a venv and 180W to the runtime it fetched yesterday beside
+// the engine, so the folder is never created on either. But no part of the
+// SCREEN said which Python was in use, and the only place that path existed
+// was a sentence I had written to her. These tests pin the answer onto the
+// panel, in the reader's language.
+
+test('the panel reports which Python runs the engine, on every machine', () => {
+  const route = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'app', 'api', 'tts', 'ru-setup', 'route.ts'), 'utf8');
+  const panel = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'RuTtsSetupPanel.tsx'), 'utf8');
+
+  // The route must ask the resolver itself, not describe it a second time.
+  assert.match(route, /interpreter: r\.cmd/);
+  // The code, not the English sentence: the panel has to translate it.
+  assert.match(route, /interpreterVia: r\.viaCode/);
+  assert.doesNotMatch(route, /interpreterVia: r\.via\b/);
+
+  assert.match(panel, /data\.paths\.interpreter\}/);
+  assert.match(panel, /settings\.rutts\.via\.\$\{data\.paths\.interpreterVia\}/);
+});
+
+test('every place an interpreter can come from has a translation', () => {
+  // The instrument. `viaCode` crosses from a resolver into a screen, and a
+  // value with no string shows the reader a raw key like
+  // "settings.rutts.via.path". Adding a candidate without translating it must
+  // fail here rather than on someone's machine.
+  const svc = fs.readFileSync(path.resolve(process.cwd(), 'src', 'lib', 'audioServices.ts'), 'utf8');
+  const i18n = fs.readFileSync(path.resolve(process.cwd(), 'src', 'lib', 'i18n.tsx'), 'utf8');
+
+  const codes = [...svc.matchAll(/viaCode: '([a-z-]+)'/g)].map(m => m[1]);
+  assert.ok(codes.length >= 4, `expected every resolver exit to carry a code, found ${codes.length}`);
+
+  for (const c of new Set(codes)) {
+    const hits = i18n.split(`'settings.rutts.via.${c}':`).length - 1;
+    assert.equal(hits, 2, `settings.rutts.via.${c} must exist in both ja and en (found ${hits})`);
+  }
+
+  // And the union must match the declared type, so a code cannot be translated
+  // into existence without the type knowing about it either.
+  const decl = svc.match(/export type PythonVia =([^;]+);/);
+  assert.ok(decl, 'PythonVia is gone — this test is blind');
+  for (const c of new Set(codes)) assert.ok(decl![1].includes(`'${c}'`), `${c} is not in PythonVia`);
+});

@@ -189,8 +189,6 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.wakeList.cancel': 'Cancel',
   'settings.wakeList.stopped': 'Stopped. Fixed times, self-booking, letters and stock are all OFF, and any pending booking or waiting wake was removed (messages a person stocked are kept). The list of times is kept, so you can switch it back on in the Behavior tab.',
   'settings.wakeList.stopFailed': 'Some parts could not be stopped:',
-  'settings.close': 'Close',
-  'settings.autoSaved': 'Changes are saved as you make them',
 
   // ── Sign-in page ─────────────────────────────────────────────────────────
   'login.title': 'Sign in to Memorhiza',
@@ -384,6 +382,11 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.rutts.where': 'Everything downloaded goes into this one folder — delete it to undo:',
   'settings.rutts.log': 'The full text of what went wrong is in this file — sending it as-is is what makes the cause readable:',
   'settings.rutts.runtime': "The engine's own Python lives here — nothing was installed onto this machine; deleting the folder undoes it:",
+  'settings.rutts.interpreter': 'The Python running this engine (chosen automatically):',
+  'settings.rutts.via.venv': 'a venv beside the engine',
+  'settings.rutts.via.bundled-engine': 'fetched by Memorhiza (beside the engine)',
+  'settings.rutts.via.bundled-shared': 'fetched by Memorhiza (shared by every engine)',
+  'settings.rutts.via.path': "this machine's own Python",
   'settings.rutts.nopython': 'This machine has no Python installed, and the engine is a Python service. Install Python, tick "Add python.exe to PATH" in the installer, then press the button again:',
   'settings.engines.refresh.title': 'Re-check which engines are currently running',
   'settings.engines.help':
@@ -2457,8 +2460,11 @@ export const UI_STRINGS_JA: Record<string, string> = {
   //   2026-12-20 に削除した。基本設定は全項目が即時適用になったので、取り消す
   //   ボタンは守れない約束になり、保存ボタンは「押さなければ効かない項目」と
   //   「押さなくても効く項目」の区別を画面に出さないまま残していた。
-  'settings.close': '閉じる',
-  'settings.autoSaved': '変更はすぐに保存されます',
+  // ⚠ 'settings.close'（閉じる）と 'settings.autoSaved'（変更はすぐに保存され
+  //   ます）も同じ日のうちに削除した。前者は題名の横の × と同じ onClose を
+  //   呼ぶだけの重複、後者はこのアプリの他の画面がすべてそう振る舞っている
+  //   既定を言っているだけ。どちらも、保存ボタンが在った版の読み手のために
+  //   書いて、保存ボタンが無い版の読み手に配っていた。
 
   // ── Sign-in page ─────────────────────────────────────────────────────────
   'login.title': 'Memorhiza にログイン',
@@ -2649,6 +2655,15 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.rutts.where': 'ダウンロードされたものは、すべてこのフォルダに入ります（消せば元に戻ります）：',
   'settings.rutts.log': 'うまくいかなかったときの記録は、全文がこのファイルに入っています（そのまま送ってもらえれば原因がわかります）：',
   'settings.rutts.runtime': 'このエンジン専用の Python は、ここに入っています（この機械には何も入れていません。フォルダを消せば元どおりです）：',
+  // ⚠ 2026-12-20。上の行は「Memorhiza が自分で取ってきた Python」が在る機械
+  //   でしか出ない。この家の2台はどちらも出ない（1000W は venv、180W は昨日
+  //   エンジンの隣に取った runtime）ので、「同梱の Python はどこ？」の答えが
+  //   画面に1文字も無かった。下の行は、どの機械でも必ず出る。
+  'settings.rutts.interpreter': 'このエンジンを動かしている Python（場所は自動で決まります）：',
+  'settings.rutts.via.venv': 'エンジンの隣にある venv',
+  'settings.rutts.via.bundled-engine': 'Memorhiza が取ってきたもの（エンジンの隣）',
+  'settings.rutts.via.bundled-shared': 'Memorhiza が取ってきたもの（全エンジン共通）',
+  'settings.rutts.via.path': 'この機械に入っている Python',
   'settings.rutts.nopython': 'この機械には Python が入っていません。このエンジンは Python で動くので、先に Python を入れてください。インストールの途中で「Add python.exe to PATH」に必ずチェックを入れて、そのあともう一度このボタンを押してください：',
   'settings.engines.refresh.title': '各エンジンが現在起動しているか再確認します',
   'settings.engines.help':
