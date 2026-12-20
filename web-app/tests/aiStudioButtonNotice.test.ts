@@ -85,3 +85,41 @@ test('the notice stays readable — a 200-row page does not produce a wall', () 
 test('an empty list still produces nothing', () => {
   assert.equal(describeAiStudioButtons({ buttons: [], total: 0, ja: true }), '');
 });
+
+// ── 2026-12-20 15:42 ──────────────────────────────────────────────────────
+// Second report of the same symptom from the same reader, AFTER the fold
+// above was shipping: "that weird over-long amber notice". The fold was
+// working — 41 of 200 rows, all genuine controls — so the fix was not a
+// tighter threshold. It was that the list had nothing to answer.
+//
+// The list was added 12/18 for a death where the clicked control was UNKNOWN
+// (a page-wide `:has-text('Send')` matched the transcript instead of the
+// button). On that path the rows ARE the evidence. On 12/20 the engine
+// clicked `送信` found via `card role=送信` and said so in the sentence —
+// and still attached 41 rows of a page the reader had no question about.
+//
+// So the engine withholds the list when it can name what it clicked, and
+// says it withheld it. An empty array alone would be indistinguishable from
+// "nothing to report" — the precise confusion that cost 12/17 its answer.
+test('a deliberate fold announces itself and is not silence', () => {
+  const s = describeAiStudioButtons({ buttons: [], total: 200, folded: true, ja: true });
+  assert.notEqual(s, '', 'withholding must not look like having nothing to say');
+  assert.match(s, /200/, 'the reader must learn how many rows exist');
+  assert.match(s, /server\.log/, 'and where they are');
+  assert.ok(s.length < 300, `the fold sentence must stay short, got ${s.length}`);
+});
+
+test('an empty list with no fold flag is still silent', () => {
+  // Unchanged behaviour: absence of buttons on a path that never collected
+  // any must not produce a sentence about buttons.
+  assert.equal(describeAiStudioButtons({ buttons: [], total: 0, folded: false, ja: true }), '');
+  assert.equal(describeAiStudioButtons({ buttons: [], total: 0, ja: false }), '');
+});
+
+test('rows still win over the fold sentence when rows were sent', () => {
+  // `folded` is about an empty list. If the engine sent rows anyway, they are
+  // the answer and the fold wording must not appear.
+  const s = describeAiStudioButtons({ buttons: [SEND], total: 2, folded: true, ja: true });
+  assert.match(s, /送信/);
+  assert.ok(!/省きました/.test(s), 'do not claim to have withheld a list that is right here');
+});

@@ -50,4 +50,38 @@ res["suffix_empty_when_clean"] = A._fill_suffix([]) == ""
 suf = A._fill_suffix(["Bash: sent 38780, box holds 0"])
 res["suffix_carries_the_finding"] = "38780" in suf and "0" in suf
 
+
+# ── 2026-12-20 15:42 ─────────────────────────────────────────────────────
+# The one cheap reading that separates "the click was consumed" from "the
+# click bounced": what the control looks like now. 睡's dead page listed
+# `'送信' aria=None en=False` with the box empty. Must never raise — it runs
+# on a page that has already failed, and a probe that throws here replaces
+# the real error with its own.
+class Btn:
+    def __init__(self, n=1, enabled=True, boom=False):
+        self.n, self.enabled, self.boom = n, enabled, boom
+
+    def count(self):
+        if self.boom:
+            raise RuntimeError("detached")
+        return self.n
+
+    def is_enabled(self):
+        return self.enabled
+
+
+res["state_enabled"] = A._button_state(Btn(enabled=True)) == "enabled"
+res["state_disabled"] = A._button_state(Btn(enabled=False)) == "disabled"
+res["state_gone"] = "gone" in A._button_state(Btn(n=0))
+res["state_none"] = "gone" in A._button_state(None)
+res["state_survives_a_dead_handle"] = A._button_state(Btn(boom=True)) == "unreadable"
+# Four distinct answers: a word that collapsed two of them would be a reading
+# that cannot disagree with itself.
+res["states_are_distinct"] = len({
+    A._button_state(Btn(enabled=True)),
+    A._button_state(Btn(enabled=False)),
+    A._button_state(Btn(n=0)),
+    A._button_state(Btn(boom=True)),
+}) == 4
+
 print(json.dumps(res))

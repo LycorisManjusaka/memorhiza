@@ -76,6 +76,19 @@ test('the fill check runs, and stays quiet on a healthy round', (t) => {
   assert.equal(res.suffix_empty_when_clean, true,
     'unrelated deaths must not grow a tail');
   assert.equal(res.suffix_carries_the_finding, true);
+
+  // _button_state, added 2026-12-20 after the fourth death on this path.
+  // ⚠ Asserted here and not only computed in the fixture: a probe whose
+  // result nobody reads is the convenient zero again.
+  assert.equal(res.state_enabled, true);
+  assert.equal(res.state_disabled, true,
+    'a disabled control is the signal that the click was consumed');
+  assert.equal(res.state_gone, true);
+  assert.equal(res.state_none, true, 'a missing handle must not raise');
+  assert.equal(res.state_survives_a_dead_handle, true,
+    'a probe on an already-failed page must never replace the real error');
+  assert.equal(res.states_are_distinct, true,
+    'four situations, four answers — a word covering two cannot disagree');
 });
 
 test('every fill is verified, and both idle-cap exits carry the finding', () => {
@@ -109,4 +122,50 @@ test('every fill is verified, and both idle-cap exits carry the finding', () => 
     assert.ok(near.includes('_fill_suffix('),
       `the ${name} exit must say whether the page kept what was typed`);
   }
+});
+
+// ── 2026-12-20 15:42, fourth death on this path ───────────────────────────
+// The round died again, and this time nothing in the report could separate
+// the two accidents it might be: the click bounced (box still full, control
+// still enabled) or the click was consumed and the page simply never started
+// (box empty, control disabled). The screenshot showed the second — but a
+// screenshot is read by hand, two minutes late, and only when someone goes
+// looking.
+//
+// Both readings are one cheap query each, on a path that has already waited
+// 120 s and is about to give up. So: ask, and put the answer in the sentence.
+test('the no-turn exit reads the control and the boxes before reporting', () => {
+  const code = codeOnly(engine);
+  const loop = code.slice(code.indexOf('for b, r in zip(usable, results):'));
+  const at = loop.indexOf('never started a turn after the function');
+  assert.ok(at > 0, 'sanity: the no-turn exit still exists');
+  // Range, not distance: from the branch that saves the picture down to the
+  // return. A fixed character window is a ruler that rots the next time a
+  // comment is added — measured three times on 2026-12-20.
+  const branch = loop.lastIndexOf('fnreply_no_turn', at);
+  assert.ok(branch > 0 && branch < at, 'sanity: the branch starts above');
+  const near = loop.slice(branch, at + 600);
+  assert.ok(near.includes('_button_state('),
+    'the no-turn exit must say what the clicked control looks like now');
+  assert.ok(near.includes('_describe_fn_boxes('),
+    'and whether the boxes still hold the text — empty vs full is the fork');
+  assert.ok(near.includes('page_boxes='),
+    'the box reading must travel to the reader, not only to the log');
+});
+
+test('the button list is withheld only when the clicked control is named', () => {
+  const code = codeOnly(engine);
+  const loop = code.slice(code.indexOf('for b, r in zip(usable, results):'));
+  const at = loop.indexOf('never started a turn after the function');
+  const branch = loop.lastIndexOf('fnreply_no_turn', at);
+  const near = loop.slice(branch, at + 600);
+  // The fold is conditional on knowing WHAT was clicked. An unconditional
+  // fold would delete the evidence for the 12/18 death this list exists for.
+  assert.ok(/btn_text|btn_aria/.test(near),
+    'the fold must depend on whether the control could be named');
+  assert.ok(near.includes('buttons_folded='),
+    'and the reader must be told the list was withheld, not absent');
+  // server.log still gets every row: the grep layer is not the read layer.
+  assert.ok(near.includes('_describe_buttons('),
+    'the full list must still be collected for the log');
 });

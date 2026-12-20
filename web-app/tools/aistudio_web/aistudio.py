@@ -3356,6 +3356,26 @@ def _fill_suffix(short_fills):
     return " — the page did not keep what was typed: " + "; ".join(short_fills)
 
 
+def _button_state(btn):
+    """What the clicked control looks like now: enabled / disabled / gone.
+
+    The one cheap reading that separates "the click was consumed" from "the
+    click bounced". 睡, 2026-12-20 15:42: after a dead send the page listed
+    `'送信' aria=None en=False` and `'Run Ctrl keyboard_return' en=False` —
+    both submit controls disabled, the box empty. A control that is still
+    enabled with its text still in the box is a different accident entirely.
+
+    Returns a word, never raises: this runs on a page that has already failed
+    once, and a probe that throws here would replace the real error.
+    """
+    try:
+        if btn is None or not btn.count():
+            return "gone from the page"
+        return "enabled" if btn.is_enabled() else "disabled"
+    except Exception:
+        return "unreadable"
+
+
 def _filled_length(box):
     """How many characters the box actually holds, or None if unreadable.
 
@@ -3713,7 +3733,7 @@ def cmd_fnreply(args):
     ent = (_SERVE or {}).get("pages", {}).get(name)
 
     def fail(why, mismatch=None, page_boxes=None, buttons=None, picture=None,
-             button_total=None, box_markup=None):
+             button_total=None, box_markup=None, buttons_folded=False):
         out(f"[fnreply] {why}")
         # NOT `pageCalls`: that key already carries the widest TEXT around each
         # box (strings, from _page_pending_calls, read after a blank tail).
@@ -3726,6 +3746,12 @@ def cmd_fnreply(args):
                              # How many clickable elements there WERE, so a
                              # truncated list cannot read as the whole page.
                              "pageButtonTotal": button_total,
+                             # Why the list is empty: left out on purpose (the
+                             # clicked control is named in `error`) vs nothing
+                             # to report. Without this the reader cannot tell a
+                             # deliberate fold from a silent truncation — the
+                             # exact confusion that cost 12/17 its answer.
+                             "pageButtonsFolded": bool(buttons_folded),
                              # The live markup around a fillable box. It only
                              # exists while the box is fillable: reloading to
                              # look at it afterwards disables every box and the
@@ -4103,10 +4129,19 @@ def cmd_fnreply(args):
                 # `API キーをリンク`) WERE in that list on 12/20, at rows 68
                 # and 69 of 86 identical-looking rows, and nobody read them.
                 _report_screen_wall(page, "fnreply", shot=shot)
+                # What the boxes hold NOW decides which accident this is, and
+                # it is the one question the button list cannot answer. 睡,
+                # 2026-12-20 15:42: the picture taken two minutes after death
+                # shows the function-response box EMPTY with its Send disabled
+                # — if the click had bounced, the text would still be sitting
+                # there. Empty-and-disabled and full-and-enabled point at
+                # different defects, so ask before reporting.
+                boxes_now = _describe_fn_boxes(page)
+                after = _button_state(btn)
                 seen, n_btn = _describe_buttons(page)
                 cut = "" if len(seen) >= n_btn else f" (showing {len(seen)})"
-                out(f"[fnreply] the click did not submit. {n_btn} clickable "
-                    f"element(s) on the page{cut}:")
+                out(f"[fnreply] the click did not submit; the control is now "
+                    f"{after}. {n_btn} clickable element(s) on the page{cut}:")
                 for row in seen:
                     out(f"[fnreply]   {row['text']!r} aria={row['aria']!r} "
                         f"en={row['enabled']}")
@@ -4115,10 +4150,25 @@ def cmd_fnreply(args):
                 # result file, which is where a person sees them. Take both.
                 _dump_wire(wire["bodies"], "noturn")
                 _drop_kept(name)
+                # ⚠ The button list travels only when it can answer something.
+                # It was added 12/18 for a death where the control that got
+                # clicked was UNKNOWN (a page-wide `:has-text('Send')` matched
+                # the transcript), and there the list is the evidence. Here the
+                # control is named in the sentence itself — and AI Studio puts
+                # role=button on every transcript turn, so on a long
+                # conversation the list is ~200 rows of this house's own past
+                # messages. つよ read one as "a ridiculously long amber notice,
+                # no idea what it says", twice. The log keeps every row; the
+                # notice keeps the rows that could still be the answer.
+                known = bool(btn_text and btn_text != "?") or bool(btn_aria)
                 return fail("the page never started a turn after the function "
-                            f"response was sent (clicked {btn_text!r} via {how})"
+                            f"response was sent (clicked {btn_text!r} via {how};"
+                            f" it is now {after})"
                             + _wall_suffix() + _fill_suffix(short_fills),
-                            buttons=seen, button_total=n_btn, picture=shot)
+                            page_boxes=boxes_now,
+                            buttons=[] if known else seen,
+                            button_total=n_btn, buttons_folded=known,
+                            picture=shot)
         if fresh is None:
             raise RuntimeError(f"timeout after {args.timeout}s")
 

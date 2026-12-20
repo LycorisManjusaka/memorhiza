@@ -124,8 +124,19 @@ export function describeAiStudioButtons(opts: {
   buttons: readonly { text: string; aria: string | null; enabled?: boolean }[];
   total?: number;
   ja: boolean;
+  /** The engine left the list out because the clicked control is named in the
+   *  error sentence. Not the same as "there was nothing to report", and the
+   *  reader cannot tell those apart from an empty array. */
+  folded?: boolean;
 }): string {
-  // Only for the Send that never appeared. 先輩, 2026-12-17: the results went
+  // ⚠ This line read "Only for the Send that never appeared" until 2026-12-20,
+  // and the single call site has always been `if (!back.ok)` — EVERY way a
+  // round can die. The comment declared a narrower reach than the code had,
+  // which is why a list collected for one accident kept arriving attached to
+  // another. The narrowing now lives where it can be checked: the engine
+  // decides whether the rows can still answer anything, and says which.
+  //
+  // 先輩, 2026-12-17: the results went
   // into their boxes and the submit control was never found under the English
   // name the engine asks for, three ways.
   //
@@ -152,11 +163,26 @@ export function describeAiStudioButtons(opts: {
   // A textless row with a SHORT aria is still shown (`Rerun this turn`, 15
   // chars): the time tag alone is 21, so the threshold cannot swallow a real
   // control with a brief label, and a long-labelled one is still counted.
-  const { buttons, total, ja } = opts;
-  if (!buttons.length) return '';
+  // ⚠ And once more, 2026-12-20 15:42. The fold above kept 41 rows of 200 —
+  // true rows, every one a control — and つよ still read the result as "that
+  // weird over-long amber notice". The rows were never the answer: the engine
+  // already names the control it clicked, in the sentence above this one. So
+  // the engine now withholds the list on that path and says so, and the notice
+  // points at the layer that still has all 200.
+  const { buttons, total, ja, folded } = opts;
+  if (!buttons.length) {
+    if (!folded) return '';
+    const n = typeof total === 'number' && total > 0 ? total : 0;
+    return ja
+      ? `\n\n（押したコントロールは上の文で名指ししているので、そのとき画面に出ていた${n ? ` ${n} 個の` : ''}ボタンの一覧は省きました。全文は server.log に在ります）`
+      : `\n\n(The clicked control is named above, so the list of${n ? ` ${n}` : ''} buttons on the page is left out; the full list is in server.log.)`;
+  }
   const ARIA_ONLY_MAX = 40;
   const likely = buttons.filter((b) => b.text || ((b.aria || '').length <= ARIA_ONLY_MAX));
-  const folded = buttons.length - likely.length;
+  // Renamed off `folded` when the engine-side fold arrived: two different
+  // things were about to share one word in one function — a row dropped here
+  // for having no text, and a whole list withheld upstream.
+  const ariaOnly = buttons.length - likely.length;
   const LIMIT = 60;
   const shown = likely.slice(0, LIMIT);
   const rows = shown
@@ -176,10 +202,10 @@ export function describeAiStudioButtons(opts: {
       : 'Buttons on the page at that moment';
   // Never silent: the folded rows are named as a kind and a count, so the
   // sentence cannot be read as "this was the whole page".
-  const tail = folded
+  const tail = ariaOnly
     ? ja
-      ? `（ほかに、会話の過去のターンを指す長い説明文つきのボタンが ${folded} 個。全文は server.log に在ります）`
-      : ` (plus ${folded} with a long label naming a past turn of the conversation; the full list is in server.log)`
+      ? `（ほかに、会話の過去のターンを指す長い説明文つきのボタンが ${ariaOnly} 個。全文は server.log に在ります）`
+      : ` (plus ${ariaOnly} with a long label naming a past turn of the conversation; the full list is in server.log)`
     : '';
   return `\n\n${head}: ${rows}${tail}`;
 }
