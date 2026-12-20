@@ -43,3 +43,9 @@ web-app/tools/ru_tts/server.log
 web-app/tools/ru_tts/runtime/
 web-app/tools/ru_tts/runtime.part/
 web-app/tools/ru_tts/venv/
+
+# The native ear: a venv (394 MB) and, on machines with no Python, an
+# embeddable runtime. Same shape as ru_tts above.
+web-app/tools/ears/venv/
+web-app/tools/ears/runtime/
+web-app/tools/ears/runtime.part/
