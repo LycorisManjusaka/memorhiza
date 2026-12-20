@@ -207,6 +207,30 @@ test('the screen report decides nothing', () => {
     'and must not read a free-form error string');
 });
 
+test('every phrase the instrument looks for was read off a real screenshot', () => {
+  // 睡, 2026-12-20 13:50. The instrument ran on a dead turn, found none of the
+  // first three — correctly, the quota retry had already moved it off Neon and
+  // there was no rate limit — and so said nothing. The picture held a fourth
+  // notice, and the SAME notice is in the 13:28 picture, which Cairn had
+  // already read and described without naming it. Search stopped at the hit it
+  // expected. So the list is pinned here: dropping one costs the next death
+  // its only machine-readable evidence, and the parent-chain lines are the
+  // first chance to measure where a banner lives.
+  const body = engine.slice(engine.indexOf('def _report_screen_wall'));
+  const fn = body.slice(0, body.indexOf('\ndef ', 10));
+  for (const phrase of ['rate limit', 'daily limit for this model',
+    'RESOURCE_EXHAUSTED', 'URL Context tool is required']) {
+    assert.ok(fn.includes(`"${phrase}"`),
+      `${phrase} was measured on a screenshot of a dead turn — keep it`);
+  }
+  // Report-only still holds for the new one: a match must not reach the needle
+  // that changes vessel. (The vessel needle reads chunk.errorMessage; pinned
+  // by the test above. Here: the phrase loop only ever appends to a list.)
+  const loop = fn.slice(fn.indexOf('for phrase in'));
+  assert.ok(!/\breturn (True|False)\b/.test(loop),
+    'the phrase loop must not answer a yes/no question');
+});
+
 test('closing the last conversation tab says the white window is not a crash', () => {
   const body = engine.slice(engine.indexOf('def _drop_kept'));
   const fn = body.slice(0, body.indexOf('\ndef ', 10));

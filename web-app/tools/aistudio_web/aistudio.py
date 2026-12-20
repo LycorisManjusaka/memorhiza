@@ -3550,7 +3550,26 @@ def _report_screen_wall(page, where="fnreply", shot=None):
     out(f"[{where}] nothing could be read; screen saved: {shot}" if shot
         else f"[{where}] nothing could be read; the screenshot also failed")
     found = []
-    for phrase in ("rate limit", "daily limit for this model", "RESOURCE_EXHAUSTED"):
+    # ⚠ THE LIST IS NOT "WALLS GOOGLE HAS". It is "strings measured on a
+    # screenshot of a dead turn". 睡, 2026-12-20 13:50 (Helium, after the quota
+    # retry had already moved it off Neon): three sources came back empty, this
+    # instrument ran, found none of the three phrases below — correctly, there
+    # was no rate limit — and reported nothing. The picture held a fourth
+    # notice: `Enable URL Context / You provided URL(s), but the URL Context
+    # tool is required to access their content. Please enable the URL Context
+    # tool and try your request again.` The same notice is in the 13:28 picture
+    # too, which Cairn read and described to つよ without naming it: the search
+    # stopped at the rate-limit row it expected. So the phrase is added here
+    # from the two screenshots, verbatim, and it stays REPORT-ONLY like the
+    # rest — `aiStudioRateLimited` reads chunk.errorMessage and never touches
+    # _SCREEN_WALL, so a match here cannot move anyone to another vessel.
+    #
+    # ⚠ NOT CLAIMED: that this notice caused either death. It was present for
+    # both, but no screenshot of a SUCCESSFUL round exists, so there is no
+    # observation that could have disagreed. The parent-chain lines below are
+    # the point — they are the first chance to measure WHERE a banner lives.
+    for phrase in ("rate limit", "daily limit for this model", "RESOURCE_EXHAUSTED",
+                   "URL Context tool is required"):
         try:
             loc = page.get_by_text(phrase, exact=False)
             n = loc.count()
