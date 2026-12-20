@@ -204,3 +204,35 @@ test('the ear venv and runtime are ignored by git', () => {
   assert.match(ignore, /web-app\/tools\/ears\/venv\//, 'the ear venv is not ignored (394 MB)');
   assert.match(ignore, /web-app\/tools\/ears\/runtime\//, 'the ear runtime is not ignored');
 });
+
+test('an unsupported compute type degrades instead of killing the ear', () => {
+  // ふわふわ's 180W, 2026-12-21, after a 1,447 MB download finished:
+  //   ValueError: Requested float16 compute type, but the target device or
+  //   backend do not support efficient float16 computation.
+  //   "(ja) 13000" exited with code 4
+  // 式 had named that card in May — a GTX 1060, Pascal, with no modern tensor
+  // path. So the refusal is correct and permanent on that machine, and asking
+  // for float16 can only ever be a PREFERENCE. A single hardcoded compute type
+  // makes it a requirement, and the ear dies after the download rather than
+  // before it.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+
+  const ladder = src.match(/def compute_ladder[\s\S]*?\n    return out/);
+  assert.ok(ladder, 'the ladder is gone — a single compute type is a requirement, not a preference');
+  for (const ct of ['int8_float16', 'int8_float32', 'int8']) {
+    assert.ok(ladder[0].includes(ct), `${ct} must be a fallback — it is what Pascal can actually run`);
+  }
+  assert.ok(/\("cpu", "int8"\)/.test(ladder[0]), 'a machine with no usable GPU must still get ears');
+
+  // And the load must WALK it. A ladder nothing iterates is a comment.
+  const load = src.match(/for dev, ct in compute_ladder\([\s\S]*?model ready/);
+  assert.ok(load, 'the loader must walk the ladder');
+  assert.match(load[0], /continue/, 'a refused combination must be tried past, not raised');
+  assert.match(load[0], /if model is None/, 'exhausting every candidate must still fail loudly');
+
+  // ⚠ And say which one answered. cpu/int8 runs ~20x slower than cuda/float16;
+  // a silent fall-back turns "the ears are slow" into a mystery with no
+  // evidence anywhere on the machine.
+  assert.match(load[0], /using \{dev\}\/\{ct\} instead of/, 'a degraded choice must be announced');
+  assert.match(src, /"device_compute": self\.device_compute/, 'and published in the status');
+});

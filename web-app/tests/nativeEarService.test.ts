@@ -132,3 +132,22 @@ test('the bundled engine path points at a file that is really there', () => {
   assert.ok(!isNativeEar('C:/dev/recognize-main/recognize.exe'), 'recognize.exe is not this');
   assert.ok(isNativeEar('"C:/x/ear_engine.py"'), 'Explorer quotes a pasted path');
 });
+
+test('the native ear row offers a microphone picker', () => {
+  // The gate was path-only, and knew recognize.exe. The native ear shipped on
+  // 2026-12-20 taking `--device-name`, so its row fell through to the line
+  // "no microphone settings here — the device comes from device_settings.json".
+  // Every word of that is true of the voice changer and none of it of the ear,
+  // which with no name given takes the system default. ふわふわ read it on
+  // 2026-12-21 and concluded the feature was unfinished; the plumbing had been
+  // there since the row existed (audioServices passes micName through
+  // earMicArgs), with only the control missing.
+  const src = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'AudioSessionModal.tsx'), 'utf8');
+  const gate = src.match(/function takesMic[\s\S]*?\n}/);
+  assert.ok(gate, 'takesMic is gone — this test is blind');
+  assert.match(gate[0], /ear_engine\\?\.py/, 'the native ear must reach the picker');
+  // The clause that outlives the list: anything taking a device name takes a
+  // mic, whatever it is called.
+  assert.match(gate[0], /--device-name/, 'a flag match covers engines nobody has written yet');
+});

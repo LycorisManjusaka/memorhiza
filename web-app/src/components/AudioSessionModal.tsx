@@ -25,9 +25,22 @@ function joinArgs(args: string[] = []): string {
   return args.map(a => (/\s/.test(a) ? `"${a}"` : a)).join(' ');
 }
 
-/** Only recognize.exe accepts --mic; everything else manages its own devices. */
+/** Does this row take a microphone from us, or choose its own? */
 function takesMic(s: any): boolean {
-  return /recognize(-gui)?\.exe$/i.test(String(s?.path || '')) || (s?.args || []).includes('--mic');
+  // ⚠ Two kinds of clause, and the second kind is the one that lasts. A path
+  // match only knows the programs named here; a FLAG match knows anything that
+  // accepts a device. The native ear shipped on 2026-12-20 taking
+  // `--device-name`, and this gate — path-only at the time — sent its row to
+  // the "no microphone settings here" line, whose text then told ふわふわ the
+  // device comes from device_settings.json. It does not: with no name it takes
+  // the system default. A true sentence about the voice changer, printed under
+  // a row it was never about.
+  const p = String(s?.path || '');
+  const args = s?.args || [];
+  return /recognize(-gui)?\.exe$/i.test(p)
+    || /ear_engine\.py$/i.test(p)
+    || args.includes('--mic')
+    || args.includes('--device-name');
 }
 
 const BLANK = {

@@ -262,6 +262,7 @@ class State:
         self.phase = "starting"      # starting | loading | listening | failed
         self.detail = ""
         self.device = ""
+        self.device_compute = ""
         self.model = ""
         self.language = ""
         self.heard = 0               # utterances sent since start
@@ -279,6 +280,7 @@ class State:
                 "phase": self.phase,
                 "detail": self.detail,
                 "device": self.device,
+                "device_compute": self.device_compute,
                 "model": self.model,
                 "language": self.language,
                 "heard": self.heard,
@@ -374,6 +376,39 @@ class Sender(threading.Thread):
 
 # ---------------------------------------------------------------- device
 
+def compute_ladder(device: str, compute_type: str):
+    """What to try, in order, starting from what was asked for.
+
+    A compute type is not a preference the machine can be told to have. float16
+    needs a GPU whose tensor path supports it efficiently; ctranslate2 refuses
+    rather than degrading, and the refusal arrives as a ValueError at load time
+    with the model already downloaded. So the request is the FIRST candidate,
+    not the only one, and what actually loaded is logged and published in the
+    status so nobody has to guess which one answered.
+
+    GPU candidates come before CPU ones, and within each the cheaper precisions
+    follow the richer: a GPU that cannot do float16 can usually do int8, and
+    int8 on a GPU still beats anything on a CPU.
+
+    ⚠ int8_float32 before plain float32. The machine that found this is a GTX
+    1060 — Pascal, which 式 named in May as physically lacking the modern tensor
+    paths — where float16 is not slow but refused outright. It stands in for
+    every card old enough to be someone's only card: int8 runs there, and takes
+    half the VRAM of float32 on any card at all.
+    """
+    out = []
+    for cand in (
+        (device, compute_type),
+        *((("cuda", ct) for ct in ("int8_float16", "int8_float32", "int8", "float32"))
+          if device in ("cuda", "auto") else ()),
+        ("cpu", "int8"),
+        ("cpu", "float32"),
+    ):
+        if cand not in out:
+            out.append(cand)
+    return out
+
+
 def pick_device(name_fragment: str):
     """Index of the first input device whose name contains `name_fragment`.
 
@@ -440,17 +475,33 @@ def run(args) -> int:
     STATE.set(phase="loading", detail=f"loading {args.model}")
     log(f"loading {args.model} ({args.device}/{args.compute_type}) into {MODELS_DIR}")
     t0 = time.time()
-    try:
-        MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        model = WhisperModel(
-            args.model,
-            device=args.device,
-            compute_type=args.compute_type,
-            download_root=str(MODELS_DIR),
-        )
-    except Exception as e:
-        STATE.set(phase="failed", detail=f"{type(e).__name__}: {e}")
-        log("MODEL FAILED: " + traceback.format_exc())
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    model = None
+    attempts = []
+    for dev, ct in compute_ladder(args.device, args.compute_type):
+        try:
+            model = WhisperModel(
+                args.model, device=dev, compute_type=ct,
+                download_root=str(MODELS_DIR),
+            )
+        except Exception as e:
+            attempts.append(f"{dev}/{ct}: {type(e).__name__}: {e}")
+            log(f"  {dev}/{ct} refused — {type(e).__name__}: {e}")
+            continue
+        if (dev, ct) != (args.device, args.compute_type):
+            # ⚠ Said out loud. cpu/int8 transcribes at roughly real time where
+            # cuda/float16 runs twenty times faster, so a silent fall-back
+            # would turn "the ears are slow" into a mystery. ふわふわ's 180W,
+            # 2026-12-21: float16 on its GPU raised "the target device or
+            # backend do not support efficient float16 computation", which is
+            # a fact about that machine, not about Memorhiza.
+            log(f"  using {dev}/{ct} instead of {args.device}/{args.compute_type}")
+        STATE.set(device_compute=f"{dev}/{ct}")
+        break
+    if model is None:
+        detail = " | ".join(attempts) or "no candidate was tried"
+        STATE.set(phase="failed", detail=detail)
+        log("MODEL FAILED, every combination refused:\n  " + "\n  ".join(attempts))
         return 4
     log(f"model ready in {time.time() - t0:.1f}s")
 
