@@ -420,7 +420,7 @@ import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
-import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons } from '@/lib/aiStudioRoundResults';
+import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons, describeAiStudioWhiteWindow } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
 import { formatAttachDetail } from '@/lib/attachProgress';
 import { geminiFileToolDeclarations, geminiConversationToolDeclarations, geminiAttachmentToolDeclarations, geminiLetterToolDeclarations } from '@/lib/geminiToolDeclarations';
@@ -8714,7 +8714,10 @@ export async function POST(req: Request) {
                       ? `道具の結果を Google AI Studio に戻せませんでした: ${back.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
                       : `Could not hand the tool results back to Google AI Studio: ${back.error || 'no reason given'}. The calls themselves ran, and their results are in this turn's history.`)
                       + describeAiStudioRoundFailure({ boxes: back.pageBoxes || [], results, ja: noticeJa })
-                      + describeAiStudioButtons({ buttons: back.pageButtons || [], total: back.pageButtonTotal, folded: back.pageButtonsFolded, ja: noticeJa }) });
+                      + describeAiStudioButtons({ buttons: back.pageButtons || [], total: back.pageButtonTotal, folded: back.pageButtonsFolded, ja: noticeJa })
+                      // Last: it answers a question the person asks while
+                      // looking AWAY from the notice, at the white window.
+                      + describeAiStudioWhiteWindow({ blank: back.whiteWindow, ja: noticeJa }) });
                     tabKept = false;
                     break;
                   }

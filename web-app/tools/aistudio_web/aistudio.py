@@ -3356,7 +3356,7 @@ def _fill_suffix(short_fills):
     return " — the page did not keep what was typed: " + "; ".join(short_fills)
 
 
-def _button_state(btn):
+def _button_state(btn, seen=None, name=None):
     """What the clicked control looks like now: enabled / disabled / gone.
 
     The one cheap reading that separates "the click was consumed" from "the
@@ -3365,11 +3365,26 @@ def _button_state(btn):
     both submit controls disabled, the box empty. A control that is still
     enabled with its text still in the box is a different accident entirely.
 
+    ⚠ 2026-12-20 15:58 proved the first version had only two answers for a
+    three-answer world. It reported "gone from the page" — and row 52 of the
+    very same notice read `'送信' aria=None en=False`. The handle was scoped to
+    one card (`card role=送信`); the card re-rendered, the handle detached, and
+    the control was sitting there the whole time, disabled. "Gone" and
+    "disabled" point at opposite defects, so the one word was worse than
+    silence. The page-wide rows are already gathered for the same failure, so
+    the cross-check costs no new browser call: pass them in.
+
     Returns a word, never raises: this runs on a page that has already failed
     once, and a probe that throws here would replace the real error.
     """
     try:
         if btn is None or not btn.count():
+            hits = [r for r in (seen or [])
+                    if name and (r.get("text") == name or r.get("aria") == name)]
+            if hits:
+                st = "enabled" if any(h.get("enabled") for h in hits) else "disabled"
+                return (f"detached as a handle, but the page still shows "
+                        f"{len(hits)} {name!r} control(s), {st}")
             return "gone from the page"
         return "enabled" if btn.is_enabled() else "disabled"
     except Exception:
@@ -3694,6 +3709,27 @@ def _wall_suffix():
             + " (page-wide match, location not yet measured; see server.log)")
 
 
+def _white_window_blank():
+    """True when closing the last tab has left the window showing blank.
+
+    `serve` opens one NEW tab per conversation on top of the persistent
+    profile's own first tab, which is bound once in cmd_serve and never
+    navigated. Close the last conversation tab and that blank tab is what the
+    window shows. Measured 2026-12-19: no Crashpad report, and nothing in any
+    failure path reloads or navigates — it is not a crash.
+
+    ⚠ This is the SECOND time this answer is being delivered. On 12-19 it went
+    into server.log with the note "say it where they already look", and on
+    12-20 15:59 つよ asked the identical question again ("ブラウザーが真っ白で
+    残ったの. 一日中、こうやって過ぎちゃうの？"). server.log is where *I*
+    look. The people who hit this read the amber notice. So it rides on the
+    failure itself, and it rides from inside `fail` rather than from the ~20
+    `_drop_kept` call sites — three times today an instrument was wired to one
+    door out of several and the turn came through another.
+    """
+    return bool(_SERVE) and not (_SERVE or {}).get("pages")
+
+
 def cmd_fnreply(args):
     """Hand tool results back to the tab --run --keep left open.
 
@@ -3735,6 +3771,10 @@ def cmd_fnreply(args):
     def fail(why, mismatch=None, page_boxes=None, buttons=None, picture=None,
              button_total=None, box_markup=None, buttons_folded=False):
         out(f"[fnreply] {why}")
+        # Read AFTER the message is logged and after every _drop_kept this
+        # branch performed, so it reflects the window the person is looking at
+        # while they read the notice.
+        blank = _white_window_blank()
         # NOT `pageCalls`: that key already carries the widest TEXT around each
         # box (strings, from _page_pending_calls, read after a blank tail).
         # These are parsed rows. One key holding two shapes is a reader that
@@ -3759,7 +3799,15 @@ def cmd_fnreply(args):
                              # 2026-12-17, each probe describing a page where
                              # the subject was already gone).
                              "boxMarkup": box_markup or "",
+                             # A boolean, not the sentence: the reader of this
+                             # file renders it in the reader's own language.
+                             # Matching on an English phrase would pin the
+                             # spelling, and spelling-pinned checks have failed
+                             # eight times this week.
+                             "whiteWindow": blank,
                              "picture": picture})
+        if blank:
+            out("[fnreply] (the browser window is blank now — last tab closed)")
 
     try:
         with open(args.results, "r", encoding="utf-8") as fh:
@@ -3886,7 +3934,8 @@ def cmd_fnreply(args):
             seen, n_btn = _describe_buttons(page)
             boxes_now = _describe_fn_boxes(page)
             markup = _fn_box_markup(page)
-            cut = "" if len(seen) >= n_btn else f" (showing {len(seen)})"
+            cut = ("" if len(seen) >= n_btn else
+                   f" ({len(seen)} of them named and visible)")
             out(f"[fnreply] no Send after {waited}s. "
                 f"{n_btn} clickable element(s) on the page{cut}:")
             for row in seen:
@@ -4137,9 +4186,20 @@ def cmd_fnreply(args):
                 # there. Empty-and-disabled and full-and-enabled point at
                 # different defects, so ask before reporting.
                 boxes_now = _describe_fn_boxes(page)
-                after = _button_state(btn)
+                # Into the log too, not only into the result file: on 12-20
+                # 15:58 this branch fired, the boxes were read, and the person
+                # diagnosing it from server.log (me) could not see them. A
+                # measurement that reaches exactly one reader is half an
+                # instrument.
+                for b in boxes_now or []:
+                    out(f"[fnreply]   box {b}")
+                # Rows FIRST: _button_state cross-checks a detached handle
+                # against them, and gathering them twice would be two sweeps of
+                # a page that already needed 127 s to render once.
                 seen, n_btn = _describe_buttons(page)
-                cut = "" if len(seen) >= n_btn else f" (showing {len(seen)})"
+                after = _button_state(btn, seen=seen, name=btn_text)
+                cut = ("" if len(seen) >= n_btn else
+                       f" ({len(seen)} of them named and visible)")
                 out(f"[fnreply] the click did not submit; the control is now "
                     f"{after}. {n_btn} clickable element(s) on the page{cut}:")
                 for row in seen:

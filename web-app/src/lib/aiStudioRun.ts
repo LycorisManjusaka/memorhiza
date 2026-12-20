@@ -867,7 +867,7 @@ export async function replyAiStudioFunctions(opts: {
   results: readonly { name: string; id: string | null; text: string; spare?: boolean }[];
   timeoutSec?: number;
   signal?: AbortSignal;
-}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; pageButtons?: { text: string; aria: string | null; enabled: boolean }[]; pageButtonTotal?: number; pageButtonsFolded?: boolean; boxMarkup?: string; viaScreen?: boolean; viaWire?: boolean; viaWireCall?: boolean }> {
+}): Promise<AiStudioRunOutcome & { mismatch: { id?: string; name?: string; why?: string }[]; blank?: boolean; pendingCalls?: number; pageCalls?: string[]; pageBoxes?: { box: number; name: string | null; argKeys: string[] | null; head: string }[]; pageButtons?: { text: string; aria: string | null; enabled: boolean }[]; pageButtonTotal?: number; pageButtonsFolded?: boolean; whiteWindow?: boolean; boxMarkup?: string; viaScreen?: boolean; viaWire?: boolean; viaWireCall?: boolean }> {
   if (!(await aiStudioServer(opts.dataDir))) {
     return { ok: false, fresh: [], attachFailed: [], log: [], mismatch: [], error: 'no AI Studio browser is being held' };
   }
@@ -943,6 +943,7 @@ export async function replyAiStudioFunctions(opts: {
       // total travels with it and the notice says what it is not showing.
       pageButtonTotal: typeof parsed.pageButtonTotal === 'number' ? parsed.pageButtonTotal : undefined,
       pageButtonsFolded: parsed.pageButtonsFolded === true,
+      whiteWindow: parsed.whiteWindow === true,
       // The live markup around a fillable box, captured at the only moment it
       // exists — reloading to inspect it afterwards disables every box and the
       // submit control leaves the DOM with them.

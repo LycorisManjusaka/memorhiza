@@ -120,6 +120,32 @@ export function describeAiStudioRoundFailure(opts: {
     : `\n\nBoxes the page was waiting on: ${left}\nPrepared: ${right}`;
 }
 
+/** Why the AI Studio browser window is blank after a failed round.
+ *
+ *  Not folded into describeAiStudioButtons: that one answers "what was on the
+ *  page", this one answers "why is the window white", and a single key holding
+ *  two shapes is a reader that cannot be written.
+ *
+ *  ⚠ This answer was already found on 2026-12-19 and put in `server.log` with
+ *  the note "say it where they already look". つよ asked the identical
+ *  question again 26 hours later ("ブラウザーが真っ白で残ったの"). server.log
+ *  is where the person diagnosing looks; the person who HITS this reads the
+ *  amber notice. Measured both times: no Crashpad report, and no failure path
+ *  in the engine reloads or navigates — `serve` opens one tab per conversation
+ *  above the profile's own never-navigated first tab, and closing the last one
+ *  leaves that blank tab showing.
+ */
+export function describeAiStudioWhiteWindow(opts: { blank?: boolean; ja: boolean }): string {
+  if (!opts.blank) return '';
+  return opts.ja
+    ? '\n\nブラウザの窓が真っ白になっていますが、クラッシュではありません。'
+      + 'AI Studio のタブは会話ごとに開かれるので、最後の1つが閉じると、'
+      + 'プロファイル自身の空のタブだけが残ります。次のターンで新しく開きます。'
+    : '\n\nThe browser window is blank, but nothing crashed. AI Studio tabs are '
+      + 'opened one per conversation; when the last one closes, what is left on '
+      + "screen is the profile's own empty tab. The next turn opens a new one.";
+}
+
 export function describeAiStudioButtons(opts: {
   buttons: readonly { text: string; aria: string | null; enabled?: boolean }[];
   total?: number;
