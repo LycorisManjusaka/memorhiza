@@ -266,6 +266,50 @@ test('resolvePythonInterpreter finds the bundled runtime when the machine has no
   assert.match((withVenv as { via: string }).via, /venv/);
 });
 
+test('the shared runtime is reachable, and the per-engine one still wins', () => {
+  // ふわふわ, 2026-12-20: "the Python we installed is limited to ru_tts, but
+  // the VoiceChanger and the ears would use the same Python, wouldn't they?"
+  // So a runtime outside any one engine's folder has to be findable from a
+  // script that is nowhere near it — here, the voice changer's.
+  const shared = path.join('C:', 'clone', 'local_data', 'python_runtime', 'python.exe');
+  const faraway = path.join('C:', 'clone', 'web-app', 'tools', 'voicechanger', 'voice_service.py');
+
+  const viaShared = resolvePythonInterpreter(faraway, 'C:\\Windows\\System32', p => p === shared, shared);
+  assert.ok('cmd' in viaShared, 'the shared runtime was not reachable from another engine');
+  assert.equal((viaShared as { cmd: string }).cmd, shared);
+
+  // ⚠ And the older per-engine runtime must still win where it exists. One
+  //   machine has 304 MB inside `tools/ru_tts/runtime` right now; preferring
+  //   the shared folder there would orphan all of it and re-download.
+  const legacy = path.join(PATHS.engineDir, 'runtime', 'python.exe');
+  const both = resolvePythonInterpreter(
+    PATHS.serverPy, 'C:\\Windows\\System32',
+    p => p === legacy || p === shared, shared,
+  );
+  assert.equal((both as { cmd: string }).cmd, legacy);
+});
+
+test('the setup writes only to the shared runtime, but reads both', () => {
+  const p = ruTtsPaths(path.join('C:', 'x', 'web-app'), path.join('C:', 'home'));
+  // Written: outside the repository, so deleting a clone does not cost 355 MB.
+  assert.ok(!p.runtimeFetchDir.includes(`${path.sep}web-app${path.sep}`), p.runtimeFetchDir);
+  assert.ok(p.runtimeFetchDir.includes('python_runtime'), p.runtimeFetchDir);
+  // Read: both, and each one's packages are counted as installed.
+  assert.equal(p.runtimePythons.length, 2);
+  for (const dir of p.runtimeDirs) {
+    assert.ok(
+      p.sitePackages.some(s => s.startsWith(dir + path.sep)),
+      `no site-packages registered for ${dir}`,
+    );
+  }
+  // Either runtime alone satisfies `deps`, so a machine that took the old
+  // route is not sent back to the button.
+  for (const py of p.runtimePythons) {
+    const r = ruTtsReadiness(p, f => f === py, () => [], () => '');
+    assert.equal(r.deps, true, py);
+  }
+});
+
 // ── A saved path that points at nothing loses to the bundled engine ──────────
 test('a stale saved engine path does not beat a working bundled one', () => {
   // ふわふわ's panel on 2026-12-19 still pointed at the laboratory copy that
@@ -391,7 +435,12 @@ test('bytes on disk count the interpreter, not only the models', () => {
     return 1;
   });
   assert.ok(seen.includes(path.normalize(p.venvDir)), seen.join('\n'));
-  assert.ok(seen.includes(path.normalize(p.runtimeDir)), seen.join('\n'));
+  // Every runtime candidate, not one of them: since 2026-12-20 a machine can
+  // hold the old per-engine runtime or the shared one, and whichever it has is
+  // where the first 355 MB of this setup went.
+  for (const d of p.runtimeDirs) {
+    assert.ok(seen.includes(path.normalize(d)), seen.join('\n'));
+  }
   assert.ok(seen.includes(path.normalize(p.hfCache)), seen.join('\n'));
 });
 

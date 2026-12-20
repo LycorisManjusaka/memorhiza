@@ -24,6 +24,17 @@ import { spawn, execFile } from 'child_process';
 const DATA_DIR = path.resolve(process.cwd(), '..', 'local_data');
 const SERVICES_FILE = path.join(DATA_DIR, 'audio_services.json');
 
+/**
+ * The one Python Memorhiza fetches for itself when a machine has none.
+ *
+ * Outside the repository on purpose: a clone can be deleted and re-made
+ * without re-downloading 355 MB, and `local_data` is where everything else
+ * this house fetches already lives. It is excluded from the rclone sync for
+ * the same reason the model folders are.
+ */
+export const SHARED_RUNTIME_DIR = path.join(DATA_DIR, 'python_runtime');
+export const SHARED_RUNTIME_PYTHON = path.join(SHARED_RUNTIME_DIR, 'python.exe');
+
 export type ServiceKind = 'exe' | 'python' | 'bat';
 export type ProbeType = 'tcp' | 'process';
 
@@ -148,6 +159,7 @@ export function resolvePythonInterpreter(
   scriptPath: string,
   pathEnv: string,
   exists: (p: string) => boolean,
+  sharedRuntimePython: string = SHARED_RUNTIME_PYTHON,
 ): { cmd: string; via: string } | { error: string; code: 'no-python'; stub: boolean } {
   const dir = path.dirname(normalizePath(scriptPath));
   for (const rel of [['venv', 'Scripts', 'python.exe'], ['.venv', 'Scripts', 'python.exe']]) {
@@ -166,9 +178,17 @@ export function resolvePythonInterpreter(
   //
   // Ranked below a venv because a venv is something a person made deliberately
   // and above PATH because this one's version is known rather than inherited.
+  //
+  // TWO places, because the first one Memorhiza ever fetched landed beside the
+  // engine and is on a real machine now with 304 MB inside it. New ones go to
+  // the shared folder, which is the shape ふわふわ asked for on 2026-12-20:
+  // one Python for ru_tts, the voice changer and the ears, rather than one per
+  // engine. Per-engine first, so a machine that already paid for one keeps it.
   {
-    const p = path.join(dir, 'runtime', 'python.exe');
-    if (exists(p)) return { cmd: p, via: 'runtime bundled by Memorhiza' };
+    const legacy = path.join(dir, 'runtime', 'python.exe');
+    if (exists(legacy)) return { cmd: legacy, via: 'runtime bundled by Memorhiza (beside the engine)' };
+    const shared = normalizePath(sharedRuntimePython);
+    if (shared && exists(shared)) return { cmd: shared, via: 'runtime bundled by Memorhiza (shared)' };
   }
 
   const entries = String(pathEnv || '').split(path.delimiter).filter(Boolean);

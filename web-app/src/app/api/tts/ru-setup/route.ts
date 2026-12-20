@@ -5,7 +5,7 @@ import { spawn } from 'child_process';
 import os from 'os';
 import {
   ruTtsPaths, ruTtsReadiness, describeSetup, stageDetail, setupBytes,
-  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure, WARM_CODE,
+  RU_TTS_RUNTIME, enableSiteInPth, summarizeFailure, WARM_CODE, existingRuntime,
   type RuTtsJob,
 } from '@/lib/ruTtsSetup';
 import { resolvePythonInterpreter } from '@/lib/audioServices';
@@ -85,7 +85,7 @@ export async function GET() {
     paths: {
       models: paths.models,
       engineDir: paths.engineDir,
-      runtime: fs.existsSync(paths.runtimePython) ? paths.runtimeDir : undefined,
+      runtime: existingRuntime(paths, fs.existsSync)?.dir,
       log: j?.phase === 'failed' && fs.existsSync(paths.setupLog) ? paths.setupLog : undefined,
     },
     message: describeSetup(state, j, bytes),
@@ -239,24 +239,25 @@ async function runSetup(): Promise<void> {
       interpreter = found.cmd;
     } else {
       stage(stageDetail('runtime'));
-      const got = await fetchRuntime(paths.runtimeDir, paths.setupLog);
+      const got = await fetchRuntime(paths.runtimeFetchDir, paths.setupLog);
       // ⚠ The failure text keeps the ORIGINAL no-python sentence as its first
       //   half. The reader's problem is still "this machine has no Python";
       //   the fetch was the way out and it did not work, which is a second
       //   fact, not a replacement for the first.
       if (got) { fail(`${found.error}. Fetching one failed: ${got}`, found.code); return; }
-      interpreter = paths.runtimePython;
+      interpreter = path.join(paths.runtimeFetchDir, 'python.exe');
     }
   }
+  const isRuntime = paths.runtimePythons.includes(interpreter);
 
   // 2. Dependencies. A venv when we are standing on a system Python (so the
   //    machine's own site-packages stay untouched); straight into the
   //    embeddable runtime when that is what we fetched, because it is already
   //    its own isolated tree and a venv built from it would just be a second
   //    copy of one.
-  if (!state.deps || interpreter === paths.runtimePython) {
+  if (!state.deps || isRuntime) {
     let pipPython = interpreter;
-    if (interpreter !== paths.runtimePython) {
+    if (!isRuntime) {
       if (!fs.existsSync(path.join(paths.engineDir, 'venv'))) {
         stage(stageDetail('venv'));
         const r = await run(interpreter, ['-m', 'venv', 'venv'], paths.engineDir);
@@ -293,7 +294,7 @@ async function runSetup(): Promise<void> {
   //    AFTER installing 304 MB of dependencies. ふわふわ found it on two
   //    machines before anything here could.
   stage(stageDetail('models'));
-  const loader = [paths.venvPython, paths.runtimePython].find(p => fs.existsSync(p));
+  const loader = [paths.venvPython, ...paths.runtimePythons].find(p => fs.existsSync(p));
   if (!loader) { fail('the Python environment was created but its python.exe is not where it should be'); return; }
   const warm = await run(loader, ['-c', WARM_CODE], paths.engineDir);
   if (!warm.ok) { fail(`downloading the models: ${recordFailure(paths.setupLog, loader, ['-c', WARM_CODE], warm.tail)}`); return; }

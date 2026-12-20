@@ -30,9 +30,28 @@ export interface RuTtsPaths {
   /** Interpreter the setup creates; resolveLaunch() prefers it automatically. */
   venvDir: string;
   venvPython: string;
-  /** Embeddable Python the setup fetches when the machine has none. */
-  runtimeDir: string;
-  runtimePython: string;
+  /**
+   * Embeddable Pythons the setup may have fetched, in the order they are
+   * preferred. Both are read; only `runtimeFetchDir` is ever written.
+   *
+   * ⚠ WHY TWO, AND WHY THE OLD ONE IS FIRST (2026-12-20)
+   * The first runtime Memorhiza ever fetched landed beside this one engine,
+   * `web-app/tools/ru_tts/runtime`. ふわふわ read that back and said the shape
+   * was wrong: "then the Python we went to the trouble of installing is
+   * limited to ru_tts, but the VoiceChanger and the ears would use the same
+   * Python, wouldn't they?" — which is right, and is why new fetches now land
+   * in `local_data/python_runtime`, outside the repository and shared by every
+   * .py engine.
+   *
+   * The old location stays a candidate, and stays FIRST, because it exists on
+   * a real machine right now with 304 MB of packages inside it. Moving the
+   * lookup without keeping it would orphan that folder and send her button off
+   * to re-fetch everything it already has.
+   */
+  runtimeDirs: string[];
+  runtimePythons: string[];
+  /** Where a NEW runtime is unpacked. Shared, outside the repo. */
+  runtimeFetchDir: string;
   /**
    * Where pip puts packages for each of the two interpreters. Order carries no
    * meaning — both are read and their entries pooled.
@@ -87,19 +106,27 @@ export interface RuTtsPaths {
 export function ruTtsPaths(webAppDir: string, home: string): RuTtsPaths {
   const engineDir = path.join(webAppDir, 'tools', 'ru_tts');
   // local_data sits beside web-app, the same resolution DATA_DIR uses.
-  const models = path.join(webAppDir, '..', 'local_data', 'ru_tts_models');
+  const dataDir = path.join(webAppDir, '..', 'local_data');
+  const models = path.join(dataDir, 'ru_tts_models');
   const norm = path.normalize(models);
+  const legacyRuntime = path.join(engineDir, 'runtime');
+  const sharedRuntime = path.normalize(path.join(dataDir, 'python_runtime'));
   return {
     engineDir,
     serverPy: path.join(engineDir, 'server.py'),
     requirements: path.join(engineDir, 'requirements.txt'),
     venvDir: path.join(engineDir, 'venv'),
     venvPython: path.join(engineDir, 'venv', 'Scripts', 'python.exe'),
-    runtimeDir: path.join(engineDir, 'runtime'),
-    runtimePython: path.join(engineDir, 'runtime', 'python.exe'),
+    runtimeDirs: [legacyRuntime, sharedRuntime],
+    runtimePythons: [
+      path.join(legacyRuntime, 'python.exe'),
+      path.join(sharedRuntime, 'python.exe'),
+    ],
+    runtimeFetchDir: sharedRuntime,
     sitePackages: [
       path.join(engineDir, 'venv', 'Lib', 'site-packages'),
-      path.join(engineDir, 'runtime', 'Lib', 'site-packages'),
+      path.join(legacyRuntime, 'Lib', 'site-packages'),
+      path.join(sharedRuntime, 'Lib', 'site-packages'),
     ],
     models: norm,
     setupLog: path.join(norm, 'setup-error.log'),
@@ -111,6 +138,22 @@ export function ruTtsPaths(webAppDir: string, home: string): RuTtsPaths {
       '/usr/share/vosk',
     ],
   };
+}
+
+/**
+ * The embeddable runtime this machine actually has, or null.
+ *
+ * Separate from `ruTtsPaths` because that function is pure and takes no
+ * `exists` — which is deliberate: the paths are facts about the layout, and
+ * which of them is on disk is a different question, asked where it can be
+ * injected and therefore tested from a machine that has all of them.
+ */
+export function existingRuntime(
+  paths: RuTtsPaths,
+  exists: (p: string) => boolean,
+): { dir: string; python: string } | null {
+  const i = paths.runtimePythons.findIndex(exists);
+  return i < 0 ? null : { dir: paths.runtimeDirs[i], python: paths.runtimePythons[i] };
 }
 
 export type SetupPhase = 'idle' | 'running' | 'done' | 'failed';
@@ -234,7 +277,7 @@ export function ruTtsReadiness(
   // embeddable runtime on one that did not. Checking only the venv would
   // leave a fully-working ComfyUI-style install reported as "missing
   // dependencies" and send the reader to press the button forever.
-  const interpreter = exists(paths.venvPython) || exists(paths.runtimePython);
+  const interpreter = exists(paths.venvPython) || existingRuntime(paths, exists) !== null;
   const entries = paths.sitePackages.flatMap(safeList);
   let missingPkgs: string[] | undefined;
   // ⚠ An empty listing is NOT "nothing installed" — it is "nothing seen". A
@@ -299,7 +342,7 @@ export function setupBytes(
     paths.hfCache,
     state.voskDir ?? paths.voskDirs[0],
     paths.venvDir,
-    paths.runtimeDir,
+    ...paths.runtimeDirs,
   ];
   let total = 0;
   for (const d of dirs) {
