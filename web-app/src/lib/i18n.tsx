@@ -386,13 +386,14 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.rutts.via.venv': 'a venv beside the engine',
   'settings.rutts.via.bundled-engine': 'fetched by Memorhiza (beside the engine)',
   'settings.rutts.via.bundled-shared': 'fetched by Memorhiza (shared by every engine)',
-  // Speech models for the ears (recognize.exe). A button appears only for a
-  // model that is missing.
+  // Speech models for the ears (recognize.exe). Present ones show a check, the
+  // missing ones a button.
   'settings.ears.getJa': 'Get the Japanese speech model',
   'settings.ears.getOther': 'Get the non-Japanese speech model',
   'settings.ears.working': 'Working',
   'settings.ears.failed': 'Failed',
   'settings.ears.missing': 'This model is not here yet. The button downloads it straight into the folder the ears read from.',
+  'settings.ears.swap': 'Both are here. To switch to a different model, delete that model’s folder out of the folder named below and this turns back into a button.',
   'settings.ears.norecognizer': 'The ears (recognize.exe) are not configured yet. Point a service at recognize.exe in the list below first — the models go beside it, so without that path there is nowhere to put them.',
   'settings.ears.where': 'Everything downloaded goes into this folder — delete it to undo:',
   'settings.rutts.via.path': "this machine's own Python",
@@ -2672,12 +2673,13 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.rutts.via.venv': 'エンジンの隣にある venv',
   'settings.rutts.via.bundled-engine': 'Memorhiza が取ってきたもの（エンジンの隣）',
   'settings.rutts.via.bundled-shared': 'Memorhiza が取ってきたもの（全エンジン共通）',
-  // 耳（recognize.exe）の音声モデル。ボタンは、足りないモデルの分だけ出る。
+  // 耳（recognize.exe）の音声モデル。入っているものは ✓、足りないものはボタン。
   'settings.ears.getJa': '日本語の音声モデルを準備する',
   'settings.ears.getOther': '日本語以外の音声モデルを準備する',
   'settings.ears.working': '準備中',
   'settings.ears.failed': '失敗',
   'settings.ears.missing': 'このモデルはまだ入っていません。ボタンを押すと、耳が読む場所にそのままダウンロードします。',
+  'settings.ears.swap': '2つとも入っています。別のモデルに替えるときは、下のフォルダから該当するモデルのフォルダを消してください。ここがボタンに戻ります。',
   'settings.ears.norecognizer': '耳（recognize.exe）がまだ設定されていません。先に下の一覧で recognize.exe の場所を指定してください。モデルはそのフォルダの隣に入るので、場所が決まらないとダウンロード先も決まりません。',
   'settings.ears.where': 'ダウンロードされたものは、このフォルダに入ります（消せば元に戻ります）：',
   'settings.rutts.via.path': 'この機械に入っている Python',

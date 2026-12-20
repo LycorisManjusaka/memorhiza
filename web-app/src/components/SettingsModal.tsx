@@ -1229,9 +1229,13 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
             {/* ── Add further VRChat / audio-routing settings below this line ── */}
 
             {/* The ears' speech models. Not inside the engine list above: that
-                list is TTS engines, and recognize.exe is not one of them. It
-                renders nothing once both models are present, so on a working
-                machine this line costs no screen space. */}
+                list is TTS engines, and recognize.exe is not one of them.
+                ⚠ The second half of this comment used to read "it renders
+                nothing once both models are present, so on a working machine
+                this line costs no screen space" — written as a saving, and it
+                was the defect: on 2026-12-20 ふわふわ could not find buttons
+                she had asked for, on either machine, because both were in that
+                state. It now renders on every configured machine. */}
             <EarsSetupPanel />
 
             <div className="p-3 rounded-lg border border-border bg-muted/30">

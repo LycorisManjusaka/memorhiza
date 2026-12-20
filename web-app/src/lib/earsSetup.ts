@@ -140,6 +140,13 @@ export function earsMb(bytes: number): string {
 }
 
 /**
+ * ⚠ The panel's visibility gate does NOT live here. It is in
+ * `src/lib/earsPanelGate.ts`, with no imports, because this file imports `path`
+ * and the gate is read by a `'use client'` component. The reasoning for both
+ * the split and the gate itself is in that file.
+ */
+
+/**
  * The sentence under the buttons.
  *
  * Codes, not prose, for anything Memorhiza itself asserts — the panel says it

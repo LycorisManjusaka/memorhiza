@@ -6,6 +6,7 @@ import {
   EAR_MODELS, hfCacheFolder, earsCacheDir, earModelPresent, describeEarsSetup,
   type EarModelState,
 } from '@/lib/earsSetup';
+import { earsPanelVisible } from '@/lib/earsPanelGate';
 
 // ── 2026-12-20: the ears' models get a button ────────────────────────────────
 // ふわふわ waited on one of the recognizer's silent first-run downloads and
@@ -129,15 +130,81 @@ test('every string the ears panel shows exists in both languages', () => {
   }
 });
 
-test('the panel stays silent when both models are present', () => {
-  // ⚠ This gate is deliberate AND it has a cost, both recorded on 2026-12-20.
-  // Deliberate: a control that is present and green on every install trains
-  // people to stop reading the area. The cost: a line added inside this
-  // component claiming to print "on EVERY machine" never appeared on either of
-  // ふわふわ's machines, because both were ready and idle. So the gate stays,
-  // and anything that must be readable on a WORKING machine belongs elsewhere.
+// ⚠ RETRACTED the same evening, 2026-12-20. This file used to end with:
+//
+//   test('the panel stays silent when both models are present', ...
+//     assert.match(panel, /code === 'ready'\)\s*return null/,
+//       'removing this gate puts a permanently green control in Preferences');
+//
+// and its comment recorded the cost in full ("a line added inside this
+// component ... never appeared on either of ふわふわ's machines, because both
+// were ready and idle") before pinning the behaviour that caused it. She came
+// back within the hour: "there is no download button at all." Both machines hid
+// it, for two different reasons. The copied TTS gate was the defect; the tests
+// below pin the opposite.
+
+test('a ready machine still shows the model area', () => {
+  // The question a person arrives here holding is "which model am I running,
+  // and can I change it" — which a panel that disappears once everything is
+  // present cannot answer. ふわふわ was deciding exactly that (v1.1 vs
+  // v2.0-faster) on the evening the panel hid itself from her.
+  assert.equal(earsPanelVisible('ready'), true);
+  assert.equal(earsPanelVisible('partial'), true);
+  assert.equal(earsPanelVisible('none'), true);
+  assert.equal(earsPanelVisible('no-recognizer'), true);
+  assert.equal(earsPanelVisible('running'), true);
+  assert.equal(earsPanelVisible('failed'), true);
+
+  // Hidden only while nothing is known yet — before the first fetch answers.
+  assert.equal(earsPanelVisible(null), false);
+  assert.equal(earsPanelVisible(undefined), false);
+  assert.equal(earsPanelVisible(''), false);
+
+  // A state this file has never heard of renders. An unknown state shown is a
+  // question; an unknown state hidden is the defect above, again.
+  assert.equal(earsPanelVisible('some-future-code'), true);
+});
+
+test('the panel asks the tested gate instead of deciding inside JSX', () => {
+  // Not style. A visibility condition written as an `if` in the component can
+  // only be checked by rendering, and nothing in this repo renders it — which
+  // is why the wrong one shipped and survived a full test run.
   const panel = fs.readFileSync(
     path.resolve(process.cwd(), 'src', 'components', 'EarsSetupPanel.tsx'), 'utf8');
-  assert.match(panel, /code === 'ready'\)\s*return null/,
-    'removing this gate puts a permanently green control in Preferences');
+  assert.ok(panel.includes('earsPanelVisible(code)'),
+    'the panel must route its visibility through the gate that has tests');
+
+  // And no second, untested gate beside it. `!data` (nothing fetched yet) is
+  // the one allowed early return; anything else keying off `code` is a hidden
+  // rule. Measured by behaviour, not spelling: this finds `return null` lines
+  // that mention the status at all.
+  const strayGates = [...panel.matchAll(/if\s*\([^)]*\bcode\b[^)]*\)\s*return null/g)]
+    .filter(m => !m[0].includes('earsPanelVisible'));
+  assert.deepEqual(strayGates.map(m => m[0]), [],
+    'a second visibility rule in the component is invisible to every instrument here');
+});
+
+test('the client component does not pull a lib that imports a Node builtin', () => {
+  // ⚠ This is why the gate is its own file. On 2026-12-18 a client bundle
+  // reached `fs` and killed the 3000 build; `tsc` passed and `node --test`
+  // passed, because the tests run on the Node side where it resolves. Adding
+  // `earsPanelVisible` to earsSetup.ts (which imports `path`) would have been
+  // the first client component in this house to do the same thing.
+  const root = path.resolve(process.cwd(), 'src');
+  const panel = fs.readFileSync(path.join(root, 'components', 'EarsSetupPanel.tsx'), 'utf8');
+  assert.match(panel, /^'use client'/, 'this check only means anything for a client component');
+
+  const libs = [...panel.matchAll(/from '@\/lib\/([a-zA-Z0-9_]+)'/g)].map(m => m[1]);
+  assert.ok(libs.includes('earsPanelGate'), 'expected the panel to import the gate');
+
+  for (const lib of libs) {
+    if (lib === 'i18n') continue; // the house-wide client provider, already in every bundle
+    for (const ext of ['.ts', '.tsx']) {
+      const p = path.join(root, 'lib', lib + ext);
+      if (!fs.existsSync(p)) continue;
+      const src = fs.readFileSync(p, 'utf8');
+      assert.doesNotMatch(src, /from '(node:)?(fs|path|child_process|os)'/,
+        `${lib}${ext} imports a Node builtin and is pulled into a client bundle`);
+    }
+  }
 });

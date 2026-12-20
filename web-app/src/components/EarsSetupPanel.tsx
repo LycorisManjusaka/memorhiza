@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { DownloadCloud, Loader2, AlertTriangle } from 'lucide-react';
+import { DownloadCloud, Loader2, AlertTriangle, Check } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { earsPanelVisible } from '@/lib/earsPanelGate';
 
 /**
  * Two buttons for the ears' speech models — one Japanese, one everything else.
@@ -12,14 +13,24 @@ import { useT } from '@/lib/i18n';
  * when the ears will not hear, not behind a screen they would have to be told
  * about.
  *
- * ⚠ IT RENDERS NOTHING WHEN BOTH MODELS ARE THERE AND NOTHING IS RUNNING.
- * Same gate as the TTS panel, for the same measured reason — a control that is
- * present and green on every install trains people to stop reading the area.
- * But note what that cost on 2026-12-20: a line added here claiming to print
- * "on EVERY machine" never appeared on either of ふわふわ's machines, because
- * both were set up and idle. So anything that must be readable on a WORKING
- * machine does not belong in this component; it belongs in the engine row.
- * What belongs here is only what is true when something is missing or running.
+ * ⚠ RETRACTED, 2026-12-20, same evening it was written. The header here said:
+ *
+ *   "IT RENDERS NOTHING WHEN BOTH MODELS ARE THERE AND NOTHING IS RUNNING.
+ *    Same gate as the TTS panel, for the same measured reason ... So anything
+ *    that must be readable on a WORKING machine does not belong in this
+ *    component; it belongs in the engine row."
+ *
+ * The warning was correct and I wrote the buttons underneath it anyway. Both of
+ * ふわふわ's machines hid them, for two different reasons, and she had asked
+ * for these buttons by name:
+ *
+ *   1000W: both models present  → 'ready'          → whole panel gone
+ *   180W : no recognize.exe     → 'no-recognizer'  → buttons gone, prose only
+ *
+ * The gate now lives in `earsPanelVisible` in src/lib/earsPanelGate.ts, where a
+ * test can disagree with it, and it hides this area only while nothing is
+ * known yet — never for being fine. The reasoning is in that file, including
+ * why it is a separate file from earsSetup.ts.
  */
 export default function EarsSetupPanel() {
   const t = useT();
@@ -76,8 +87,8 @@ export default function EarsSetupPanel() {
   const running = code === 'running';
   const models: any[] = Array.isArray(data.models) ? data.models : [];
 
-  // Nothing to say: both models present, nothing running, nothing broken.
-  if (code === 'ready') return null;
+  // The gate is a tested function, not an `if` here — see earsPanelGate.ts.
+  if (!earsPanelVisible(code)) return null;
 
   const sentence = (() => {
     if (running) {
@@ -89,14 +100,32 @@ export default function EarsSetupPanel() {
     }
     if (code === 'failed') return `${t('settings.ears.failed')}: ${status.detail || ''}`;
     if (code === 'no-recognizer') return t('settings.ears.norecognizer');
+    // 'ready' must not fall through to "this model is not here yet" — that
+    // sentence is false the moment both are present, which is exactly the
+    // state the panel used to hide in rather than describe.
+    if (code === 'ready') return t('settings.ears.swap');
     return t('settings.ears.missing');
   })();
 
   return (
     <div className="mt-2 space-y-2">
+      {/* Every model gets a row, present or not. A model that is already here
+          shows as a check with its repo id rather than vanishing: the question
+          a person brings to this area is usually "which one am I running, and
+          can I change it", and a list that only shows gaps cannot answer the
+          first half. Deleting the folder named below turns a check back into a
+          button, which is the whole swap procedure. */}
       {code !== 'no-recognizer' && (
         <div className="flex flex-wrap items-center gap-2">
-          {models.filter((m) => !m.present).map((m) => (
+          {models.map((m) => (m.present ? (
+            <span
+              key={m.key}
+              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs border border-[var(--border)] opacity-70"
+            >
+              <Check size={13} className="text-emerald-500" />
+              <span className="font-mono">{m.repoId}</span>
+            </span>
+          ) : (
             <button
               key={m.key}
               onClick={() => start(m.key)}
@@ -109,7 +138,7 @@ export default function EarsSetupPanel() {
               {m.key === 'ja' ? t('settings.ears.getJa') : t('settings.ears.getOther')}
               <span className="opacity-60">({m.approxMb} MB)</span>
             </button>
-          ))}
+          )))}
         </div>
       )}
 
