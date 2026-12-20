@@ -7,6 +7,7 @@ import UserIdentityEditor from './UserIdentityEditor';
 import AdminLoginEditor from './AdminLoginEditor';
 import AiStudioSetupPanel from './AiStudioSetupPanel';
 import RuTtsSetupPanel from './RuTtsSetupPanel';
+import EarsSetupPanel from './EarsSetupPanel';
 import { useT, Tx } from '@/lib/i18n';
 import { houseHHMM, houseWhen } from '@/lib/houseClock';
 import { useHouseTimeZone } from '@/lib/useHouseClock';
@@ -1226,6 +1227,12 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
             </div>
 
             {/* ── Add further VRChat / audio-routing settings below this line ── */}
+
+            {/* The ears' speech models. Not inside the engine list above: that
+                list is TTS engines, and recognize.exe is not one of them. It
+                renders nothing once both models are present, so on a working
+                machine this line costs no screen space. */}
+            <EarsSetupPanel />
 
             <div className="p-3 rounded-lg border border-border bg-muted/30">
               <label className="flex items-center gap-2 cursor-pointer select-none">

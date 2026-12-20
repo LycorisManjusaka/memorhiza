@@ -1,0 +1,133 @@
+'use client';
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DownloadCloud, Loader2, AlertTriangle } from 'lucide-react';
+import { useT } from '@/lib/i18n';
+
+/**
+ * Two buttons for the ears' speech models — one Japanese, one everything else.
+ *
+ * It sits in the recognizer row of Preferences → VRChat/Audio for the same
+ * reason the TTS one sits in the vosk row: that is where a person already looks
+ * when the ears will not hear, not behind a screen they would have to be told
+ * about.
+ *
+ * ⚠ IT RENDERS NOTHING WHEN BOTH MODELS ARE THERE AND NOTHING IS RUNNING.
+ * Same gate as the TTS panel, for the same measured reason — a control that is
+ * present and green on every install trains people to stop reading the area.
+ * But note what that cost on 2026-12-20: a line added here claiming to print
+ * "on EVERY machine" never appeared on either of ふわふわ's machines, because
+ * both were set up and idle. So anything that must be readable on a WORKING
+ * machine does not belong in this component; it belongs in the engine row.
+ * What belongs here is only what is true when something is missing or running.
+ */
+export default function EarsSetupPanel() {
+  const t = useT();
+  const [data, setData] = useState<any>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const pollRef = useRef<any>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch('/api/ears/setup');
+      const d = await r.json();
+      setData(d);
+      return d?.job?.phase === 'running';
+    } catch {
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [load]);
+
+  const poll = useCallback(() => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    pollRef.current = setInterval(async () => {
+      const stillRunning = await load();
+      if (!stillRunning && pollRef.current) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    }, 2000);
+  }, [load]);
+
+  const start = useCallback(async (key: string) => {
+    setBusy(key);
+    try {
+      await fetch('/api/ears/setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: key }),
+      });
+      await load();
+      poll();
+    } finally {
+      setBusy(null);
+    }
+  }, [load, poll]);
+
+  if (!data) return null;
+
+  const status = data.status || {};
+  const code = status.code as string;
+  const running = code === 'running';
+  const models: any[] = Array.isArray(data.models) ? data.models : [];
+
+  // Nothing to say: both models present, nothing running, nothing broken.
+  if (code === 'ready') return null;
+
+  const sentence = (() => {
+    if (running) {
+      const mb = status.bytes ? ` · ${(status.bytes / (1024 * 1024)).toFixed(1)} MB` : '';
+      // The detail comes from the downloader verbatim — pip's and HuggingFace's
+      // words are theirs, and translating output nobody produced would invent
+      // a sentence. Only the frame around it is in the reader's language.
+      return `${t('settings.ears.working')} (${status.elapsed ?? 0}s): ${status.detail || ''}${mb}`;
+    }
+    if (code === 'failed') return `${t('settings.ears.failed')}: ${status.detail || ''}`;
+    if (code === 'no-recognizer') return t('settings.ears.norecognizer');
+    return t('settings.ears.missing');
+  })();
+
+  return (
+    <div className="mt-2 space-y-2">
+      {code !== 'no-recognizer' && (
+        <div className="flex flex-wrap items-center gap-2">
+          {models.filter((m) => !m.present).map((m) => (
+            <button
+              key={m.key}
+              onClick={() => start(m.key)}
+              disabled={!!busy || running}
+              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs border border-[var(--border)] hover:bg-[var(--hover)] disabled:opacity-50"
+            >
+              {running && data?.job?.model === m.key
+                ? <Loader2 size={13} className="animate-spin" />
+                : <DownloadCloud size={13} />}
+              {m.key === 'ja' ? t('settings.ears.getJa') : t('settings.ears.getOther')}
+              <span className="opacity-60">({m.approxMb} MB)</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-start gap-1.5 text-[11px] opacity-80">
+        {code === 'failed' && <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber-500" />}
+        <span className="break-all">{sentence}</span>
+      </div>
+
+      {/* Where the bytes land, so a person can delete them. Printed whenever
+          this panel is visible at all: ふわふわ asked for it directly ("could
+          you tell me the download location? so I can delete it by hand"), and
+          a path that only exists in a report disappears when the report is
+          read. */}
+      {data.cacheDir && (
+        <div className="text-[11px] opacity-60 break-all">
+          {t('settings.ears.where')} <code>{data.cacheDir}</code>
+        </div>
+      )}
+    </div>
+  );
+}
