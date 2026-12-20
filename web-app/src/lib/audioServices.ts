@@ -4,6 +4,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { spawn, execFile } from 'child_process';
+import { EAR_ENGINE_REL, earMicArgs, isNativeEar, parseEarDevices } from './nativeEar';
 
 // Start/stop/monitor the local helper processes that make up an "audio session"
 // — the voice changer or logger, the ear logger, and the speech-recognition
@@ -510,6 +511,46 @@ export function looksLikeRecognizer(p: string): boolean {
 }
 
 /**
+ * The native ear engine shipped inside this clone.
+ *
+ * Absolute, derived from cwd like DATA_DIR above, so it is a fact about where
+ * Memorhiza is installed rather than a value anybody has to supply.
+ */
+export function bundledEarEngine(): string {
+  return path.resolve(process.cwd(), EAR_ENGINE_REL);
+}
+
+/**
+ * Ask the native ear for the machine's input devices (`--list-devices`).
+ *
+ * The second source for the same list. Until now there was exactly one —
+ * recognize.exe — and on a machine without it the microphone dropdown could
+ * only say "No recognizer found", which is a sentence about Memorhiza's own
+ * missing dependency dressed up as a fact about the machine's hardware.
+ *
+ * ⚠ `-X utf8` rather than `-I`. Device names contain Japanese — this machine
+ * reports "プライマリ サウンド キャプチャ ドライバー" — and Python on Windows
+ * encodes stdout in the console codepage unless told otherwise. UTF-8 mode is
+ * what tells it. The environment route to the same place (PYTHONIOENCODING) is
+ * the one that failed earlier tonight under `-I`, because isolated mode
+ * discards every PYTHON* variable, including the one set to fix this.
+ */
+export function listEarDevices(enginePath: string, timeoutMs = 30000): Promise<MicDevice[]> {
+  return new Promise(resolve => {
+    const engine = normalizePath(enginePath);
+    if (!engine || !fs.existsSync(engine)) return resolve([]);
+    const py = resolvePythonInterpreter(engine, process.env.PATH || '', fs.existsSync);
+    if ('error' in py) return resolve([]);
+    execFile(
+      py.cmd,
+      ['-X', 'utf8', engine, '--list-devices'],
+      { cwd: path.dirname(engine), timeout: timeoutMs, windowsHide: true, encoding: 'utf-8', maxBuffer: 4 * 1024 * 1024 },
+      (_err, stdout) => resolve(parseEarDevices(String(stdout || ''))),
+    );
+  });
+}
+
+/**
  * Find a recognizer executable among the configured services.
  *
  * The microphone list is a property of the MACHINE, not of one service row, so
@@ -526,6 +567,12 @@ export async function findRecognizerPath(): Promise<string> {
 export async function resolveArgs(def: ServiceDef): Promise<{ args: string[]; warning?: string }> {
   const args = [...(def.args || [])];
   if (!def.micName) return { args };
+
+  // The native ear takes the NAME, so there is nothing to look up: it matches
+  // the substring itself at launch and refuses to start when no device carries
+  // it. Resolving an index here and passing it on would select nothing at all,
+  // and it would do so quietly.
+  if (isNativeEar(def.path)) return { args: earMicArgs(args, def.micName) };
 
   // Only the recognizer accepts --mic. Inventing the flag for anything else
   // would hand an unknown argument to a tool that doesn't understand it — the
@@ -810,12 +857,38 @@ const LAUNCH_STAGGER_MS = 1200;
  *  no matter how it was typed or stored. */
 const toWinPath = (p: string) => p.replace(/\//g, '\\');
 
+/**
+ * True when an argument is a Windows filesystem path — a drive letter followed
+ * by a separator, or a UNC share.
+ *
+ * ⚠ The existence of this test is the fix for a measured launch failure. Until
+ * 2026-12-20 cmdQuoteArg converted `/` to `\` in EVERY argument, and that was
+ * invisible for seven months because every service's arguments were paths,
+ * ports or flags. The native ear is the first with an argument that contains a
+ * slash and is NOT a path: a HuggingFace repo id. The wrapper handed the engine
+ *
+ *     --model kotoba-tech\kotoba-whisper-v2.0-faster
+ *
+ * and faster-whisper answered, verbatim: "Invalid model size
+ * 'kotoba-tech\kotoba-whisper-v2.0-faster', expected one of: tiny.en, tiny …".
+ * The engine opened its status port, failed on the model and exited; from the
+ * panel that is indistinguishable from a slow boot.
+ *
+ * Non-paths are passed through untouched rather than converted, because cmd
+ * does not reinterpret the arguments of an external program — only `start`'s
+ * own switches, which is why `toWinPath` still applies to the paths above.
+ */
+function looksLikeWindowsPath(a: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(a) || /^[\\/]{2}[^\\/]/.test(a);
+}
+
 /** Quote one argument the way cmd needs it. Single source on purpose: the
  *  wrapper below and the inline fallback must produce the SAME arguments, or a
  *  service would receive different ones depending on whether the wrapper could
  *  be written — a difference nobody would think to look for. */
 function cmdQuoteArg(a: string): string {
-  return /[\s"]/.test(a) ? `"${toWinPath(a).replace(/"/g, '')}"` : toWinPath(a);
+  const v = looksLikeWindowsPath(a) ? toWinPath(a) : a;
+  return /[\s"]/.test(v) ? `"${v.replace(/"/g, '')}"` : v;
 }
 
 export function cmdLineFor(command: string, argv: string[]): string {

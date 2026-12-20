@@ -134,7 +134,12 @@ export default function AudioSessionModal({ onClose }: any) {
       // Start/stop act on what is ON DISK. Unsaved checkbox changes would
       // otherwise be ignored — unchecking a service and pressing Run would still
       // start it — so the list is committed first.
-      if (dirty && ['start', 'stop', 'startAll', 'stopAll'].includes(body.action)) {
+      //
+      // 'addEar' is in this list for a second reason: it APPENDS to the list on
+      // disk and returns the result, which the panel then adopts wholesale.
+      // Without committing first, clicking it would quietly throw away whatever
+      // the user had typed and not yet saved.
+      if (dirty && ['start', 'stop', 'startAll', 'stopAll', 'addEar'].includes(body.action)) {
         await fetch('/api/services', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'save', services }),
@@ -495,6 +500,20 @@ export default function AudioSessionModal({ onClose }: any) {
           >
             <Plus size={14} /> {t('audio.add')}
           </button>
+
+          {/* The bundled ear, with no path to type: the engine ships inside the
+              repository, so its location is a fact about this clone. Hidden once
+              a row for it exists, because the only thing it can do then is tell
+              you it is already there. */}
+          {!services.some((s: any) => /ear_engine\.py$/i.test(String(s.path || '').trim())) && (
+            <button
+              onClick={() => act({ action: 'addEar', language: 'ja' }, 'addEar')}
+              disabled={busy === 'addEar'}
+              className="text-xs text-emerald-500 hover:text-emerald-400 flex items-center gap-1 disabled:opacity-50"
+            >
+              <Plus size={14} /> {busy === 'addEar' ? '…' : t('audio.addEar')}
+            </button>
+          )}
 
           {log.length > 0 && (
             <div className="mt-3 p-3 rounded-lg bg-muted/40 border border-border space-y-0.5">

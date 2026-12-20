@@ -1,5 +1,9 @@
+import fs from 'fs';
 import { NextResponse } from 'next/server';
+import { isNativeEar, nativeEarServiceDef, nextFreeStatusPort } from '@/lib/nativeEar';
 import {
+  bundledEarEngine,
+  listEarDevices,
   getServiceStatuses,
   loadServices,
   saveServices,
@@ -71,11 +75,26 @@ export async function POST(req: Request) {
           usedPath = found;
         }
       }
+      // Second source for the same list: the native ear, which ships inside
+      // this clone. Until 2026-12-20 there was only recognize.exe, so a machine
+      // that had never built it was told "No recognizer found" — Memorhiza's own
+      // missing dependency, phrased as a fact about the machine's hardware.
+      let via: 'recognizer' | 'native-ear' | '' = mics.length ? 'recognizer' : '';
+      if (!mics.length) {
+        const engine = bundledEarEngine();
+        const earMics = await listEarDevices(engine);
+        if (earMics.length) {
+          mics = earMics;
+          usedPath = engine;
+          via = 'native-ear';
+        }
+      }
       return NextResponse.json({
         mics,
         usedPath,
+        via,
         ...(mics.length ? {} : {
-          error: 'No recognizer found. Add a service whose Path points at recognize.exe, then Save list.',
+          error: 'Could not read the microphone list from recognize.exe or from the bundled ear engine.',
         }),
       });
     }
@@ -121,6 +140,34 @@ export async function POST(req: Request) {
     if (action === 'save') {
       await saveServices(body.services || []);
       return NextResponse.json({ ok: true, services: await getServiceStatuses() });
+    }
+
+    if (action === 'addEar') {
+      // One click instead of a path. The engine is inside the repository, so
+      // where it lives is a fact about this clone — ふわふわ, 2026-12-19:
+      // "パスなんてユーザーがインストールする必要ないじゃないですか？"
+      //
+      // Appends rather than replaces, and refuses when a row for this engine is
+      // already there: this writes into a file that holds somebody's working
+      // setup, and the panel's own Save sends the whole list back.
+      const engine = bundledEarEngine();
+      if (!fs.existsSync(engine)) {
+        return NextResponse.json({ error: `the bundled ear engine is missing: ${engine}` }, { status: 500 });
+      }
+      const current = await loadServices();
+      if (current.some(s => isNativeEar(s.path))) {
+        return NextResponse.json({ ok: true, already: true, services: await getServiceStatuses() });
+      }
+      const language = String(body.language || 'ja');
+      const def = nativeEarServiceDef(engine, {
+        language,
+        // Each ear needs its own status port, or the second one's probe answers
+        // for the first. Step past every port already spoken for in this list.
+        statusPort: nextFreeStatusPort(current),
+        ...(body.model ? { model: String(body.model) } : {}),
+      });
+      await saveServices([...current, def]);
+      return NextResponse.json({ ok: true, added: def.id, services: await getServiceStatuses() });
     }
 
     if (action === 'startAll' || action === 'stopAll') {
