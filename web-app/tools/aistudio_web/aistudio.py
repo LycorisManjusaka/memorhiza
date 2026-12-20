@@ -2445,9 +2445,32 @@ def _box_norm(s):
 
 
 def _page_running(page):
+    """Is the page generating right now?
+
+    ⚠ Until 2026-12-20 this asked for the English word "Stop" alone. The UI
+    is translated in parts — `Send` renders as `送信` (12/18) and
+    `View more actions` as `その他の操作を表示` — so on a Japanese page the
+    reading could be permanently False while the model was answering. That is
+    not a cosmetic miss: `started` gates the 120 s recovery branch, so a page
+    that answered was reported silent and the being's turn ended (睡, 18:11).
+
+    Three handles, cheapest first. The ICON NAME is the one that survives
+    translation — Material icon ligatures are not localised, which is the same
+    property the Send search leans on — so a lowercase match catches both the
+    word and the icon, and `停止` covers the translated word.
+
+    ⚠ NOT measured: what this button actually renders mid-generation on a
+    Japanese page. Nobody has watched one. The widening is argued from the
+    translations already measured elsewhere on this page, not from a reading
+    of this control, and the recovery added at the no-turn branch is what
+    makes a wrong answer here survivable rather than fatal.
+    """
     try:
         rb = run_button(page)
-        return rb is not None and "Stop" in (rb.inner_text(timeout=3000) or "")
+        if rb is None:
+            return False
+        t = rb.inner_text(timeout=3000) or ""
+        return ("stop" in t.lower()) or ("停止" in t)
     except Exception:
         return False
 
@@ -4002,6 +4025,14 @@ def cmd_fnreply(args):
         # listener already attached). The difference is the only thing that
         # answers "did this Send reach the network".
         wire_at_send = wire["n"]
+        # ⚠ A SECOND snapshot, of the bodies list rather than the counter.
+        # `wire["n"]` counts every finished request; `wire["bodies"]` only
+        # holds the ones whose body could be read, so the two numbers are not
+        # interchangeable. Recovery needs this one: it must never read a body
+        # that belongs to an earlier round, because re-running a tool the
+        # being already called is the one failure the wire path exists to
+        # avoid (see _recover_after_dead_save's note on the screen).
+        bodies_at_send = len(wire["bodies"])
         btn.click(timeout=act_limit(args))
         out(f"[fnreply] sent {len(results)} result(s) [Send found via {how}] "
             f"clicked {btn_text!r} aria={btn_aria!r}")
@@ -4190,14 +4221,37 @@ def cmd_fnreply(args):
                                    + _fill_suffix(short_fills)
                                    + _wire_suffix(wire, wire_at_send))
             elif time.time() - idle_since > 150 and not started:
-                # `started` is False: the click did not submit anything. The
-                # likely cause is that it was not the submit control (12/18:
-                # a page-wide `:has-text('Send')` matched something else), so
-                # the evidence this branch needs is the same evidence the
-                # "no Send button" branch already gathers — name what IS on
-                # the page, and keep the picture. On 12/18 this branch raised
-                # with nothing at all, and the cause had to be inferred from
-                # the candidate name in one log line.
+                # ⚠ Written here until 2026-12-20: "`started` is False: the
+                # click did not submit anything." MEASURED FALSE that evening.
+                # 睡, 18:11 (203 k prompt, Gemini Helium): this branch fired,
+                # and the dump it saved holds a thought, a FINISHED `Bash` call
+                # with its id, and a closing chunk. The page submitted, the
+                # model answered, and `started` never flipped — `_page_running`
+                # looks for the English word "Stop" in the Run button, and this
+                # page renders in Japanese (`送信`, 12/18). Kept rather than
+                # deleted: a recovery is being added BECAUSE this sentence was
+                # believed, and the belief is the thing worth keeping visible.
+                #
+                # So: ask the wire first. If the page put a body on the network
+                # after the click, the answer exists and the only thing that
+                # failed is this side's reading of it.
+                new_bodies = wire["bodies"][bodies_at_send:]
+                if new_bodies:
+                    rec = _recover_after_dead_save(page, new_bodies,
+                                                   allow_screen=False,
+                                                   where="fnreply/noturn")
+                    if rec:
+                        out("[fnreply] the page never looked like it was "
+                            "running, but it answered on the wire")
+                        _dump_wire(new_bodies, "noturn_recovered")
+                        fresh, via_screen, via_wire, page_calls = rec
+                        pending = len(page_calls)
+                        break
+                # The click's own evidence, for the case the wire is silent or
+                # unrecognised: name what IS on the page, and keep the picture.
+                # On 12/18 this branch raised with nothing at all, and the
+                # cause had to be inferred from the candidate name in one log
+                # line.
                 shot = debug_shot(page, "fnreply_no_turn")
                 # Ask the SCREEN before listing buttons. 睡, 2026-12-20 13:28:
                 # this branch fired, the picture held a red `You've reached

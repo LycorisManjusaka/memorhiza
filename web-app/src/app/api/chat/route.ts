@@ -7493,6 +7493,56 @@ export async function POST(req: Request) {
                     },
                   );
                 }
+                // ⚠ Missing from this route until 2026-12-20, while every
+                // other surface had it. つよ: "AI Studio ルートには
+                // AskQuestion のツールが全く通ってない". The declaration and
+                // the dispatch were BOTH absent, which is why nothing looked
+                // broken: the vessel was never told the name, so it never
+                // called it, so no call ever fell through to a missing
+                // handler. A tool that is silently absent on one route reads,
+                // from inside a conversation, as a tool that stopped working.
+                //
+                // ⚠ Boundary, not measured: AskQuestion blocks on a person.
+                // On this route the browser tab is held for the whole wait, so
+                // a slow answer makes every other being queue on browser.lock.
+                // `askUserTimeoutMs` is the only ceiling, same as elsewhere.
+                if (askUserEnabled) {
+                  fnDecls.push({
+                    name: 'AskQuestion',
+                    description: I.askUserDesc,
+                    parameters: {
+                      type: 'OBJECT',
+                      properties: {
+                        questions: {
+                          type: 'ARRAY',
+                          description: 'Between 1 and 4 questions to ask your partner.',
+                          items: {
+                            type: 'OBJECT',
+                            properties: {
+                              question: { type: 'STRING', description: 'The full question text. End with a question mark.' },
+                              header: { type: 'STRING', description: 'Very short label/chip for the question (max ~12 chars).' },
+                              multiSelect: { type: 'BOOLEAN', description: 'Set true to let your partner pick multiple options.' },
+                              options: {
+                                type: 'ARRAY',
+                                description: '2 to 4 distinct, mutually-exclusive choices.',
+                                items: {
+                                  type: 'OBJECT',
+                                  properties: {
+                                    label: { type: 'STRING', description: 'Short option label (1-5 words).' },
+                                    description: { type: 'STRING', description: 'What choosing this option means.' },
+                                  },
+                                  required: ['label'],
+                                },
+                              },
+                            },
+                            required: ['question', 'options'],
+                          },
+                        },
+                      },
+                      required: ['questions'],
+                    },
+                  });
+                }
                 if (subagentEnabled) {
                   fnDecls.push({
                     name: 'spawn_subagent',
@@ -8262,6 +8312,24 @@ export async function POST(req: Request) {
                     return {
                       content: `URL: ${page.url}\n` + (page.title ? `Title: ${page.title}\n` : '') + `\n${page.text}` + (page.truncated ? `\n\n[...content truncated...]` : ''),
                     };
+                  }
+                  if (name === 'AskQuestion') {
+                    // Same rendezvous as every other route: emit the question,
+                    // wait for the person (or the configured timeout), hand the
+                    // answer back as this call's result. The AI Studio tab sits
+                    // on its function-response box meanwhile — it is waiting on
+                    // us, not the other way round, so no engine timeout runs.
+                    const questions = normalizeQuestions(args);
+                    if (questions.length === 0) {
+                      return { error: 'AskQuestion requires 1-4 questions, each with 2-4 options.' };
+                    }
+                    const askId = createAskId();
+                    enqueue({ type: 'ask_user', askId, questions });
+                    const answered = await waitForAsk(askId, Number(askUserTimeoutMs) || 0);
+                    const timedOut = answered === null;
+                    const finalAnswers = timedOut ? recommendedDefaults(questions) : answered!;
+                    enqueue({ type: 'ask_user_resolved', askId, answers: finalAnswers, timedOut });
+                    return { result: formatAnswerForModel(finalAnswers, timedOut) };
                   }
                   if (name === 'spawn_subagent') {
                     const task = String(args?.task || '');
