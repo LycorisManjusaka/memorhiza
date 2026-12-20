@@ -300,9 +300,15 @@ export async function synthesizeSegment(text: string, engine: number | string, c
       return await synthRes.arrayBuffer();
     }
     else if (engine === 3) {
-      // vosk-tts + RUAccent (Russian). An external HTTP service, not a bundled
-      // binary — see workspace/ru_tts_lab/server.py and the engine row in
+      // vosk-tts + RUAccent (Russian). An HTTP service rather than a bundled
+      // binary — see web-app/tools/ru_tts/server.py and the engine row in
       // Preferences → VRChat & Audio.
+      //
+      // ⚠ This line said `workspace/ru_tts_lab/server.py` until 2026-12-20.
+      // Twice wrong: the lab never lived under workspace (it was C:\dev\
+      // ru_tts_lab, outside the repo), and on 2026-12-19 the engine was ported
+      // into the repository, which is what every install now runs. The lab is
+      // about to be deleted, so the pointer was days from naming nothing.
       //
       // Deliberately NOT VOICEVOX-API-shaped. audio_query exists to hand back
       // OpenJTalk accent phrases for editing; faking one so this engine could
@@ -343,7 +349,8 @@ export async function synthesizeSegment(text: string, engine: number | string, c
       // ONNX input list: scales = [noise_level, 1/speech_rate,
       // duration_noise_level]). Since 2026-10-23 the lab service produces
       // pitch from the finished waveform instead (WSOLA time-stretch by k,
-      // then resample by k — ru_tts_lab/pitchshift.py).
+      // then resample by k — web-app/tools/ru_tts/pitchshift.py; it was
+      // ru_tts_lab/pitchshift.py when this was written, and moved unchanged).
       //
       // This reads the RESPONSE rather than deciding from a version number,
       // so neither side has to know which version the other is. An old

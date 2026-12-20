@@ -281,7 +281,9 @@ export interface EnsureResult {
  *
  * The three original engines are .exe files, which spawn directly. A
  * Python-based engine cannot, and the obvious workarounds do not work here —
- * MEASURED on this machine (Node v24.15.0, workspace/ru_tts_lab probes):
+ * MEASURED on this machine (Node v24.15.0, probes in the ru_tts lab at
+ * C:\dev\ru_tts_lab — a folder on its way out; the measurement stands, the
+ * place it was taken in does not):
  *
  *   <engine>.exe                                      spawns, runs
  *   <venv>\Scripts\python.exe  <script.py>            spawns, runs, exit 0
