@@ -72,21 +72,178 @@ MODELS_DIR = Path(os.environ.get("MEMORHIZA_EAR_MODELS") or (DATA_DIR / "ear_mod
 LOG_FILE = DATA_DIR / "voicechanger" / "ear_engine_log.txt"
 
 
+_CONSOLE_LOCK = threading.Lock()
+_BAR_PENDING = False   # a level bar is sitting unterminated on the current line
+
+
 def log(msg: str) -> None:
     """stdout AND a file.
 
     Memorhiza starts engines with stdio ignored, so a message that only goes to
     stdout is a message nobody can read. Measured 2026-12-19: an import failure
     at module level left no window, no port and not one line of record.
+
+    ⚠ Single writer for the console. The level meter below draws with a bare
+    `\\r` and no newline, so a log line printed on top of it would splice the two
+    together; this ends the bar's line first. Only the console needs that — the
+    log FILE never receives a bar, because a file that grows twelve lines a
+    second is a file nobody greps.
     """
+    global _BAR_PENDING
     line = time.strftime("[%H:%M:%S] ") + msg
-    print(line, flush=True)
+    with _CONSOLE_LOCK:
+        if _BAR_PENDING:
+            print(flush=True)
+            _BAR_PENDING = False
+        print(line, flush=True)
     try:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except Exception:
         pass
+
+
+# ---------------------------------------------------------------- level meter
+
+class Meter:
+    """The live microphone level, in this engine's own console window.
+
+    ふわふわ asked for it by name on 2026-12-21, having had it from
+    recognize.exe: "can you make that magic where the console shows the volume
+    from the microphone level instantly?" It is not decoration — it answers the
+    one question a silent ear cannot: whether nothing is being heard because
+    nobody is speaking, because the wrong device is selected, or because the
+    energy threshold sits above the speaker's voice.
+
+    ⚠ WHERE THE SAMPLES COME FROM
+    Not a second audio stream. `SpeechRecognition.Microphone.MicrophoneStream`
+    is a two-line wrapper around one `pyaudio` read, so wrapping that read gives
+    the exact bytes the recognizer itself is deciding on, with no extra capture
+    and — the part that matters — no change whatsoever to where utterances are
+    cut. Opening a parallel stream would have cost a second device handle and
+    measured something adjacent to the truth instead of the truth.
+
+    ⚠ WHY dB AND NOT A LINEAR BAR
+    The threshold default is 300 and speech lands anywhere from ~500 to ~15000,
+    so a linear bar is pinned to the floor or to the wall and reads as broken
+    either way. The raw RMS is printed as a number beside it, because that is
+    the unit `--energy` is set in: a person comparing the two is comparing like
+    with like.
+    """
+
+    WIDTH = 28
+    FLOOR_DB = -60.0
+
+    def __init__(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self.rms = 0
+        self.peak = 0
+        self.threshold = 0
+        # ⚠ Asked of the recognizer every frame, never cached. With
+        # --dynamic-energy the threshold moves as the room changes, and a mark
+        # drawn from a remembered value would sit still while the real line it
+        # claims to show walks away from it.
+        self.recognizer = None
+        # ⚠ The one field that separates "measured silence" from "nothing is
+        # looking". Both report rms 0, and the difference is the whole
+        # diagnosis: digital silence on a virtual cable is exactly 0, and so is
+        # a meter that was never attached. Measured 2026-12-21 — a probe
+        # returned `rms 0 peak 0` and only a read count proved it had seen 158
+        # frames.
+        self.reads = 0
+        self._last = 0.0
+        self._peak_at = 0.0
+
+    def feed(self, rms: int) -> None:
+        """Called on the capture thread, ~15x a second. Kept cheap."""
+        self.rms = rms
+        self.reads += 1
+        rec = self.recognizer
+        if rec is not None:
+            try:
+                self.threshold = int(rec.energy_threshold)
+            except Exception:
+                pass
+        now = time.time()
+        # Peak HOLD over a 1.5 s window, not a session maximum: it rises
+        # instantly and only falls once the held value has gone stale. A
+        # session maximum would be pinned by the first door slam and then never
+        # move again, which is a number that stops answering after one second
+        # of use.
+        if rms >= self.peak or now - self._peak_at > 1.5:
+            self.peak = rms
+            self._peak_at = now
+        if not self.enabled:
+            return
+        # ~12 Hz. Faster is not more informative and starts to cost the capture
+        # thread the time it owes the audio.
+        if now - self._last < 0.08:
+            return
+        self._last = now
+        self._draw()
+
+    def _cells(self, rms: int) -> int:
+        if rms <= 0:
+            return 0
+        import math
+        db = 20.0 * math.log10(max(rms, 1) / 32768.0)
+        frac = (db - self.FLOOR_DB) / (0.0 - self.FLOOR_DB)
+        return max(0, min(self.WIDTH, int(round(frac * self.WIDTH))))
+
+    def _draw(self) -> None:
+        global _BAR_PENDING
+        n = self._cells(self.rms)
+        mark = self._cells(self.threshold)
+        row = []
+        for i in range(self.WIDTH):
+            if i < n:
+                row.append("#")
+            elif i == mark:
+                # Where the threshold sits, so a voice that never reaches it is
+                # visibly short of the line rather than mysteriously ignored.
+                row.append("|")
+            else:
+                row.append("-")
+        bar = "".join(row)
+        text = f"\r  [{bar}] rms {self.rms:>6} / th {self.threshold:>6} / peak {self.peak:>6}  "
+        with _CONSOLE_LOCK:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            _BAR_PENDING = True
+
+
+METER = Meter(enabled=True)
+
+
+def install_meter(sr_module) -> bool:
+    """Tee every microphone read into METER.
+
+    Returns False rather than raising if SpeechRecognition's internals ever move:
+    an engine that refuses to listen because its volume display could not be
+    attached would have traded the whole job for an ornament.
+    """
+    try:
+        stream_cls = sr_module.Microphone.MicrophoneStream
+        original = stream_cls.read
+        if getattr(original, "_memorhiza_meter", False):
+            return True
+        import audioop
+
+        def read(self, size):
+            data = original(self, size)
+            try:
+                METER.feed(audioop.rms(data, 2))
+            except Exception:
+                pass
+            return data
+
+        read._memorhiza_meter = True  # type: ignore[attr-defined]
+        stream_cls.read = read  # type: ignore[assignment]
+        return True
+    except Exception as e:
+        log(f"level meter not attached: {type(e).__name__}: {e}")
+        return False
 
 
 # ---------------------------------------------------------------- state
@@ -127,6 +284,18 @@ class State:
                 "heard": self.heard,
                 "last_text": self.last_text,
                 "elapsed": round(time.time() - self.started_at, 1),
+                # The same numbers the console bar draws, so anything that can
+                # reach this port can show a level without a second measurement
+                # of its own.
+                #
+                # ⚠ Gated on the READ COUNT, not on the values. Gating on
+                # `rms or peak` — which this did for an hour — hides the level
+                # during exactly the silence a person is trying to explain, and
+                # worse, makes "the microphone is quiet" look identical to "the
+                # meter is not attached". `reads` is what tells those apart, so
+                # it ships alongside rather than being inferred from a zero.
+                **({"rms": METER.rms, "threshold": METER.threshold,
+                    "peak": METER.peak, "reads": METER.reads} if METER.reads else {}),
             }
 
 
@@ -293,6 +462,15 @@ def run(args) -> int:
     rec.dynamic_energy_threshold = args.dynamic_energy
     rec.pause_threshold = args.pause
 
+    # The level meter, attached to the recognizer it reports on. Installed after
+    # the model has loaded so the bar never appears while the ear is still deaf
+    # — a volume display over a window that cannot yet hear anything would be
+    # the most convincing wrong answer this engine could give.
+    METER.enabled = not args.no_meter
+    METER.recognizer = rec
+    if METER.enabled:
+        install_meter(sr)
+
     mic = sr.Microphone(device_index=dev_index, sample_rate=16000)
     if args.calibrate > 0:
         with mic as source:
@@ -317,6 +495,12 @@ def run(args) -> int:
     )
 
     STATE.set(phase="listening", detail="")
+    if METER.enabled:
+        # One legend, once. The bar itself is unlabelled by necessity — it is
+        # rewritten twelve times a second — and a '|' nobody can name is just
+        # noise in the middle of the level.
+        log("level meter: [###] = now, '|' = the energy threshold, "
+            "peak = loudest in the last 1.5s, rms/th in the same unit as --energy")
     log("listening")
 
     try:
@@ -387,6 +571,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-phrase", type=float, default=15.0)
     p.add_argument("--calibrate", type=float, default=1.0,
                    help="seconds of ambient noise calibration at start; 0 = skip")
+    p.add_argument("--no-meter", action="store_true",
+                   help="do not draw the live microphone level in the console")
     p.add_argument("--list-devices", action="store_true")
     return p
 

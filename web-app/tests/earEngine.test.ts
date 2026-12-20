@@ -27,6 +27,12 @@ const STDLIB = new Set([
   'argparse', 'asyncio', 'json', 'os', 'queue', 'sys', 'threading', 'time',
   'traceback', 'http', 'pathlib', 'wave', 'urllib', 'subprocess', 'io', 're',
   'typing', 'contextlib', 'shutil', 'tempfile', 'math',
+  // ⚠ Standard library up to 3.12 and REMOVED in 3.13 — but not a new
+  // constraint and not something to pin here, because SpeechRecognition's own
+  // metadata already carries `audioop-lts; python_version >= "3.13"` (read off
+  // this venv's dist-info, 2026-12-21). pip resolves it on a 3.13 machine
+  // before the engine ever imports it. The venv measured here is 3.10.11.
+  'audioop',
 ]);
 
 /** Module name -> distribution name, where they differ.
@@ -118,6 +124,76 @@ test('a named device that is absent refuses instead of falling back', () => {
     fn, /Present:/,
     'the refusal no longer lists the devices that were actually there',
   );
+});
+
+// ── The level meter ─────────────────────────────────────────────────────────
+// ふわふわ asked for it on 2026-12-21, having had it from recognize.exe: "can
+// you make that magic where the console shows the volume from the microphone
+// level instantly?" Measured working the same evening through the virtual
+// cable: 157 reads, rms tracking speech from 0 to 8957.
+//
+// Everything below guards the same thing from different sides — that a volume
+// DISPLAY can never cost the engine its actual job.
+test('the meter tees the microphone read and hands the bytes back untouched', () => {
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const fn = src.slice(src.indexOf('def install_meter'));
+  const body = fn.slice(0, fn.indexOf('\n\n\n') + 1 || fn.length);
+  assert.ok(body.includes('original(self, size)'),
+    'install_meter no longer calls the original read — it is replacing capture, not watching it');
+  assert.match(body, /return data/,
+    'the wrapped read must return the real bytes; anything else changes what is transcribed');
+
+  // The feed is advisory. An exception while computing a number for the screen
+  // must not reach the capture thread.
+  const feedLine = body.indexOf('METER.feed');
+  assert.ok(feedLine > 0, 'the tee is gone');
+  assert.match(body.slice(body.indexOf('def read'), feedLine + 200), /try:[\s\S]*except Exception/,
+    'the level computation is not guarded: a display error would break capture');
+
+  // And no second audio stream. A parallel capture would cost a device handle
+  // and measure something adjacent to what the recogniser decides on.
+  assert.ok(!/PyAudio\(\)/.test(body),
+    'the meter opened its own audio stream instead of reading the recogniser\'s');
+});
+
+test('a meter that cannot attach is logged, never raised', () => {
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const fn = src.slice(src.indexOf('def install_meter'));
+  const body = fn.slice(0, fn.indexOf('\nMETER') + 1 || fn.length);
+  assert.match(body, /except Exception[\s\S]*return False/,
+    'install_meter can now raise: SpeechRecognition moving its internals would ' +
+    'trade the whole job for an ornament');
+});
+
+test('log() ends a pending bar line instead of printing over it', () => {
+  // The bar is drawn with a bare \r and no newline, so two writers on one
+  // console splice their output together. Single writer, measured by reading
+  // the code rather than the comment above it.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const fn = src.slice(src.indexOf('def log('));
+  const body = fn.slice(0, fn.indexOf('\n\n\n') + 1 || fn.length);
+  assert.match(body, /_BAR_PENDING/, 'log() no longer terminates the meter line');
+  assert.match(body, /_CONSOLE_LOCK/, 'the console has two unsynchronised writers again');
+
+  // ⚠ And the bar must never reach the log FILE: twelve lines a second is a
+  // file nobody greps.
+  const draw = src.slice(src.indexOf('def _draw'), src.indexOf('METER = Meter'));
+  assert.ok(!/LOG_FILE|open\(/.test(draw), 'the bar is being written to the log file');
+});
+
+test('the level is reported on read count, not on being non-zero', () => {
+  // ⚠ Digital silence on a virtual cable is exactly 0, and so is a meter that
+  // was never attached. A probe on 2026-12-21 returned `rms 0 peak 0` and only
+  // a read count proved it had seen 158 frames. Gating the status fields on the
+  // values would hide the level during exactly the silence a person is trying
+  // to explain.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const snap = src.slice(src.indexOf('def snapshot'), src.indexOf('STATE = State()'));
+  assert.ok(snap.includes('METER.reads'),
+    'the snapshot no longer carries the read count, so a measured zero cannot be told ' +
+    'apart from an unattached meter');
+  assert.ok(!/if\s+METER\.rms\s+or\s+METER\.peak/.test(snap),
+    'the level fields are gated on the values again — the convenient-zero shape');
 });
 
 // 394 MB of venv and a 1.4 GB model must never reach a commit. The ru_tts
