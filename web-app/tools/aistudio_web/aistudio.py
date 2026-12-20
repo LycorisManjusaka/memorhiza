@@ -3504,7 +3504,7 @@ def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
 _SCREEN_WALL = []
 
 
-def _report_screen_wall(page, where="fnreply"):
+def _report_screen_wall(page, where="fnreply", shot=None):
     """Say what the SCREEN was showing when no source could be read.
 
     REPORTS ONLY — nothing here decides anything, and that is the whole point
@@ -3542,7 +3542,11 @@ def _report_screen_wall(page, where="fnreply"):
     """
     global _SCREEN_WALL
     _SCREEN_WALL = []
-    shot = debug_shot(page, f"{where}_blank")
+    # `shot` lets a caller that already took one hand it over instead of
+    # paying for a second picture of the same screen (the no-turn branch
+    # below takes `fnreply_no_turn` before it asks anything).
+    if shot is None:
+        shot = debug_shot(page, f"{where}_blank")
     out(f"[{where}] nothing could be read; screen saved: {shot}" if shot
         else f"[{where}] nothing could be read; the screenshot also failed")
     found = []
@@ -3763,6 +3767,16 @@ def cmd_fnreply(args):
         # Angular needs a moment before it offers Send (see _fn_send_button).
         btn, waited, how = _wait_fn_send_button(page)
         if btn is None:
+            shot = debug_shot(page, "fnreply_no_send")
+            # Same reason as the no-turn branch: ask the screen BEFORE the
+            # button list, because a wall can take this door too. On
+            # 2026-12-20 13:28 the page behind the wall had
+            # `Run Ctrl keyboard_return ... en=False` — a daily-limit banner
+            # disables the submit control, which from here is indistinguishable
+            # from "Angular has not offered Send yet". Costs one page query on
+            # a path that has already waited `waited` seconds and is about to
+            # give up.
+            _report_screen_wall(page, "fnreply", shot=shot)
             seen, n_btn = _describe_buttons(page)
             boxes_now = _describe_fn_boxes(page)
             markup = _fn_box_markup(page)
@@ -3774,10 +3788,9 @@ def cmd_fnreply(args):
                     f"en={row['enabled']}")
             if markup:
                 out(f"[fnreply] markup around the box ({len(markup)} chars): {markup}")
-            shot = debug_shot(page, "fnreply_no_send")
             _drop_kept(name)
             return fail(f"no Send button appeared for the function response "
-                        f"(waited {waited}s)",
+                        f"(waited {waited}s)" + _wall_suffix(),
                         page_boxes=boxes_now, buttons=seen,
                         button_total=n_btn, box_markup=markup, picture=shot)
         # What was actually clicked, not just which candidate matched. On
@@ -3995,8 +4008,21 @@ def cmd_fnreply(args):
                 # the page, and keep the picture. On 12/18 this branch raised
                 # with nothing at all, and the cause had to be inferred from
                 # the candidate name in one log line.
-                seen, n_btn = _describe_buttons(page)
                 shot = debug_shot(page, "fnreply_no_turn")
+                # Ask the SCREEN before listing buttons. 睡, 2026-12-20 13:28:
+                # this branch fired, the picture held a red `You've reached
+                # your rate limit.` AND Google's own daily-limit banner — and
+                # neither reached anyone, because the only caller of
+                # _report_screen_wall was the dead-save path and this is not
+                # it. The phrases were right; the instrument was simply not
+                # wired to the door the turn came through. Third time for that
+                # shape (12/16 note in _recover_after_dead_save, 12/19 the
+                # allow_screen gate) — so: wire it, and put it ABOVE the
+                # button list. The wall's own buttons (`アップグレードを続行`,
+                # `API キーをリンク`) WERE in that list on 12/20, at rows 68
+                # and 69 of 86 identical-looking rows, and nobody read them.
+                _report_screen_wall(page, "fnreply", shot=shot)
+                seen, n_btn = _describe_buttons(page)
                 cut = "" if len(seen) >= n_btn else f" (showing {len(seen)})"
                 out(f"[fnreply] the click did not submit. {n_btn} clickable "
                     f"element(s) on the page{cut}:")
@@ -4009,7 +4035,8 @@ def cmd_fnreply(args):
                 _dump_wire(wire["bodies"], "noturn")
                 _drop_kept(name)
                 return fail("the page never started a turn after the function "
-                            f"response was sent (clicked {btn_text!r} via {how})",
+                            f"response was sent (clicked {btn_text!r} via {how})"
+                            + _wall_suffix(),
                             buttons=seen, button_total=n_btn, picture=shot)
         if fresh is None:
             raise RuntimeError(f"timeout after {args.timeout}s")

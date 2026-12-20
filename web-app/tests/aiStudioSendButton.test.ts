@@ -135,7 +135,15 @@ test('a click that submits nothing leaves the same evidence as a missing button'
   const at = engine.indexOf('return fail("the page never started a turn');
   assert.ok(at > 0, 'the branch must report through fail(), not a bare raise');
   const fn = engine.slice(at);
-  const around = engine.slice(Math.max(0, at - 1600), at + 400);
+  // ⚠ Was `engine.slice(at - 1600, at + 400)` — a CHARACTER window, which
+  // 2026-12-20 broke by adding thirteen lines of comment above the picture:
+  // the code was correct and the guard said it was not. Retracted, not
+  // deleted, because the property it meant to hold is still right: this death
+  // leaves four kinds of evidence. Measured by RANGE now — from the top of
+  // the branch (`elif ... not started:`) to its own `return fail(`.
+  const head = engine.lastIndexOf('elif time.time() - idle_since', at);
+  assert.ok(head > 0 && head < at, 'the branch still opens with the idle cap');
+  const around = engine.slice(head, at + 400);
   assert.ok(/_describe_buttons\(page\)/.test(around), 'it must dump the buttons');
   assert.ok(/debug_shot\(page, "fnreply_no_turn"\)/.test(around),
     'it must leave a picture of the page it could not submit on');

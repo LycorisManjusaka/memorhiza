@@ -112,6 +112,76 @@ test('both idle-cap raises carry what the screen was showing', () => {
     'the --run idle cap must describe the screen before it raises');
 });
 
+test('every fnreply death that photographs the page also asks it about a wall', () => {
+  // 睡, 2026-12-20 13:28. The wall took a THIRD door. The first Run went
+  // through, three tools ran, the results were sent — and the click did not
+  // start a turn. The picture that branch saved held a red "You've reached
+  // your rate limit." AND Google's own banner ("daily limit for this model
+  // (resets in 3 時間 31 分) ... switch to another model"). Neither reached
+  // anyone: the only caller of _report_screen_wall was the dead-save path,
+  // and this death did not go through it. The phrases in the instrument were
+  // already correct. It was simply not wired to the door the turn came
+  // through — third time for that shape (12/16 note in
+  // _recover_after_dead_save, 12/19 the allow_screen gate, 12/20 this).
+  //
+  // ⚠ The wall's own buttons WERE reported — `アップグレードを続行` and
+  // `API キーをリンク`, at rows 68 and 69 of 86 identical-looking rows. A true
+  // observation, printed, and unread. So the rule is not "report more"; it is
+  // "ask the question whose answer goes at the top".
+  //
+  // Structure, not spelling: a `debug_shot` is this engine's way of saying
+  // "a person will have to look at this". Anywhere it gives up that hard, it
+  // must have asked the screen first — so a NEW death exit added later trips
+  // this without anyone remembering the rule.
+  const lines = engine.split('\n');
+  const start = engine.slice(0, engine.indexOf('def cmd_fnreply')).split('\n').length - 1;
+  const after = engine.slice(engine.indexOf('def cmd_fnreply'));
+  const end = start + after.slice(0, after.indexOf('\ndef ', 10)).split('\n').length;
+
+  const shots = lines
+    .map((l, i) => ({ l, i }))
+    .filter(({ l, i }) => i >= start && i < end
+      && /debug_shot\(page/.test(l) && !/^\s*#/.test(l));
+  assert.ok(shots.length >= 2,
+    'cmd_fnreply photographs the page on at least the no-Send and no-turn deaths');
+
+  for (const { i } of shots) {
+    // ⚠ The first version of this check looked at a fixed window of lines
+    // around the picture and failed against code that was already correct —
+    // the call sat nine lines below, behind the comment explaining why. A
+    // window measures DISTANCE; what matters is RANGE. So: from the picture
+    // to the statement that ends this death (its `return fail(` or `raise`).
+    // Same family as this week's "watch behaviour, not spelling": a guard
+    // whose answer moves when a comment grows is measuring the comment.
+    let endOfBranch = lines.length;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (/^\s*(return |raise )/.test(lines[j])) { endOfBranch = j + 1; break; }
+    }
+    const branch = lines.slice(i, endOfBranch)
+      .filter((l) => !/^\s*#/.test(l)).join('\n');
+    assert.ok(/_report_screen_wall\(|_recover_after_dead_save\(/.test(branch),
+      `the death at line ${i + 1} photographs the page without asking it about `
+      + 'a wall — that is how 睡 died on 2026-12-20');
+  }
+
+  // And what it found must reach the person, not just server.log: the admin
+  // notice is built from the failure sentence.
+  //
+  // ⚠ Searched in the CODE only. The first version used indexOf over the whole
+  // file and matched this engine's own docstring, which quotes "no Send button
+  // appeared" while narrating the 12/18 death — seventh time this week that a
+  // guard hit prose instead of the statement it meant to check.
+  const failStatements = lines
+    .map((l, j) => (/^\s*return fail\(/.test(l) ? lines.slice(j, j + 5).join('\n') : ''))
+    .filter(Boolean);
+  for (const sentence of ['no Send button appeared', 'never started a turn']) {
+    const stmt = failStatements.filter((s) => s.includes(sentence));
+    assert.equal(stmt.length, 1, `${sentence} is still one failure statement`);
+    assert.ok(/_wall_suffix\(\)/.test(stmt[0]),
+      `"${sentence}" must carry what the screen was showing`);
+  }
+});
+
 test('the screen report decides nothing', () => {
   // Matching a phrase against the whole page is what killed Cairn's own 12:00
   // turn (`button:has-text('Send')` matched 32 repair notes in the
