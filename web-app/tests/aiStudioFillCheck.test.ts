@@ -89,6 +89,18 @@ test('the fill check runs, and stays quiet on a healthy round', (t) => {
     'a probe on an already-failed page must never replace the real error');
   assert.equal(res.states_are_distinct, true,
     'four situations, four answers — a word covering two cannot disagree');
+
+  // _wire_suffix, added 2026-12-20 16:15 after the third byte-identical death.
+  // Zero requests and some requests point at opposite halves of the system,
+  // so this is the split that decides where the next person looks.
+  assert.equal(res.wire_silent_without_snapshot, true,
+    'a death before the click has nothing to compare and must stay quiet');
+  assert.equal(res.wire_zero_speaks, true);
+  assert.equal(res.wire_zero_rules_out_the_far_side, true,
+    'zero means nothing was ever asked — say so, or it reads as a model fault');
+  assert.equal(res.wire_nonzero_counts, true);
+  assert.equal(res.wire_answers_are_distinct, true,
+    'one sentence for both answers would be an instrument that cannot disagree');
 });
 
 test('every fill is verified, and both idle-cap exits carry the finding', () => {
@@ -121,7 +133,18 @@ test('every fill is verified, and both idle-cap exits carry the finding', () => 
     const near = loop.slice(at, at + 400);
     assert.ok(near.includes('_fill_suffix('),
       `the ${name} exit must say whether the page kept what was typed`);
+    // 2026-12-20 16:15: and whether the Send reached the network at all.
+    assert.ok(near.includes('_wire_suffix('),
+      `the ${name} exit must say whether the page sent anything`);
   }
+
+  // The snapshot has to be taken BEFORE the click, or the difference counts
+  // this round's own request and always reads as "the page sent".
+  const click = loop.indexOf('btn.click(');
+  const snap = loop.indexOf('wire_at_send = wire["n"]');
+  assert.ok(snap > 0 && click > 0, 'sanity: both still exist');
+  assert.ok(snap < click,
+    'the wire count must be snapshotted before the click, not after');
 });
 
 // ── 2026-12-20 15:42, fourth death on this path ───────────────────────────

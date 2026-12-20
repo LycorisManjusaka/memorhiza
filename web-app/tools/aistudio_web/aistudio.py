@@ -3356,6 +3356,34 @@ def _fill_suffix(short_fills):
     return " — the page did not keep what was typed: " + "; ".join(short_fills)
 
 
+def _wire_suffix(wire, at_send):
+    """Did the page put ANYTHING on the network for this Send?
+
+    The one reading that splits a dead send into its two halves, and the one
+    nobody had. MEASURED by hand three times on 2026-12-20 (15:42, 15:58,
+    16:15): each dump tagged `noturn` held the PREVIOUS round's response, so
+    the Send had produced no request at all — but finding that took opening
+    the dump and recognising a body that belonged to an earlier turn.
+
+      zero new requests -> the page never sent. The defect is on this side of
+          the wire: the click, the form state, or the control.
+      one or more      -> the page did send. The defect is past the wire, and
+          the file and recovery paths are the ones to read.
+
+    They point at opposite places to look, so the number travels in the
+    sentence rather than in the log. `wire["n"]` counts finished RPC requests
+    whatever their status, so a 4xx still counts as "the page sent" — that is
+    the honest split; a refused request is not a click that never happened.
+    """
+    if at_send is None:
+        return ""
+    sent = wire.get("n", 0) - at_send
+    if sent > 0:
+        return f" — the page put {sent} request(s) on the wire after the click"
+    return (" — the page put NOTHING on the wire after the click (so this is "
+            "not the model or the save: nothing was ever asked)")
+
+
 def _button_state(btn, seen=None, name=None):
     """What the clicked control looks like now: enabled / disabled / gone.
 
@@ -3969,6 +3997,11 @@ def cmd_fnreply(args):
                 f"a page-wide match instead ({how}). Not known why; measured "
                 f"2026-12-19 at 7 of 34 sends on an unchanged page.")
         t_send = time.time()
+        # ⚠ Snapshot BEFORE the click: everything the listener counted up to
+        # here belongs to earlier rounds (the await_n wait above runs with the
+        # listener already attached). The difference is the only thing that
+        # answers "did this Send reach the network".
+        wire_at_send = wire["n"]
         btn.click(timeout=act_limit(args))
         out(f"[fnreply] sent {len(results)} result(s) [Send found via {how}] "
             f"clicked {btn_text!r} aria={btn_aria!r}")
@@ -4154,7 +4187,8 @@ def cmd_fnreply(args):
                     break
                 raise RuntimeError("the page stopped generating 120s ago and the Drive "
                                    "file still has no answer" + _wall_suffix()
-                                   + _fill_suffix(short_fills))
+                                   + _fill_suffix(short_fills)
+                                   + _wire_suffix(wire, wire_at_send))
             elif time.time() - idle_since > 150 and not started:
                 # `started` is False: the click did not submit anything. The
                 # likely cause is that it was not the submit control (12/18:
@@ -4224,7 +4258,8 @@ def cmd_fnreply(args):
                 return fail("the page never started a turn after the function "
                             f"response was sent (clicked {btn_text!r} via {how};"
                             f" it is now {after})"
-                            + _wall_suffix() + _fill_suffix(short_fills),
+                            + _wall_suffix() + _fill_suffix(short_fills)
+                            + _wire_suffix(wire, wire_at_send),
                             page_boxes=boxes_now,
                             buttons=[] if known else seen,
                             button_total=n_btn, buttons_folded=known,

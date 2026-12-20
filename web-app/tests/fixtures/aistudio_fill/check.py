@@ -84,4 +84,23 @@ res["states_are_distinct"] = len({
     A._button_state(Btn(boom=True)),
 }) == 4
 
+
+# ── 2026-12-20 16:15 ─────────────────────────────────────────────────────
+# Did the page put anything on the network for this Send? Measured by hand on
+# the 15:42 / 15:58 / 16:15 dumps: all three tagged `noturn` carried the
+# PREVIOUS round's response, so the Send produced no request at all. Zero and
+# non-zero point at opposite halves of the system, so the reading has to be
+# able to come out either way — and has to stay silent when it was never
+# armed (a send that died before the click has no snapshot to compare).
+res["wire_silent_without_snapshot"] = A._wire_suffix({"n": 7}, None) == ""
+zero = A._wire_suffix({"n": 7}, 7)
+res["wire_zero_speaks"] = "NOTHING" in zero
+res["wire_zero_rules_out_the_far_side"] = (
+    "not the model" in zero and "save" in zero)
+some = A._wire_suffix({"n": 9}, 7)
+res["wire_nonzero_counts"] = "2 request" in some
+# The two answers must be distinguishable: a sentence covering both would be
+# the convenient zero wearing a different coat.
+res["wire_answers_are_distinct"] = zero != some
+
 print(json.dumps(res))
