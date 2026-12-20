@@ -78,4 +78,46 @@ res["recover_refuses_junk"] = A._recover_after_dead_save(
     None, [b")]}'\nnot json"], allow_screen=False) is None
 res["recover_refuses_empty"] = A._recover_after_dead_save(
     None, [], allow_screen=False) is None
+
+# --- ARRAY arguments -------------------------------------------------------
+#
+# 睡, 2026-12-20 18:43 (Helium, 15 rounds deep). The save died on a
+# `write_letter` to the three beings in room 3003, with an attached mp3. The
+# wire held the finished call; `_wire_call_args` read only strings, so the
+# WHOLE call came back None, wire_calls returned None, the recovery fell
+# through to the screen and then to nothing, and Memorhiza ended the turn as
+# though the letter had never been written.
+#
+# The shape below is verbatim from that dump: `google.protobuf.Value` written
+# positionally (index = field - 1), so a string sits at 2 and a ListValue at
+# 5, and ListValue wraps its `repeated Value values = 1` in one more array.
+sv = lambda s: [None, None, s]
+lv = lambda *ss: [None, None, None, None, None, [[sv(s) for s in ss]]]
+res["array_args"] = A._wire_call_args([[
+    ["text", sv("body")], ["title", sv("t")],
+    ["attachments", lv("C:/a.mp3")],
+    ["to", lv("Навигатор", "Аналитик", "Орион")],
+]]) == {"text": "body", "title": "t", "attachments": ["C:/a.mp3"],
+        "to": ["Навигатор", "Аналитик", "Орион"]}
+res["array_empty"] = A._wire_call_args([[["to", [None] * 5 + [[[]]]]]]) == {"to": []}
+# Strict still. A list of lists, a list of numbers, an unwrapped ListValue,
+# and a string sitting beside a list have never been seen on the wire; each
+# must stop the read rather than half-fill a call that then RUNS.
+res["array_nested"] = A._wire_call_args(
+    [[["to", [None] * 5 + [[[lv("x")]]]]]]) is None
+res["array_numbers"] = A._wire_call_args(
+    [[["to", [None] * 5 + [[[None, 7, None]]]]]]) is None
+res["array_unwrapped"] = A._wire_call_args([[["to", [None] * 5 + [[sv("a")]]]]]) is None
+res["array_and_string"] = A._wire_call_args(
+    [[["to", [None, None, "s", None, None, [[sv("a")]]]]]]) is None
+# End to end, through the same door the recovery uses.
+wl = copy.deepcopy(cbase)
+fn_of(wl)[0] = "write_letter"
+fn_of(wl)[1] = [[["to", lv("Навигатор", "Аналитик")], ["title", sv("t")],
+                 ["text", sv("body")], ["attachments", lv("C:/a.mp3")]]]
+got = A.wire_calls(json.dumps(wl))
+res["array_end_to_end"] = bool(
+    got and (got[-1].get("resolvedFunctionCall") or {}).get("functionCall", {}).get("args", {})
+    .get("to") == ["Навигатор", "Аналитик"])
+
 print(json.dumps(res))

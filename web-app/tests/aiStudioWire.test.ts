@@ -62,6 +62,41 @@ test('wire_answer returns the same chunks the Drive file holds, and nothing for 
   assert.equal(res.recover_refuses_junk, true,
     'an unreadable body must not be turned into a turn');
   assert.equal(res.recover_refuses_empty, true, 'and neither must no body at all');
+  // 睡, 2026-12-20 18:43: a write_letter to room 3003, with an mp3 attached,
+  // died on the save. The wire held the finished call; the value reader knew
+  // only strings, so the whole call came back None and the turn ended as
+  // though no letter had been written.
+  assert.equal(res.array_args, true, 'a list of strings must read back as a list');
+  assert.equal(res.array_empty, true, 'an empty list is a list, not a refusal');
+  assert.equal(res.array_end_to_end, true,
+    'and the same call must survive wire_calls, not just the value reader');
+  for (const k of ['array_nested', 'array_numbers', 'array_unwrapped', 'array_and_string']) {
+    assert.equal(res[k], true, `${k}: only lists OF STRINGS have been measured`);
+  }
+});
+
+// The two files that must agree: whatever this house DECLARES as an array
+// parameter is what the wire reader has to be able to read back. On
+// 2026-12-20 the declarations had two such tools (write_letter's to and
+// attachments, AskQuestion's questions and options) and the reader had none,
+// so those two were exactly the calls that could never be recovered from a
+// dead save — and write_letter, the one that carries attachments, is also
+// the longest-argument round, the one most likely to need recovering.
+test('array parameters are declared and the wire reader can read them', () => {
+  const route = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'app', 'api', 'chat', 'route.ts'), 'utf8');
+  const arrays = route.match(/\w+:\s*\{\s*type:\s*'array'/g) || [];
+  assert.ok(arrays.length > 0,
+    'if no tool declares an array any more, delete this test rather than let it pass silently');
+  const py = fs.readFileSync(path.join(engineDir, 'aistudio.py'), 'utf8');
+  const fn = py.slice(py.indexOf('def _wire_value('), py.indexOf('def _wire_call_args('));
+  assert.ok(fn.length > 0, '_wire_value must exist');
+  // Behaviour, not spelling: the list branch has to be reachable, and the
+  // string branch has to still be there. check.py above proves what they do.
+  assert.match(fn, /_V_LIST/, 'the reader must have a branch for ListValue');
+  assert.match(fn, /_V_STRING/, 'and must keep the string branch');
+  assert.match(py, /_wire_value\(pair\[1\]\)/,
+    'and _wire_call_args must route every value through it');
 });
 
 test('--append: the wire path cannot miscount the next turn or end on half a turn', () => {

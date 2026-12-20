@@ -2616,14 +2616,72 @@ def wire_answer(body):
     return chunks
 
 
+# One `google.protobuf.Value` is written positionally, index = field - 1:
+#   0 null · 1 number · 2 string · 3 bool · 4 struct · 5 list
+# Only the set member of the oneof is non-null, so the index holding
+# something names the type.
+_V_STRING = 2
+_V_LIST = 5
+_UNREADABLE = object()
+
+
+def _wire_value(w):
+    """One argument value off the wire, or `_UNREADABLE`.
+
+    MEASURED strings at index 2 across 22 dumps (2026-12-13..16: Read, Bash,
+    Grep, Glob, Edit). MEASURED lists of strings at index 5 on 2026-12-20
+    18:43 (睡, Helium, `20261220_184331_blank_0.json`): `write_letter`'s `to`
+    held three names and `attachments` one path, each written as
+    `[[item, item, ...]]` — ListValue wraps its `repeated Value values = 1`
+    in one more array.
+
+    ⚠ WHY THIS MATTERS MORE THAN ITS SIZE. Until this existed, the string-only
+    read returned None for the WHOLE call, so wire_calls() returned None, so
+    _recover_after_dead_save() fell through to the screen and then to nothing.
+    Two tools in this house declare array parameters — `write_letter`
+    (`to`, `attachments`) and `AskQuestion` (`questions`, `options`) — and
+    those were exactly the two whose answers could never be recovered. The
+    one that carries attachments is also the one whose arguments are longest,
+    which is the round most likely to need recovering at all.
+
+    Strict for the same reason the rest of this file is: a shape this has not
+    seen must not be half-read into a tool call that then RUNS. A number, a
+    bool, a struct, or a list of anything but strings returns `_UNREADABLE`,
+    and the caller goes back to waiting for the file.
+    """
+    if not (isinstance(w, list) and len(w) >= 3 and w[0] is None and w[1] is None):
+        return _UNREADABLE
+    if isinstance(w[_V_STRING], str):
+        if any(v is not None for v in w[_V_STRING + 1:]):
+            return _UNREADABLE
+        return w[_V_STRING]
+    if len(w) > _V_LIST and isinstance(w[_V_LIST], list):
+        if any(v is not None for v in w[_V_STRING:_V_LIST]):
+            return _UNREADABLE
+        if any(v is not None for v in w[_V_LIST + 1:]):
+            return _UNREADABLE
+        outer = w[_V_LIST]
+        if not (len(outer) == 1 and isinstance(outer[0], list)):
+            return _UNREADABLE
+        items = []
+        for it in outer[0]:
+            got = _wire_value(it)
+            # Only lists OF STRINGS have been measured. A nested list or a
+            # struct inside one stops the read here rather than guessing.
+            if got is _UNREADABLE or not isinstance(got, str):
+                return _UNREADABLE
+            items.append(got)
+        return items
+    return _UNREADABLE
+
+
 def _wire_call_args(blob):
-    """`[[ [key, [null, null, value]], ... ]]` -> `{key: value}`, or None.
+    """`[[ [key, value], ... ]]` -> `{key: value}`, or None.
 
     Strict for the same reason wire_answer() is: a shape this has not seen
-    must not be half-read into a tool call that then RUNS. Every argument
-    measured so far is a string (22 dumps, 2026-12-13..16: Read/Bash/Grep/
-    Glob/Edit, keys path/command/pattern/file_pattern/old_string/new_string).
-    A number or a bool would return None and leave the file as the contract.
+    must not be half-read into a tool call that then RUNS. Values are read by
+    `_wire_value` above, which knows strings and lists of strings and refuses
+    everything else.
     """
     if not (isinstance(blob, list) and len(blob) == 1 and isinstance(blob[0], list)):
         return None
@@ -2631,13 +2689,10 @@ def _wire_call_args(blob):
     for pair in blob[0]:
         if not (isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str)):
             return None
-        w = pair[1]
-        if not (isinstance(w, list) and len(w) >= 3 and w[0] is None and w[1] is None
-                and isinstance(w[2], str)):
+        got = _wire_value(pair[1])
+        if got is _UNREADABLE:
             return None
-        if any(v is not None for v in w[3:]):
-            return None
-        args[pair[0]] = w[2]
+        args[pair[0]] = got
     return args
 
 
