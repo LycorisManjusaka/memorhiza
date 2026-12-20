@@ -1,14 +1,12 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
 import { spawn } from 'child_process';
 import {
-  EAR_MODELS, earsCacheDir, hfCacheFolder, earModelPresent, describeEarsSetup,
+  EAR_MODELS, earModelsDir, hfCacheFolder, earModelPresent, describeEarsSetup,
   type EarsJob, type EarModel, type EarModelState,
 } from '@/lib/earsSetup';
-import { resolvePythonInterpreter, findRecognizerPath } from '@/lib/audioServices';
-import { ruTtsPaths } from '@/lib/ruTtsSetup';
+import { resolvePythonInterpreter, bundledEarEngine } from '@/lib/audioServices';
 
 // GET  /api/ears/setup        → which ear models are on disk, and what a run is doing
 // POST /api/ears/setup {model} → download one of them
@@ -32,8 +30,16 @@ function setJob(j: EarsJob | null) {
   globalThis.__earsSetupJob = j;
 }
 
-/** Recursive size, or 0. Called only while a download runs, so an idle
- *  Preferences screen does no disk walk. */
+/**
+ * Recursive size, or 0. Called only while a download runs, so an idle
+ * Preferences screen does no disk walk.
+ *
+ * ⚠ Symlinks count as zero, and that is correct here rather than a limitation.
+ * huggingface_hub 2.x leaves a symlink in each model's `blobs/` pointing into a
+ * shared store at the cache root; following both would count every large file
+ * twice. `e.isFile()` is already false for a symlink, so the bytes are counted
+ * once, where they actually are.
+ */
 function duBytes(p: string): number {
   let total = 0;
   const walk = (dir: string) => {
@@ -56,22 +62,23 @@ function duBytes(p: string): number {
  * and the refs behind with nothing in blobs, and reporting that as present
  * would hand the recognizer a model it cannot open.
  */
-function modelStates(cacheDir: string | null): EarModelState[] {
+function modelStates(cacheDir: string): EarModelState[] {
   return EAR_MODELS.map((m) => {
-    const base = cacheDir ? path.join(cacheDir, hfCacheFolder(m.repoId)) : '';
+    const base = path.join(cacheDir, hfCacheFolder(m.repoId));
     let present = false;
-    if (base) {
-      try {
-        present = earModelPresent(fs.readdirSync(path.join(base, 'blobs')));
-      } catch { present = false; }
-    }
+    try {
+      present = earModelPresent(fs.readdirSync(path.join(base, 'blobs')));
+    } catch { present = false; }
     return { key: m.key, repoId: m.repoId, present };
   });
 }
 
+function cacheDirNow(): string {
+  return earModelsDir(process.cwd(), process.env.MEMORHIZA_EAR_MODELS);
+}
+
 export async function GET() {
-  const recognizer = await findRecognizerPath();
-  const cacheDir = earsCacheDir(recognizer);
+  const cacheDir = cacheDirNow();
   const state = modelStates(cacheDir);
   const j = job();
 
@@ -79,24 +86,25 @@ export async function GET() {
   // percentage turned out to be unmeasurable ("if you cannot show a %, you can
   // still show how many MB have come down, can't you?"). The stream's progress
   // is inside HuggingFace's loader; the disk's progress is right here.
+  //
+  // ⚠ The whole cache, minus what was there when the job began. Walking only
+  // this model's own folder was measured at 4 MB for a 1,447 MB model — the
+  // weights are symlinks into the shared store, so the growth has to be read
+  // where the bytes land.
   let bytes: number | undefined;
-  if (j?.phase === 'running' && cacheDir) {
-    const m = EAR_MODELS.find((x) => x.key === j.model);
-    if (m) {
-      const n = duBytes(path.join(cacheDir, hfCacheFolder(m.repoId)));
-      if (n > 0) bytes = n;
-    }
+  if (j?.phase === 'running' && typeof j.bytesAtStart === 'number') {
+    const grown = duBytes(cacheDir) - j.bytesAtStart;
+    if (grown > 0) bytes = grown;
   }
 
   return NextResponse.json({
-    recognizer: recognizer || null,
     cacheDir,
     models: EAR_MODELS.map((m) => ({
       key: m.key, repoId: m.repoId, method: m.method, approxMb: m.approxMb,
       present: state.find((s) => s.key === m.key)?.present ?? false,
     })),
     job: j,
-    status: describeEarsSetup(state, j, cacheDir, bytes),
+    status: describeEarsSetup(state, j, bytes),
   });
 }
 
@@ -137,20 +145,31 @@ const DOWNLOAD_PY = [
 ].join('; ');
 
 async function runDownload(model: EarModel, cacheDir: string): Promise<void> {
+  // ⚠ Carries `bytesAtStart` forward. Every one of these used to build a whole
+  // new job object, which dropped the baseline on the first step and left the
+  // MB counter permanently absent — the same "whole object plus one field"
+  // shape that has eaten keys out of being settings and audio_services.json.
+  const keep = () => {
+    const j = job();
+    return { startedAt: j?.startedAt ?? Date.now(), bytesAtStart: j?.bytesAtStart };
+  };
   const fail = (detail: string, code?: number) => setJob({
-    phase: 'failed', model: model.key, detail, code,
-    startedAt: job()?.startedAt ?? Date.now(), endedAt: Date.now(),
+    phase: 'failed', model: model.key, detail, code, ...keep(), endedAt: Date.now(),
   });
   const step = (detail: string) => setJob({
-    phase: 'running', model: model.key, detail, startedAt: job()?.startedAt ?? Date.now(),
+    phase: 'running', model: model.key, detail, ...keep(),
   });
 
-  // Same interpreter every .py engine in this house uses. Asked via ru_tts's
-  // server.py because that is the single source for the question "which python
-  // runs an engine here" — ふわふわ's point on 2026-12-19 that the VoiceChanger
-  // and the ears should not each install their own.
-  const ru = ruTtsPaths(process.cwd(), os.homedir());
-  const py = resolvePythonInterpreter(ru.serverPy, process.env.PATH || '', fs.existsSync);
+  // The engine's own interpreter, resolved by the single source for "which
+  // python runs a .py engine here" — ふわふわ's point on 2026-12-19 that the
+  // VoiceChanger and the ears should not each install their own.
+  //
+  // ⚠ Anchored on ear_engine.py rather than ru_tts's server.py, so that when
+  // the ears venv exists the downloader runs in the very environment that will
+  // later open these files. Both venvs carry huggingface_hub 2.8.0 (measured),
+  // so this is not about capability — it is about the download and the read
+  // being unable to disagree about the cache layout.
+  const py = resolvePythonInterpreter(bundledEarEngine(), process.env.PATH || '', fs.existsSync);
   if ('error' in py) { fail(py.error, undefined); return; }
 
   const env = { ...process.env, PYTHONIOENCODING: 'utf-8' };
@@ -193,18 +212,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'unknown model', known: EAR_MODELS.map((m) => m.key) }, { status: 400 });
   }
 
-  const recognizer = await findRecognizerPath();
-  const cacheDir = earsCacheDir(recognizer);
-  if (!cacheDir) {
-    // Not an internal error: without a recognizer there is no reader for the
-    // bytes. The panel says this one in the reader's language.
-    return NextResponse.json({ error: 'no-recognizer' }, { status: 409 });
-  }
+  const cacheDir = cacheDirNow();
 
-  setJob({ phase: 'running', model: model.key, detail: 'starting', startedAt: Date.now() });
+  // The baseline for the MB counter, read once, before anything is fetched.
+  // Nothing exists yet on a fresh clone, so this is 0 there; on a machine that
+  // already holds the other model it is whatever that model weighs, and the
+  // counter still reports only what this download brings down.
+  let bytesAtStart = 0;
+  try { bytesAtStart = duBytes(cacheDir); } catch { bytesAtStart = 0; }
+
+  setJob({ phase: 'running', model: model.key, detail: 'starting', startedAt: Date.now(), bytesAtStart });
   runDownload(model, cacheDir).catch((e: unknown) => setJob({
     phase: 'failed', model: model.key, detail: (e as Error)?.message || 'unknown error',
-    startedAt: Date.now(), endedAt: Date.now(),
+    startedAt: Date.now(), bytesAtStart, endedAt: Date.now(),
   }));
   return NextResponse.json({ started: true, model: model.key });
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  EAR_MODELS, hfCacheFolder, earsCacheDir, earModelPresent, describeEarsSetup,
+  EAR_MODELS, hfCacheFolder, earModelsDir, earModelPresent, describeEarsSetup,
   type EarModelState,
 } from '@/lib/earsSetup';
 import { earsPanelVisible } from '@/lib/earsPanelGate';
@@ -15,28 +15,39 @@ import { earsPanelVisible } from '@/lib/earsPanelGate';
 // both models already, so every "missing" case would silently pass.
 
 test('the cache folder name matches what HuggingFace actually writes', () => {
-  // Not derived from documentation. These two folder names are sitting in the
-  // recognizer's .cache on this machine right now, which is the only reason
-  // this button can claim "what it downloads, the recognizer reads".
-  assert.equal(hfCacheFolder('kotoba-tech/kotoba-whisper-v1.1'),
-    'models--kotoba-tech--kotoba-whisper-v1.1');
+  // Not derived from documentation. Both caches on this machine — the
+  // recognizer's .cache and local_data/ear_models — hold folders of exactly
+  // this shape, measured side by side on 2026-12-21.
+  assert.equal(hfCacheFolder('kotoba-tech/kotoba-whisper-v2.0-faster'),
+    'models--kotoba-tech--kotoba-whisper-v2.0-faster');
   assert.equal(hfCacheFolder('Systran/faster-whisper-medium'),
     'models--Systran--faster-whisper-medium');
 });
 
-test('the download target is the recognizer\'s own cache, not local_data', () => {
-  // recognize.exe hardcodes download_root to `<its own dir>/.cache`
-  // (__main__.py:251,257) with no flag to change it. Putting the bytes anywhere
-  // else would leave a model nothing reads.
+// ⚠ RETRACTED 2026-12-21. The test here was:
+//
+//   test('the download target is the recognizer\'s own cache, not local_data', ...
+//     // recognize.exe hardcodes download_root to `<its own dir>/.cache`
+//     // (__main__.py:251,257) with no flag to change it. Putting the bytes
+//     // anywhere else would leave a model nothing reads.
+//     assert.equal(earsCacheDir(''), null);
+//
+// Every clause was true and it is reversed anyway, because the reader changed.
+// The bytes now feed `web-app/tools/ears/ear_engine.py`, which accepts a
+// download_root, so they go under local_data. What the old test called the
+// honest answer — null, no recognizer, nowhere to put them — was precisely the
+// state that left ふわふわ's 180W with prose and no buttons.
+test('the download target is a fact about this clone, never null', () => {
   assert.equal(
-    earsCacheDir('C:\\dev\\recognize-main\\src\\py-recognition\\dist\\recognize\\recognize.exe'),
-    path.join('C:\\dev\\recognize-main\\src\\py-recognition\\dist\\recognize', '.cache'));
+    earModelsDir('C:\\dev\\memorhiza\\web-app'),
+    path.join('C:\\dev\\memorhiza\\web-app', '..', 'local_data', 'ear_models'));
 
-  // No recognizer configured is not an error state to paper over: without an
-  // exe there is no reader for the bytes and no folder to put them in.
-  assert.equal(earsCacheDir(''), null);
-  assert.equal(earsCacheDir(null), null);
-  assert.equal(earsCacheDir(undefined), null);
+  // Honoured so the button cannot keep serving the old place after someone
+  // moves the engine's models with MEMORHIZA_EAR_MODELS.
+  assert.equal(earModelsDir('C:\\anything', 'D:\\models'), 'D:\\models');
+  assert.equal(earModelsDir('C:\\x\\web-app', '   '),
+    path.join('C:\\x\\web-app', '..', 'local_data', 'ear_models'),
+    'a blank override is not an override');
 });
 
 test('an interrupted download is not reported as a present model', () => {
@@ -61,16 +72,10 @@ test('the status code separates "none", "partial" and "ready"', () => {
     { key: 'ja', repoId: 'x', present: false },
     { key: 'other', repoId: 'y', present: false },
   ];
-  const cache = 'C:\\x\\.cache';
-
-  assert.equal(describeEarsSetup(both, null, cache).code, 'ready');
-  assert.deepEqual(describeEarsSetup(half, null, cache).missing, ['other']);
-  assert.equal(describeEarsSetup(half, null, cache).code, 'partial');
-  assert.equal(describeEarsSetup(none, null, cache).code, 'none');
-
-  // A missing recognizer outranks the models: there is no point naming which
-  // model is absent when there is nowhere to put either of them.
-  assert.equal(describeEarsSetup(none, null, null).code, 'no-recognizer');
+  assert.equal(describeEarsSetup(both, null).code, 'ready');
+  assert.deepEqual(describeEarsSetup(half, null).missing, ['other']);
+  assert.equal(describeEarsSetup(half, null).code, 'partial');
+  assert.equal(describeEarsSetup(none, null).code, 'none');
 });
 
 test('a failure carries the downloader\'s own words, and a run carries bytes', () => {
@@ -78,14 +83,14 @@ test('a failure carries the downloader\'s own words, and a run carries bytes', (
   const failed = describeEarsSetup(st, {
     phase: 'failed', model: 'ja', detail: 'downloading x: [Errno 11001] getaddrinfo failed',
     startedAt: 1, endedAt: 2,
-  }, 'C:\\x\\.cache');
+  });
   assert.equal(failed.code, 'failed');
   assert.match(failed.detail!, /getaddrinfo failed/,
     'the reason from pip/HuggingFace must survive to the screen verbatim');
 
   const running = describeEarsSetup(st, {
     phase: 'running', model: 'ja', detail: 'fetching', startedAt: Date.now() - 5000,
-  }, 'C:\\x\\.cache', 412 * 1024 * 1024);
+  }, 412 * 1024 * 1024);
   assert.equal(running.code, 'running');
   assert.ok(running.bytes! > 0, 'MB-on-disk is the measurable half of progress');
 
@@ -93,23 +98,68 @@ test('a failure carries the downloader\'s own words, and a run carries bytes', (
   // as "stopped" when it meant "nothing probed yet".
   const zero = describeEarsSetup(st, {
     phase: 'running', model: 'ja', detail: 'fetching', startedAt: Date.now(),
-  }, 'C:\\x\\.cache', 0);
+  }, 0);
   assert.equal(zero.bytes, undefined);
 });
 
-test('the Japanese model is the one recognize.exe actually loads today', () => {
-  // This is the promise the button can keep. kotoba-whisper-v2.0-faster scores
-  // better on the bilingual card's own CER table and is half the size, and it
-  // loaded and transcribed Japanese correctly here on 2026-12-20 — but nobody
-  // has yet run recognize.exe itself against it, and on a machine with no model
-  // at all, a download the recognizer cannot open leaves the ears with nothing.
+test('a download run keeps the byte baseline across its own steps', () => {
+  // ⚠ The counter is growth, not a total, because the weights land in a store
+  // shared by every model: a total opens at "2900 MB" one second into a fresh
+  // 1,447 MB fetch. The baseline is read once at POST and has to survive every
+  // step() and fail() in between — each of those used to rebuild the job object
+  // from scratch and drop it, which is the same "whole object plus one field"
+  // shape that has quietly eaten keys out of being settings.
+  const route = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'app', 'api', 'ears', 'setup', 'route.ts'), 'utf8');
+
+  const rebuilds = [...route.matchAll(/setJob\(\{[^}]*\}\)/g)].map(m => m[0]);
+  const running = rebuilds.filter(s => /phase: 'running'|phase: 'failed'/.test(s));
+  assert.ok(running.length >= 2, `expected the job to be rewritten in several places, saw ${running.length}`);
+  for (const s of running) {
+    assert.ok(/bytesAtStart|\.\.\.keep\(\)/.test(s),
+      'a job rewrite that omits bytesAtStart silently turns the MB counter off:\n' + s);
+  }
+});
+
+// ⚠ RETRACTED 2026-12-21, one day after it was written:
+//
+//   test('the Japanese model is the one recognize.exe actually loads today', ...
+//     // nobody has yet run recognize.exe itself against [v2.0-faster], and on a
+//     // machine with no model at all, a download the recognizer cannot open
+//     // leaves the ears with nothing.
+//     assert.equal(ja.repoId, 'kotoba-tech/kotoba-whisper-v1.1');
+//
+// Retired by one measurement, not by an argument: ふわふわ spoke into VRChat
+// through the native ear running v2.0-faster on the evening of 2026-12-20 and
+// every sentence came back, punctuated, 0.4–0.9 s each, zero errors. "What
+// recognize.exe can open" stopped being the question when the reader changed.
+
+test('the button downloads exactly what the engine loads', () => {
+  // ⚠ The instrument that matters most in this file. A button fetching one repo
+  // id while ear_engine.py defaults to another spends ~1.4 GB and leaves the
+  // ears exactly as deaf — and both files read correctly on their own, which is
+  // the shape that hid `engines.vosk_obj` for a day and the AskQuestion gap for
+  // a week. Two files, one claim, checked across the language boundary.
+  const engine = fs.readFileSync(
+    path.resolve(process.cwd(), 'tools', 'ears', 'ear_engine.py'), 'utf8');
+
   const ja = EAR_MODELS.find(m => m.key === 'ja')!;
-  assert.equal(ja.repoId, 'kotoba-tech/kotoba-whisper-v1.1');
-  assert.equal(ja.method, 'kotoba_whisper');
+  const defaultModel = /--model["'],\s*default=["']([^"']+)["']/.exec(engine)?.[1]
+    ?? /default=["']([^"']*kotoba[^"']*)["']/.exec(engine)?.[1];
+  assert.ok(defaultModel, 'could not find the engine\'s --model default to compare against');
+  assert.equal(ja.repoId, defaultModel,
+    'the Japanese button and the engine default must name the same repo id');
+
+  // And the folder both sides compute has to be the same one.
+  assert.match(engine, /ear_models/,
+    'the engine must still put its models in local_data/ear_models');
+  assert.match(engine, /MEMORHIZA_EAR_MODELS/,
+    'the override the TS side honours must still exist on the engine side');
 
   const other = EAR_MODELS.find(m => m.key === 'other')!;
-  assert.equal(other.method, 'faster_whisper',
-    'the non-Japanese ear goes through --whisper_model, which takes any repo id');
+  assert.equal(other.method, 'faster_whisper');
+  assert.equal(ja.method, 'faster_whisper',
+    'both go through faster-whisper now; kotoba_whisper was the recognizer path');
 });
 
 test('every string the ears panel shows exists in both languages', () => {
@@ -151,7 +201,6 @@ test('a ready machine still shows the model area', () => {
   assert.equal(earsPanelVisible('ready'), true);
   assert.equal(earsPanelVisible('partial'), true);
   assert.equal(earsPanelVisible('none'), true);
-  assert.equal(earsPanelVisible('no-recognizer'), true);
   assert.equal(earsPanelVisible('running'), true);
   assert.equal(earsPanelVisible('failed'), true);
 

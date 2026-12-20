@@ -99,7 +99,6 @@ export default function EarsSetupPanel() {
       return `${t('settings.ears.working')} (${status.elapsed ?? 0}s): ${status.detail || ''}${mb}`;
     }
     if (code === 'failed') return `${t('settings.ears.failed')}: ${status.detail || ''}`;
-    if (code === 'no-recognizer') return t('settings.ears.norecognizer');
     // 'ready' must not fall through to "this model is not here yet" — that
     // sentence is false the moment both are present, which is exactly the
     // state the panel used to hide in rather than describe.
@@ -113,34 +112,36 @@ export default function EarsSetupPanel() {
           shows as a check with its repo id rather than vanishing: the question
           a person brings to this area is usually "which one am I running, and
           can I change it", and a list that only shows gaps cannot answer the
-          first half. Deleting the folder named below turns a check back into a
-          button, which is the whole swap procedure. */}
-      {code !== 'no-recognizer' && (
-        <div className="flex flex-wrap items-center gap-2">
-          {models.map((m) => (m.present ? (
-            <span
-              key={m.key}
-              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs border border-[var(--border)] opacity-70"
-            >
-              <Check size={13} className="text-emerald-500" />
-              <span className="font-mono">{m.repoId}</span>
-            </span>
-          ) : (
-            <button
-              key={m.key}
-              onClick={() => start(m.key)}
-              disabled={!!busy || running}
-              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs border border-[var(--border)] hover:bg-[var(--hover)] disabled:opacity-50"
-            >
-              {running && data?.job?.model === m.key
-                ? <Loader2 size={13} className="animate-spin" />
-                : <DownloadCloud size={13} />}
-              {m.key === 'ja' ? t('settings.ears.getJa') : t('settings.ears.getOther')}
-              <span className="opacity-60">({m.approxMb} MB)</span>
-            </button>
-          )))}
-        </div>
-      )}
+          first half.
+
+          ⚠ No `code !== 'no-recognizer'` guard any more. That code cannot occur
+          since 2026-12-21, when the models stopped living beside recognize.exe,
+          and a branch that can never fire is a reader's dead end: it looks like
+          a case somebody handled. */}
+      <div className="flex flex-wrap items-center gap-2">
+        {models.map((m) => (m.present ? (
+          <span
+            key={m.key}
+            className="flex items-center gap-1.5 rounded px-2 py-1 text-xs border border-[var(--border)] opacity-70"
+          >
+            <Check size={13} className="text-emerald-500" />
+            <span className="font-mono">{m.repoId}</span>
+          </span>
+        ) : (
+          <button
+            key={m.key}
+            onClick={() => start(m.key)}
+            disabled={!!busy || running}
+            className="flex items-center gap-1.5 rounded px-2 py-1 text-xs border border-[var(--border)] hover:bg-[var(--hover)] disabled:opacity-50"
+          >
+            {running && data?.job?.model === m.key
+              ? <Loader2 size={13} className="animate-spin" />
+              : <DownloadCloud size={13} />}
+            {m.key === 'ja' ? t('settings.ears.getJa') : t('settings.ears.getOther')}
+            <span className="opacity-60">({m.approxMb} MB)</span>
+          </button>
+        )))}
+      </div>
 
       <div className="flex items-start gap-1.5 text-[11px] opacity-80">
         {code === 'failed' && <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber-500" />}

@@ -33,8 +33,14 @@
  *
  * So: hidden only while nothing is known yet. Never hidden for being fine.
  */
+// ⚠ 'no-recognizer' was removed from this union on 2026-12-21, when the models
+// stopped living beside recognize.exe and the download target became a fact
+// about the clone rather than a path a person had to supply first. The code is
+// unreachable now; leaving it listed would describe a case that no longer
+// exists to a reader who has no way to find that out. The gate still accepts
+// any string, so an old server sending it renders rather than vanishing.
 export type EarsStatusCode =
-  | 'no-recognizer' | 'ready' | 'partial' | 'none' | 'running' | 'failed';
+  | 'ready' | 'partial' | 'none' | 'running' | 'failed';
 
 /**
  * ⚠ Takes a plain string, not just `EarsStatusCode`. The value arrives over
