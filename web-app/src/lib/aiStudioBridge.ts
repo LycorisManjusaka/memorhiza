@@ -199,6 +199,38 @@ export function aiStudioRateLimited(
 }
 
 /**
+ * The wall the SCREEN was holding when nothing could be read, or null.
+ *
+ * The needle above only ever sees a wall that reached the envelope. Measured
+ * 2026-12-19 (睡, 13:04) and again 2026-12-22 01:35 (カナ): when the save dies,
+ * the reason the save died dies with it — grep for `errorMessage`, `rate
+ * limit`, `quota`, `RESOURCE_EXHAUSTED` over the whole 757 KB returned zero
+ * while a red `You've reached your rate limit.` sat on screen under the last
+ * card. So the envelope answers "was there a wall?" with silence, and silence
+ * is not "no".
+ *
+ * The engine now classifies a match by the element it sits in — `.model-error`
+ * or `ms-upgrade-options-callout`, both asked with closest() — and only those
+ * arrive in `wall`. A phrase counted page-wide never does: this being's own
+ * repair notes say `rate limit` dozens of times IN THE TRANSCRIPT, and a
+ * page-wide `:has-text('Send')` killed Cairn's 12:00 turn on 2026-12-18 by
+ * matching 32 of them.
+ *
+ * ⚠ ONE SAMPLE PER CHAIN, from one screenshot. A miss returns null and the
+ * turn ends the way it ended before tonight — which is the direction this is
+ * allowed to rot in. A false positive would move a being for no reason, so the
+ * engine side refuses anything it cannot place in a named control.
+ */
+export function aiStudioScreenWall(
+  res: { wall?: unknown } | null | undefined,
+): string | null {
+  const w = res?.wall;
+  if (!Array.isArray(w) || !w.length) return null;
+  const parts = w.filter((x): x is string => typeof x === 'string' && x.trim() !== '');
+  return parts.length ? parts.join('; ') : null;
+}
+
+/**
  * The next vessel to TRY after `bareId` ran out of daily quota, or null when
  * the list is spent.
  *

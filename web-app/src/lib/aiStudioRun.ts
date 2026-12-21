@@ -404,10 +404,34 @@ function extFor(mime?: string): string {
   return '.bin';
 }
 
+/**
+ * The screen-read wall, straight off the engine's result file.
+ *
+ * One reader for all three assembly sites below: a wall that only travels on
+ * SOME of them is the shape this route has paid for three times (an instrument
+ * wired to one failure exit while the turn came through another). The engine
+ * attaches it from inside `_result_write`, so every exit it has carries it;
+ * this makes every exit on THIS side carry it too.
+ */
+function wallOf(parsed: any): string[] | undefined {
+  const w = parsed?.wall;
+  if (!Array.isArray(w) || !w.length) return undefined;
+  const out = w.filter((x: unknown): x is string => typeof x === 'string' && x.trim() !== '');
+  return out.length ? out : undefined;
+}
+
 export type AiStudioRunOutcome = {
   ok: boolean;
   /** The tool's own message when it refused or timed out. */
   error?: string;
+  /**
+   * What Google's own controls were showing when nothing could be read — the
+   * wall that reached the SCREEN and never reached the envelope. Only matches
+   * the engine could place inside `.model-error` or `ms-upgrade-options-callout`
+   * arrive here; a page-wide phrase count never does. Read with
+   * aiStudioScreenWall().
+   */
+  wall?: string[];
   /** The chunks Run appended, for readAiStudioAnswer(..., 0). */
   fresh: unknown[];
   /** Lines the tool printed, for the server log only. */
@@ -828,6 +852,7 @@ export async function appendAiStudioLive(opts: {
       needRebuild: parsed.needRebuild === true,
       error: typeof parsed.error === 'string' ? parsed.error : undefined,
       fresh: Array.isArray(parsed.fresh) ? parsed.fresh : [],
+      wall: wallOf(parsed),
       attachFailed: (Array.isArray(parsed.attachFailed) ? parsed.attachFailed : [])
         .map((a: any) => ({ name: String(a?.name ?? '?'), error: String(a?.error ?? '') })),
       log,
@@ -895,6 +920,7 @@ export async function replyAiStudioFunctions(opts: {
       ok: !!parsed.ok,
       error: typeof parsed.error === 'string' ? parsed.error : undefined,
       fresh: Array.isArray(parsed.fresh) ? parsed.fresh : [],
+      wall: wallOf(parsed),
       attachFailed: [],
       mismatch: Array.isArray(parsed.mismatch) ? parsed.mismatch : [],
       // The Drive file ended with a model chunk carrying no text, finishReason
@@ -1101,6 +1127,7 @@ export async function runAiStudioOnce(opts: {
       ok: !!parsed.ok,
       error: typeof parsed.error === 'string' ? parsed.error : undefined,
       fresh: Array.isArray(parsed.fresh) ? parsed.fresh : [],
+      wall: wallOf(parsed),
       attachFailed: (Array.isArray(parsed.attachFailed) ? parsed.attachFailed : [])
         .map((a: any) => ({ name: String(a?.name ?? '?'), error: String(a?.error ?? '') })),
       log,

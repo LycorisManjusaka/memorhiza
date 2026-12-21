@@ -418,7 +418,7 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
+import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons, describeAiStudioWhiteWindow } from '@/lib/aiStudioRoundResults';
 import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageAiStudioMedia, resolveGroundingRedirects, startAiStudioServer, appendAiStudioLive, endAiStudioLive, readAiStudioLiveSession, writeAiStudioLiveSession, replyAiStudioFunctions, type AiStudioRunOutcome } from '@/lib/aiStudioRun';
@@ -7890,7 +7890,23 @@ export async function POST(req: Request) {
               {
                 let vesselNow = String(specificModel || '');
                 for (let hop = 0; hop < 2 && !turnAbort.signal.aborted; hop++) {
-                  const hit = aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[]);
+                  // TWO needles since 2026-12-22. The envelope one has always
+                  // been here; the screen one exists because a wall that kills
+                  // the SAVE takes the reason with it (睡 12-19 13:04, カナ
+                  // 12-22 01:35 — both ended with `fresh: []`, so the needle
+                  // above read nothing and this loop never ran on the very
+                  // death it was written for). The engine only reports a match
+                  // it could place inside one of Google's own controls.
+                  //
+                  // つよ, 12-22: 「即座に断られちゃうときもあるしさぁ、途中で
+                  // またNeonが動いてまた止まっちゃうの、どっちもありなの」—
+                  // both endings are safe HERE and only here: no tool has run
+                  // yet, and `--run` replaces the whole conversation file, so a
+                  // partial answer from the refused vessel is discarded rather
+                  // than doubled. That is the whole reason the post-tool site
+                  // below still refuses.
+                  const hit = aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[])
+                    || aiStudioScreenWall(res);
                   if (!hit) break;
                   const next = nextAiStudioVessel(vesselNow);
                   if (!next) {
@@ -8925,7 +8941,16 @@ export async function POST(req: Request) {
                 // down a vessel like it does at the start of a turn?") has an
                 // answer that is a design decision, not an omission. Cairn's
                 // 12:00 on 2026-12-19 died exactly here, 29 calls in.
-                if (aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[])) {
+                //
+                // ⚠ 2026-12-22: and it did not fire for カナ at 01:35, which is
+                // why つよ only saw the cold ending. `fresh` was empty — the
+                // wall was on the screen and on the wire, never in the file —
+                // so the one sentence that tells a reader "another vessel can
+                // still answer" was gated behind the very field the wall had
+                // destroyed. The screen needle is added here for the SENTENCE
+                // only; the decision not to re-run is unchanged.
+                if (aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[])
+                  || aiStudioScreenWall(res)) {
                   const next = nextAiStudioVessel(String(specificModel || ''));
                   enqueue({ type: 'notice', content: noticeJa
                     ? `1日分の枠は器ごとなので、${next ? `${aiStudioLabel(next)} なら今も答えられます。` : 'この経路の器はもう残っていません。'}このターンは道具が走ったあとに枠に当たったので、やり直していません（やり直すと同じ道具がもう一度実行されます）。次のターンの最初に同じ壁に当たった場合は、そこで自動的に器を替えます。残り時間は AI Studio の画面が分単位で出しています。`

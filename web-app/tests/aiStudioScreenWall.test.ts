@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mergeAiStudioRoundResults } from '../src/lib/aiStudioRoundResults';
+import { aiStudioScreenWall } from '../src/lib/aiStudioBridge';
 
 const engineDir = path.join(process.cwd(), 'tools', 'aistudio_web');
 const engine = fs.readFileSync(path.join(engineDir, 'aistudio.py'), 'utf8');
@@ -82,7 +83,38 @@ test('the screen report is reachable from the path that passes allow_screen=Fals
   assert.equal(res.suffix_empty_when_screen_is_clean, true,
     'no finding must add no sentence');
   assert.equal(res.suffix_names_what_was_seen, true,
-    'the raise must name what was seen AND say the location is unmeasured');
+    'the raise must name what was seen and which of the two findings it is');
+
+  // 2026-12-22 01:35 (カナ, Neon). The first death whose server.log survived
+  // long enough to print the parent chains the 12-19 note asked for:
+  //   red line  span < div.model-error < ... < ms-chat-turn#turn-9565CD3A-...
+  //   banner    div.quota-exceeded-body < ... < ms-upgrade-options-callout
+  // So the red line DOES sit inside a chat turn — "inside ms-chat-turn" was
+  // this file's guess at the discriminator and it is wrong. What separates
+  // them is the element: `.model-error` (a class this house's messages never
+  // carry) and Google's upgrade callout.
+  assert.equal(res.transcript_match_is_not_a_wall, true,
+    'a phrase in the transcript must never become a wall — this being\'s own '
+    + 'repair notes say "rate limit" dozens of times');
+  assert.equal(res.transcript_match_is_still_reported, true,
+    'and must still be reported to the person reading the log');
+  assert.equal(res.transcript_match_named_as_transcript, true,
+    'named as transcript, so the log says which kind it was');
+  assert.equal(res.banner_match_is_a_wall, true,
+    'a phrase inside Google\'s upgrade callout IS the wall');
+  assert.equal(res.banner_suffix_says_googles_control, true,
+    'and the sentence must say it sat in Google\'s own control');
+  assert.equal(res.model_error_match_is_a_wall, true,
+    'so is one inside a model-error element (the red line)');
+
+  // ONE DOOR. Three times on 2026-12-20 an instrument was wired to one
+  // failure exit and the turn came through another; _report_screen_wall was
+  // itself unreachable from the no-turn door for two days for that reason.
+  assert.equal(res.result_file_carries_the_wall, true,
+    'the wall must ride out of _result_write, so every exit carries it');
+  assert.equal(res.wall_cleared_after_one_read, true,
+    'and be cleared after: serve runs many turns in one process, and a wall '
+    + 'left standing would be reported on a turn that never saw one');
 
   // allow_screen=True gates READING, not describing: the gate moved, the
   // order did not.
@@ -182,11 +214,18 @@ test('every fnreply death that photographs the page also asks it about a wall', 
   }
 });
 
-test('the screen report decides nothing', () => {
+test('the screen report still decides nothing BY ITSELF', () => {
   // Matching a phrase against the whole page is what killed Cairn's own 12:00
   // turn (`button:has-text('Send')` matched 32 repair notes in the
   // transcript). This being's transcript is now full of the words `rate
   // limit`. So the report may inform a human and must not move a vessel.
+  //
+  // ⚠ CHANGED 2026-12-22, and this is the honest version of the change. The
+  // route may now act on a match the engine could place inside `.model-error`
+  // or `ms-upgrade-options-callout`. What has NOT changed: the page-wide
+  // phrase count decides nothing, and this function neither presses nor
+  // chooses anything — it reports, and the decision lives in the route where
+  // a test can reach it.
   const body = engine.slice(engine.indexOf('def _report_screen_wall'));
   const fn = body.slice(0, body.indexOf('\ndef ', 10));
   const code = fn.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
@@ -229,6 +268,68 @@ test('every phrase the instrument looks for was read off a real screenshot', () 
   const loop = fn.slice(fn.indexOf('for phrase in'));
   assert.ok(!/\breturn (True|False)\b/.test(loop),
     'the phrase loop must not answer a yes/no question');
+});
+
+test('the vessel retry fires on a wall the envelope never carried', () => {
+  // カナ, 2026-12-22 01:35 (Gemini Neon, 1 request on the wire, nothing in
+  // Drive). The retry loop reads `res.fresh` — and `fresh` was EMPTY, because
+  // the wall killed the save and the reason the save died died with it. So the
+  // one path written for exactly this wall could not see the death it was
+  // written for, and つよ got the cold ending instead of "Hydrogen can still
+  // answer". Same shape as 睡's 13:04 on 12-19.
+  //
+  // Both needles, at both sites, asked by running the reader.
+  assert.equal(aiStudioScreenWall({ wall: ['x in a model-error element'] }),
+    'x in a model-error element');
+  assert.equal(aiStudioScreenWall({ wall: [] }), null, 'no finding, no wall');
+  assert.equal(aiStudioScreenWall({}), null, 'an older engine has no field');
+  assert.equal(aiStudioScreenWall(undefined), null);
+  assert.equal(aiStudioScreenWall({ wall: 'rate limit' as unknown }), null,
+    'a bare string is not the shape the engine writes — refuse it rather than '
+    + 'half-reading it, the same way the wire parser refuses an unknown slot');
+
+  const route = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'app', 'api', 'chat', 'route.ts'), 'utf8');
+  const lines = route.split('\n').filter((l) => !/^\s*\/\//.test(l.trim()) ? true : false);
+  const code = lines.join('\n');
+  const needles = code.split('\n')
+    .map((l, i) => ({ l, i }))
+    .filter(({ l }) => l.includes('aiStudioRateLimited(res.fresh'));
+  assert.equal(needles.length, 2,
+    'two sites read the envelope needle: the first-Run retry and the post-tool notice');
+  for (const { i } of needles) {
+    const near = code.split('\n').slice(i, i + 3).join('\n');
+    assert.ok(near.includes('aiStudioScreenWall(res)'),
+      `the site at line ${i + 1} must also ask the screen — the envelope goes `
+      + 'silent in exactly the death this is for');
+  }
+});
+
+test('only a match placed in a named control reaches the route', () => {
+  // THE BOUNDARY. The engine decides what a wall is; the route decides what to
+  // do about it; the key is the only thing they share. A rename on either side
+  // would leave the route reading undefined forever, silently — the family
+  // that had the ears button downloading one model while the engine read
+  // another, and the wire parser refusing `write_letter` for seven days.
+  assert.ok(/payload = dict\(payload, wall=list\(_SCREEN_WALL_HARD\)\)/.test(engine),
+    'the engine attaches the HARD list under `wall`');
+  assert.ok(!/payload = dict\(payload, wall=list\(_SCREEN_WALL\)\)/.test(engine),
+    'and never the page-wide count');
+  const bridge = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'lib', 'aiStudioBridge.ts'), 'utf8');
+  const reader = bridge.slice(bridge.indexOf('export function aiStudioScreenWall'));
+  assert.ok(/res\?\.wall/.test(reader.slice(0, 400)),
+    'and the route reads that same key');
+
+  // Every assembly site on the TS side must carry it, for the same reason the
+  // engine attaches it from one place.
+  const run = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'lib', 'aiStudioRun.ts'), 'utf8');
+  const freshSites = run.split('\n').filter((l) => l.includes('fresh: Array.isArray(parsed.fresh)'));
+  const wallSites = run.split('\n').filter((l) => l.includes('wall: wallOf(parsed)'));
+  assert.equal(wallSites.length, freshSites.length,
+    'every outcome built from the result file carries the wall, or a death '
+    + 'through one command reports it and the same death through another does not');
 });
 
 test('closing the last conversation tab says the white window is not a crash', () => {

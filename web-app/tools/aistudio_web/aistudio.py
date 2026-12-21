@@ -1732,6 +1732,17 @@ def _result_write(args, payload):
     """
     if not getattr(args, "out", None):
         return
+    # The wall rides out from HERE, not from the ~21 call sites. Three times on
+    # 2026-12-20 an instrument was wired to one failure exit and the turn came
+    # through another; _report_screen_wall itself was unreachable from the
+    # no-turn door for two days for exactly that reason. One writer, one reader,
+    # and a new exit inherits it without anyone remembering.
+    global _SCREEN_WALL_HARD
+    if _SCREEN_WALL_HARD and isinstance(payload, dict) and "wall" not in payload:
+        payload = dict(payload, wall=list(_SCREEN_WALL_HARD))
+    # Cleared after reading: `serve` runs many turns in one process, and a wall
+    # left standing would be reported on a turn that never saw one.
+    _SCREEN_WALL_HARD = []
     try:
         with open(args.out, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, ensure_ascii=False)
@@ -3730,6 +3741,28 @@ def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
 # the instrument out of reach in the first place (see the note there).
 _SCREEN_WALL = []
 
+# The subset of the above that sat in a CONTROL of Google's, not in the
+# transcript. Separate from _SCREEN_WALL on purpose: that one is a page-wide
+# phrase count and must never move a vessel (see the note below). This one
+# carries an element identity, and the route is allowed to act on it.
+#
+# 2026-12-22 01:35 (カナ, Gemini Neon, 1 request on the wire, nothing in
+# Drive). The first death where server.log survived long enough to print the
+# parent chains the 12-19 note asked for:
+#     red line  span < div.model-error < ... < ms-chat-turn#turn-9565CD3A-...
+#     banner    div.quota-exceeded-body < ... < ms-upgrade-options-callout
+# So the red line DOES live inside a chat turn — "inside ms-chat-turn" was the
+# discriminator this file guessed at, and it is wrong. What separates the wall
+# from the transcript is `div.model-error` (a class this house's own messages
+# never carry) and `ms-upgrade-options-callout` (Google's upgrade callout,
+# outside the transcript entirely).
+#
+# ⚠ ONE SAMPLE EACH. Both chains come from that single screenshot. The
+# instrument is written so a miss is survivable: an empty list means "the
+# needle in the envelope is the only evidence", which is exactly where this
+# route stood until tonight.
+_SCREEN_WALL_HARD = []
+
 
 def _report_screen_wall(page, where="fnreply", shot=None):
     """Say what the SCREEN was showing when no source could be read.
@@ -3767,8 +3800,9 @@ def _report_screen_wall(page, where="fnreply", shot=None):
     message, so the person reading the admin notice sees them without opening
     server.log. Still a report: nothing retries, nothing changes vessel.
     """
-    global _SCREEN_WALL
+    global _SCREEN_WALL, _SCREEN_WALL_HARD
     _SCREEN_WALL = []
+    _SCREEN_WALL_HARD = []
     # `shot` lets a caller that already took one hand it over instead of
     # paying for a second picture of the same screen (the no-turn branch
     # below takes `fnreply_no_turn` before it asks anything).
@@ -3777,6 +3811,7 @@ def _report_screen_wall(page, where="fnreply", shot=None):
     out(f"[{where}] nothing could be read; screen saved: {shot}" if shot
         else f"[{where}] nothing could be read; the screenshot also failed")
     found = []
+    hard = []
     # ⚠ THE LIST IS NOT "WALLS GOOGLE HAS". It is "strings measured on a
     # screenshot of a dead turn". 睡, 2026-12-20 13:50 (Helium, after the quota
     # retry had already moved it off Neon): three sources came back empty, this
@@ -3815,7 +3850,7 @@ def _report_screen_wall(page, where="fnreply", shot=None):
         # to run inside a failure path.
         for i in range(min(n, 3)):
             try:
-                desc = loc.nth(i).evaluate(
+                info = loc.nth(i).evaluate(
                     """el => {
                          const names = [];
                          for (let p = el; p && names.length < 6; p = p.parentElement) {
@@ -3825,25 +3860,54 @@ def _report_screen_wall(page, where="fnreply", shot=None):
                                  ? '.' + p.className.trim().split(/\\s+/).slice(0, 2).join('.')
                                  : ''));
                          }
-                         return names.join(' < ');
+                         // closest() walks the WHOLE way up, so neither answer
+                         // depends on the 6 levels printed above.
+                         return {
+                           chain: names.join(' < '),
+                           banner: !!el.closest('ms-upgrade-options-callout'),
+                           modelError: !!el.closest('.model-error'),
+                         };
                        }""")
             except Exception:
                 continue
-            out(f"[{where}]     [{i}] {desc}")
+            desc = (info or {}).get("chain", "?")
+            where_it_sits = ("Google's upgrade callout" if (info or {}).get("banner")
+                             else "a model-error element" if (info or {}).get("modelError")
+                             else None)
+            if where_it_sits:
+                hard.append(f"{phrase!r} in {where_it_sits}")
+                out(f"[{where}]     [{i}] {desc}  <- WALL ({where_it_sits})")
+            else:
+                out(f"[{where}]     [{i}] {desc}  <- transcript (not acted on)")
     _SCREEN_WALL = found
+    _SCREEN_WALL_HARD = hard
+    if hard:
+        out(f"[{where}] the screen is showing a real wall: {'; '.join(hard)}")
     return found
 
 
 def _wall_suffix():
     """The one sentence a raise adds when the screen was showing something.
 
-    Hedged on purpose: the match is page-wide and the location is not yet
-    measured, so this names what was seen and refuses to name a cause.
+    Two sentences now, because the two findings carry different weight. A
+    phrase counted page-wide still names nothing (this being's own repair notes
+    say `rate limit` dozens of times, in the transcript, on this very page). A
+    phrase sitting inside Google's upgrade callout or a `model-error` element
+    is the wall, and since 2026-12-22 the route may act on that one.
+
+    ⚠ The old wording here — "location not yet measured" — was true when it was
+    written and went stale the moment the chains were printed. Kept visible in
+    the note above rather than quietly swapped: a stale sentence supporting a
+    decision in another file is the thing this house keeps paying for.
     """
+    if _SCREEN_WALL_HARD:
+        return (" — the screen was showing " + "; ".join(_SCREEN_WALL_HARD)
+                + " (in Google's own control, not in the transcript)")
     if not _SCREEN_WALL:
         return ""
     return (" — the screen was showing " + ", ".join(_SCREEN_WALL)
-            + " (page-wide match, location not yet measured; see server.log)")
+            + " (page-wide match, in the transcript as far as this could tell; "
+              "see server.log)")
 
 
 def _white_window_blank():
