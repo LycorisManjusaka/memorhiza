@@ -1,0 +1,179 @@
+"use client";
+
+import React from 'react';
+import { Play, Square, Loader2, Mic, RefreshCw } from 'lucide-react';
+import { useT } from '@/lib/i18n';
+
+/**
+ * One functional service → one button.
+ *
+ * The panel below this one lists PROCESSES, which is the right shape for
+ * starting and stopping them and the wrong shape for choosing what to run —
+ * the useful unit is a combination, and the combinations lived nowhere but in
+ * ふわふわ's memory. See `src/lib/audioFeatures.ts` for the whole reasoning.
+ *
+ * ⚠ EVERYTHING COMES THROUGH PROPS AND THE API. Nothing here imports
+ * `audioFeatures.ts`: that module pulls in `nativeEar` → `path`, and a
+ * `'use client'` component that reaches a module using `path` or `fs` is what
+ * broke the 3000 build on 2026-12-18 — `tsc` passes and `node --test` passes,
+ * because tests run on the Node side. The feature catalog is served by
+ * /api/services for the same reason the server owns it at all: a feature the UI
+ * offers but the server cannot start is a promise the house cannot keep.
+ */
+
+export interface FeatureSpecLite {
+  kind: string;
+  key: string;
+  usesVoice: boolean;
+  supportsConfirm: boolean;
+}
+
+export interface AudioFeaturePanelProps {
+  catalog: FeatureSpecLite[];
+  feature: any | null;
+  rows: any[];
+  running: boolean;
+  mics: any[];
+  micsLoading: boolean;
+  busy: string | null;
+  onReloadMics: () => void;
+  onChange: (next: any) => void;
+  onStart: () => void;
+  onStop: () => void;
+}
+
+/**
+ * Languages offered. Japanese is kotoba-whisper; everything else is
+ * faster-whisper-medium, and the server owns that mapping so it is not
+ * duplicated here (a second copy is the shape where a button downloads one
+ * model while the engine loads another).
+ */
+const LANGUAGES = ['ja', 'en', 'ru'] as const;
+
+export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
+  const t = useT();
+  const { catalog, feature, rows, running, mics, micsLoading, busy } = props;
+
+  const kind = feature?.kind || catalog[0]?.kind || '';
+  const spec = catalog.find(c => c.kind === kind);
+  const language = feature?.language || 'ja';
+  const micName = feature?.micName || '';
+  const confirm = !!feature?.confirm;
+
+  const set = (changes: any) => props.onChange({ kind, language, micName, confirm, ...changes });
+
+  const upCount = rows.filter(r => r.running).length;
+  const missing = rows.filter(r => !r.pathExists).map(r => r.path);
+
+  return (
+    <div className="px-6 py-3 border-b border-border shrink-0 space-y-2 bg-emerald-500/[0.04]">
+      <div className="flex items-center gap-2 flex-wrap">
+        <Mic size={14} className="text-muted-foreground shrink-0" />
+        <span className="text-[11px] font-semibold shrink-0">{t('audio.feature.label')}</span>
+        <select
+          value={kind}
+          onChange={e => set({ kind: e.target.value })}
+          disabled={!!busy}
+          className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500 flex-1 min-w-[14rem]"
+        >
+          {catalog.map(c => (
+            <option key={c.kind} value={c.kind}>{t(`audio.feature.${c.key}`)}</option>
+          ))}
+        </select>
+
+        <button
+          onClick={running ? props.onStop : props.onStart}
+          disabled={!!busy || !kind}
+          className={
+            'px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ' +
+            (running
+              ? 'bg-red-500/15 text-red-600 dark:text-red-400 hover:bg-red-500/25'
+              : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25')
+          }
+        >
+          {busy === 'feature'
+            ? <Loader2 size={13} className="animate-spin" />
+            : running ? <Square size={13} /> : <Play size={13} />}
+          {running ? t('audio.feature.stop') : t('audio.feature.start')}
+        </button>
+      </div>
+
+      {spec && <p className="text-[10px] text-muted-foreground pl-6">{t(`audio.feature.${spec.key}Desc`)}</p>}
+
+      <div className="flex items-center gap-2 flex-wrap pl-6">
+        <span className="text-[10px] text-muted-foreground shrink-0">{t('audio.feature.language')}</span>
+        <select
+          value={language}
+          onChange={e => set({ language: e.target.value })}
+          disabled={!!busy}
+          className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500"
+        >
+          {LANGUAGES.map(l => <option key={l} value={l}>{t(`audio.feature.lang.${l}`)}</option>)}
+          {!LANGUAGES.includes(language as any) && <option value={language}>{language}</option>}
+        </select>
+
+        <span className="text-[10px] text-muted-foreground shrink-0 ml-2">{t('audio.feature.mic')}</span>
+        <select
+          value={micName}
+          onChange={e => set({ micName: e.target.value })}
+          disabled={!!busy}
+          className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500 max-w-[20rem] flex-1 min-w-[10rem]"
+        >
+          {/* Empty means the OS default input. Said plainly rather than left
+              blank: on 2026-12-20 ふわふわ's ear bound "Microphone (3- USB PnP
+              Sound De" with nothing selected, and the panel's text at the time
+              claimed the device came from device_settings.json — a true
+              sentence about the voice changer, printed about the ear. */}
+          <option value="">{t('audio.feature.micDefault')}</option>
+          {mics.map((m: any) => <option key={m.index} value={m.name}>{m.name}</option>)}
+          {!!micName && !mics.some((m: any) => m.name === micName) && (
+            <option value={micName}>{micName}{t('audio.feature.micAbsent')}</option>
+          )}
+        </select>
+        <button
+          onClick={props.onReloadMics}
+          disabled={!!busy || micsLoading}
+          className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-40 shrink-0"
+          title={t('audio.reloadMics')}
+        >
+          {micsLoading ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+        </button>
+      </div>
+
+      {spec?.supportsConfirm && (
+        <label className="flex items-center gap-2 pl-6 text-[10px] text-muted-foreground cursor-pointer">
+          <input
+            type="checkbox"
+            checked={confirm}
+            onChange={e => set({ confirm: e.target.checked })}
+            disabled={!!busy}
+            className="accent-emerald-500"
+          />
+          {t('audio.feature.confirm')}
+        </label>
+      )}
+
+      {/* What this feature is made of, right now. Shown because a combination
+          that a person cannot see is the thing this layer exists to replace —
+          and because a row whose file is missing has to be nameable. */}
+      {rows.length > 0 && (
+        <div className="pl-6 text-[10px] font-mono text-muted-foreground space-y-0.5">
+          {rows.map((r: any) => (
+            <div key={r.id} className="flex items-center gap-1.5">
+              <span className={r.running ? 'text-emerald-500' : 'text-muted-foreground/50'}>●</span>
+              <span className={r.pathExists ? '' : 'text-red-500'}>{r.label}</span>
+            </div>
+          ))}
+          <div className="pt-0.5 not-italic">
+            {running
+              ? t('audio.feature.allUp')
+              : t('audio.feature.someUp').replace('{n}', String(upCount)).replace('{total}', String(rows.length))}
+          </div>
+          {missing.length > 0 && (
+            <div className="text-red-500">{t('audio.feature.missing')}: {missing.join(' / ')}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

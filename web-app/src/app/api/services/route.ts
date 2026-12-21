@@ -24,7 +24,13 @@ import {
   setDefaultOutputDevice,
   loadOutputDeviceId,
   saveOutputDeviceId,
+  getFeatureStatus,
+  startFeature,
+  stopFeature,
+  saveFeature,
+  probeService,
 } from '@/lib/audioServices';
+import { FEATURES, featureSpec, isLegacyRow, normalizeFeature } from '@/lib/audioFeatures';
 import { startEnginesForIdentities } from '@/lib/ttsEngines';
 
 // Control panel for the audio-session helper processes.
@@ -40,15 +46,27 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 export async function GET() {
-  const [services, monitors, monitorIndex, outputDevices, outputDeviceId] = await Promise.all([
-    getServiceStatuses(),
-    listMonitors(),
-    loadMonitorIndex(),
-    listOutputDevices(),
-    loadOutputDeviceId(),
-  ]);
+  const [services, monitors, monitorIndex, outputDevices, outputDeviceId, feature] =
+    await Promise.all([
+      getServiceStatuses(),
+      listMonitors(),
+      loadMonitorIndex(),
+      listOutputDevices(),
+      loadOutputDeviceId(),
+      getFeatureStatus(),
+    ]);
   return NextResponse.json({
     host: hostKey(), services, monitors, monitorIndex, outputDevices, outputDeviceId,
+    // The chosen feature, the processes it expands into right now, and whether
+    // they are up. `catalog` is sent rather than hard-coded in the panel so a
+    // feature cannot be offered by the UI that the server cannot start.
+    feature: feature.feature, featureRows: feature.rows, featureRunning: feature.running,
+    catalog: FEATURES,
+    // Counted HERE, not in the panel. The panel is a client component and
+    // audioFeatures.ts reaches `path` through nativeEar — the import that broke
+    // the 3000 build on 2026-12-18. A second copy of the rule in the UI would
+    // also be a rule that can drift from the one the delete actually uses.
+    legacyCount: services.filter(isLegacyRow).length,
   });
 }
 
@@ -168,6 +186,59 @@ export async function POST(req: Request) {
       });
       await saveServices([...current, def]);
       return NextResponse.json({ ok: true, added: def.id, services: await getServiceStatuses() });
+    }
+
+    if (action === 'clearLegacy') {
+      // Remove the rows the feature layer now composes, keeping everything a
+      // person registered by hand (the work PC's teams_bridge.py). Stops them
+      // first: deleting a row leaves its process running with nothing left in
+      // the panel that can stop it.
+      const current = await loadServices();
+      const legacy = current.filter(isLegacyRow);
+      const results = [];
+      for (const d of legacy.slice().reverse()) {
+        const { running } = await probeService(d);
+        if (running) results.push(await stopService(d));
+      }
+      await saveServices(current.filter(s => !isLegacyRow(s)));
+      results.push({
+        id: '_legacy', label: 'Old rows', ok: true,
+        message: `removed ${legacy.length}`,
+      });
+      const left = await getServiceStatuses();
+      return NextResponse.json({
+        ok: true, results, services: left,
+        legacyCount: left.filter(isLegacyRow).length,
+      });
+    }
+
+    if (action === 'setFeature') {
+      // Save the choice without starting anything. Picking a language from a
+      // dropdown must not launch a model load.
+      await saveFeature(body.feature ? normalizeFeature(body.feature) : null);
+      const st = await getFeatureStatus();
+      return NextResponse.json({ ok: true, feature: st.feature, featureRows: st.rows, featureRunning: st.running });
+    }
+
+    if (action === 'startFeature' || action === 'stopFeature') {
+      let results;
+      if (action === 'stopFeature') {
+        results = await stopFeature();
+      } else {
+        const cfg = normalizeFeature(body.feature);
+        if (!cfg) return NextResponse.json({ error: 'no feature given' }, { status: 400 });
+        // Engines FIRST, and only for a feature that reads out — the voice
+        // changer expects its engine to already be listening, and startEngine
+        // returns before the model is loaded. Not mirrored on stop: an engine
+        // may be serving another being, or a TTS call outside this session.
+        const engineRows = featureSpec(cfg.kind)?.usesVoice ? await startEnginesForIdentities() : [];
+        results = [...engineRows, ...(await startFeature(cfg))];
+      }
+      const st = await getFeatureStatus();
+      return NextResponse.json({
+        ok: results.every(r => r.ok), results,
+        feature: st.feature, featureRows: st.rows, featureRunning: st.running,
+      });
     }
 
     if (action === 'startAll' || action === 'stopAll') {

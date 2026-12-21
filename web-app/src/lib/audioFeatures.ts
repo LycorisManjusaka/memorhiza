@@ -1,0 +1,255 @@
+/**
+ * What a person actually wants to switch on, and which processes that is.
+ *
+ * WHY THIS LAYER EXISTS
+ * audio_services.json is a flat list of processes. That shape is right for
+ * starting and stopping things — see audioServices.ts — and wrong for choosing
+ * what to run, because the useful unit is a COMBINATION. ふわふわ, 2026-12-21,
+ * after four of them had accumulated:
+ *
+ *   "機能的な「サービス」は数字（1〜4）で書いたけれど、それを実行するには列挙した
+ *    audio_services.json の中の物を正しい組み合わせとして実行しなければならなかっ
+ *    たのよ。それが複雑で、おかしいの。一つの機能的なサービス→一つのボタンでやり
+ *    たいの。"
+ *
+ * The combinations were never written down anywhere. They lived in her memory,
+ * and the panel could not help, because from the panel's side there was no such
+ * thing as a combination — only rows, each of which could be toggled
+ * independently into a configuration that silently does nothing.
+ *
+ * ⚠ THE COMPOSITION IS DERIVED, NOT STORED
+ * This is the whole point, and it is the reason this file is pure. What gets
+ * saved is the CHOICE (kind + language + mic + confirm). The process list is
+ * computed from it on every start. If it were stored, the two would drift — the
+ * exact shape this house keeps finding (user_identity's two stores, the vosk
+ * check that read one place while the data lived in another, the comment in one
+ * file that justified a decision in another). A derived list cannot drift from
+ * the choice it was derived from.
+ *
+ * ⚠ ONE FEATURE AT A TIME — A FACT, NOT A POLICY
+ * Every feature's sink binds 13000. Nothing enforced this before, so the second
+ * one launched, failed to bind, and left a console window open looking started.
+ * The feature layer is what makes "stop the other one first" sayable at all.
+ *
+ * ⚠ WHAT IS NOT HERE YET
+ * ふわふわ's old setup #3 — the voice changer PLUS a second ear on the VRChat
+ * output. It is deliberately absent rather than present-and-untested: its
+ * second ear needs a capture device, and the device question is open (the paid
+ * CABLE-A/B works today; WASAPI loopback would replace it with a free one and
+ * is measured only as far as "the wheel installs and the stream opens"). A kind
+ * appears in this union when it can be switched on, so `FEATURES` below can be
+ * exhaustive over the type and a test can hold it that way.
+ */
+
+import type { ServiceDef } from './audioServices';
+import { EAR_STATUS_PORT, nativeEarServiceDef } from './nativeEar';
+
+export type FeatureKind = 'mic-transcribe' | 'voicechanger';
+
+export interface FeatureConfig {
+  kind: FeatureKind;
+  /** Recognition language. Picks the model; see modelForLanguage. */
+  language: string;
+  /** Microphone, BY NAME — never an index (nexus_identity.py's header). */
+  micName?: string;
+  /**
+   * Beep before reading out, and confirm. voice_service_confirm.py instead of
+   * voice_service.py.
+   *
+   * Orthogonal to language, which is why it is a checkbox and not a third
+   * feature. トカゲくん, 2026-12-21: on the work PC he watches the text appear
+   * and wants no beep; パイロット used transcription alone in VRChat with
+   * ナビゲーター, where without the beep there is nothing to notice.
+   *
+   * Only meaningful for `mic-transcribe`: the voice changer is its own sink.
+   */
+  confirm?: boolean;
+}
+
+/** Fixed by the engines themselves — voice_service.py takes no --port at all. */
+export const SINK_PORT_MINE = 13000;
+
+export const EAR_MODEL_JA = 'kotoba-tech/kotoba-whisper-v2.0-faster';
+export const EAR_MODEL_OTHER = 'Systran/faster-whisper-medium';
+
+/**
+ * Which model transcribes this language.
+ *
+ * The feature owns this mapping so the person never meets it. ふわふわ asked for
+ * exactly that: "言語は指定できる、日本語だったら kotoba-whisper-v2.0-faster、
+ * それ以外だと faster-whisper-medium".
+ *
+ * ⚠ Measured 2026-12-21, both on GPU with the same three sentences: medium
+ * transcribes Japanese too, so this is a quality choice and not a capability
+ * one — kotoba's published Japanese CER is 9.2/8.4/11.6 against medium's 33.2.
+ * In the other direction kotoba is Japanese-only, and the bilingual build that
+ * does speak Russian TRANSLATES it into English without erroring, which is why
+ * that one is not in this table at all.
+ */
+export function modelForLanguage(language: string): string {
+  return /^ja/i.test(String(language || '').trim()) ? EAR_MODEL_JA : EAR_MODEL_OTHER;
+}
+
+/** Absolute paths the composition needs. Resolved by the caller, not here. */
+export interface FeaturePaths {
+  earEngine: string;
+  voiceService: string;
+  voiceServiceConfirm: string;
+  voiceChanger: string;
+}
+
+export interface FeatureSpec {
+  kind: FeatureKind;
+  /** i18n key suffix; the panel renders the name and the one-line description. */
+  key: 'micTranscribe' | 'voiceChanger';
+  /** Does this feature read out through a TTS engine the panel should warm up? */
+  usesVoice: boolean;
+  /** Is the beep checkbox meaningful here? */
+  supportsConfirm: boolean;
+}
+
+/**
+ * Every feature that can be switched on, in the order they are offered.
+ *
+ * Exhaustive over FeatureKind on purpose — `tests/audioFeatures.test.ts` fails
+ * if a kind is added to the union without a row here, because a kind with no
+ * row is a feature that can be saved and never started.
+ */
+export const FEATURES: readonly FeatureSpec[] = [
+  { kind: 'mic-transcribe', key: 'micTranscribe', usesVoice: false, supportsConfirm: true },
+  { kind: 'voicechanger', key: 'voiceChanger', usesVoice: true, supportsConfirm: false },
+] as const;
+
+export function featureSpec(kind: FeatureKind): FeatureSpec | undefined {
+  return FEATURES.find(f => f.kind === kind);
+}
+
+/**
+ * Which engine receives this feature's transcripts on 13000.
+ *
+ * ⚠ voice_service.py hardcodes `PORT = 13000` and takes no arguments at all;
+ * voice_service_confirm.py takes `--port` and `--lang`, and its --lang DEFAULTS
+ * TO RUSSIAN. Leaving that default in place would mean a Japanese session with
+ * the checkbox ticked quietly announces itself in Russian, so the language is
+ * always passed explicitly.
+ */
+function sinkFor(cfg: FeatureConfig, paths: FeaturePaths): ServiceDef {
+  if (cfg.kind === 'voicechanger') {
+    return {
+      id: 'feature-voice-changer',
+      label: `Voice changer (VRChat) → ${SINK_PORT_MINE}`,
+      kind: 'python',
+      path: paths.voiceChanger,
+      args: [],
+      // ⚠ Probed by COMMAND LINE, not by port. voice_changer.py binds 13000 as
+      // a websocket server, but an earlier session's orphaned socket can hold
+      // that port after the process itself is gone — and then Start answers
+      // "already running" about nothing. The live config has used a process
+      // probe for this one since August.
+      probe: { type: 'process', match: 'voice_changer.py' },
+      enabled: true,
+      showConsole: true,
+    };
+  }
+  if (cfg.confirm) {
+    return {
+      id: 'feature-voice-service-confirm',
+      label: `Voice logger + beep (${cfg.language}) → ${SINK_PORT_MINE}`,
+      kind: 'python',
+      path: paths.voiceServiceConfirm,
+      args: ['--port', String(SINK_PORT_MINE), '--lang', cfg.language],
+      probe: { type: 'tcp', port: SINK_PORT_MINE },
+      enabled: true,
+      showConsole: true,
+    };
+  }
+  return {
+    id: 'feature-voice-service',
+    label: `Voice logger → ${SINK_PORT_MINE}`,
+    kind: 'python',
+    path: paths.voiceService,
+    args: [],
+    probe: { type: 'tcp', port: SINK_PORT_MINE },
+    enabled: true,
+    showConsole: true,
+  };
+}
+
+/**
+ * The processes this feature is made of, in launch order.
+ *
+ * Order is load-bearing and the reason this returns an array rather than a set:
+ * startSession walks it forwards so a sink is listening before the ear that
+ * pushes text at it, and stopSession walks it backwards.
+ *
+ * ⚠ Every row's id is prefixed `feature-`. That prefix is what lets the runtime
+ * tell a derived row from one a person registered by hand, which is the only
+ * way "stop the previous feature" can avoid touching somebody's custom service.
+ *
+ * ⚠ The mic goes to the EAR, not to the sink. Measured 2026-12-20:
+ * voice_service.py, voice_service_confirm.py and voice_changer.py open no input
+ * device at all (`input=True` appears zero times in any of them); only the
+ * recognizer does. So one microphone is the right question for every feature
+ * here, and `micName` on any other row would be an argument its program does
+ * not understand.
+ */
+export function expandFeature(cfg: FeatureConfig, paths: FeaturePaths): ServiceDef[] {
+  const language = String(cfg.language || 'ja').trim() || 'ja';
+  const normalized: FeatureConfig = { ...cfg, language };
+  return [
+    sinkFor(normalized, paths),
+    nativeEarServiceDef(paths.earEngine, {
+      id: 'feature-ear-mine',
+      label: `耳 (${language}) → ${SINK_PORT_MINE}`,
+      language,
+      model: modelForLanguage(language),
+      sinkPort: SINK_PORT_MINE,
+      statusPort: EAR_STATUS_PORT,
+      ...(cfg.micName ? { micName: cfg.micName } : {}),
+    }) as ServiceDef,
+  ];
+}
+
+/** True for rows this layer generated, false for anything hand-registered. */
+export function isFeatureRow(s: { id?: string } | null | undefined): boolean {
+  return String(s?.id || '').startsWith('feature-');
+}
+
+/**
+ * Rows the feature layer has made redundant: the programs a feature now
+ * composes by itself.
+ *
+ * ⚠ DELIBERATELY A WHITELIST OF PROGRAMS, NOT "EVERYTHING ELSE".
+ * トカゲくん, 2026-12-21: this PC's list can go, but the work PC has
+ * `teams_bridge.py` registered by hand — Doc wrote it, it carries Teams
+ * transcripts into kohai.txt, and it must survive. A rule of the form "drop
+ * what the feature does not generate" would delete exactly that. So this names
+ * the four old programs and nothing more; anything unrecognised is somebody's
+ * own service and is left where it is.
+ *
+ * ⚠ And it does not run by itself. The panel counts these and offers a button;
+ * a person presses it. An automatic migration that deletes rows would be this
+ * house's own "a convenient zero" — quiet, irreversible, and discovered later.
+ */
+export function isLegacyRow(s: { path?: string } | null | undefined): boolean {
+  const p = String(s?.path || '').replace(/^["']|["']$/g, '');
+  return /(^|[\\/])(recognize(-gui)?\.exe|voice_changer\.py|voice_service(_confirm)?\.py|ear_service\.py|ear_engine\.py)$/i
+    .test(p);
+}
+
+/**
+ * The saved choice, cleaned. Unknown kinds fall back to the first feature
+ * rather than throwing: this reads a synced file that another machine's newer
+ * Memorhiza may have written.
+ */
+export function normalizeFeature(raw: any): FeatureConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const kind: FeatureKind = FEATURES.some(f => f.kind === raw.kind) ? raw.kind : FEATURES[0].kind;
+  const spec = featureSpec(kind)!;
+  return {
+    kind,
+    language: String(raw.language || 'ja').trim() || 'ja',
+    ...(raw.micName ? { micName: String(raw.micName) } : {}),
+    ...(spec.supportsConfirm && raw.confirm ? { confirm: true } : {}),
+  };
+}

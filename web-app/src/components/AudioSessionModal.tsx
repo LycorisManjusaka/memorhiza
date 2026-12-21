@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { X, Play, Square, RefreshCw, Plus, Trash2, Save, ChevronDown, ChevronRight, Loader2, Monitor, LayoutGrid, Speaker } from 'lucide-react';
 import { useT, renderRich } from '@/lib/i18n';
+import AudioFeaturePanel from './AudioFeaturePanel';
 
 // Control panel for the local helper processes that make up an audio session:
 // the voice changer or logger, the ear logger, and the speech-recognition
@@ -67,6 +68,17 @@ export default function AudioSessionModal({ onClose }: any) {
   // Windows default output device to switch to when the session starts.
   const [outputDevices, setOutputDevices] = useState<any[]>([]);
   const [outputDeviceId, setOutputDeviceId] = useState('');
+  // The chosen feature, and the processes it expands into right now. The
+  // expansion is DERIVED server-side on every read — never stored — so these
+  // rows cannot drift from the choice above them (audioFeatures.ts header).
+  const [catalog, setCatalog] = useState<any[]>([]);
+  const [feature, setFeature] = useState<any | null>(null);
+  const [featureRows, setFeatureRows] = useState<any[]>([]);
+  const [featureRunning, setFeatureRunning] = useState(false);
+  // How many rows the feature layer has made redundant. Counted server-side —
+  // the rule lives next to the delete that uses it, and this file must not
+  // reach audioFeatures.ts (it pulls in `path`).
+  const [legacyCount, setLegacyCount] = useState(0);
 
   // The device list belongs to the machine, not to a row — the server finds a
   // configured recognize.exe on its own, so this works from any row (and with
@@ -102,6 +114,17 @@ export default function AudioSessionModal({ onClose }: any) {
     });
   }, [dirty]);
 
+  // Same rule as applyServices, one layer up: live status always comes from the
+  // server, the CHOICE only when nothing local is in flight. The 2s poll would
+  // otherwise revert a language the moment it was picked — the save is a few
+  // hundred milliseconds, and the poll does not wait for it.
+  const featureSaving = React.useRef(0);
+  const applyFeature = useCallback((d: any) => {
+    if (Array.isArray(d.featureRows)) setFeatureRows(d.featureRows);
+    if (typeof d.featureRunning === 'boolean') setFeatureRunning(d.featureRunning);
+    if (featureSaving.current === 0 && 'feature' in d) setFeature(d.feature || null);
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const d = await (await fetch('/api/services')).json();
@@ -111,9 +134,12 @@ export default function AudioSessionModal({ onClose }: any) {
       if (typeof d.monitorIndex === 'number') setMonitorIndex(d.monitorIndex);
       if (Array.isArray(d.outputDevices)) setOutputDevices(d.outputDevices);
       if (typeof d.outputDeviceId === 'string') setOutputDeviceId(d.outputDeviceId);
+      if (Array.isArray(d.catalog)) setCatalog(d.catalog);
+      if (typeof d.legacyCount === 'number') setLegacyCount(d.legacyCount);
+      applyFeature(d);
     } catch { /* panel just shows stale data */ }
     setLoading(false);
-  }, [applyServices]);
+  }, [applyServices, applyFeature]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -164,6 +190,7 @@ export default function AudioSessionModal({ onClose }: any) {
       });
       const d = await r.json();
       if (d.services) applyServices(d.services);
+      if (typeof d.legacyCount === 'number') setLegacyCount(d.legacyCount);
       if (d.results) setLog(d.results.map((x: any) => `${x.ok ? '✓' : '✗'} ${x.label}: ${x.message}`));
       if (d.error) setLog([`✗ ${d.error}`]);
       if (body.action === 'start' || body.action === 'startAll') {
@@ -185,6 +212,45 @@ export default function AudioSessionModal({ onClose }: any) {
             setLog(prev => [...prev, t('audio.arranged').replace('{n}', String(placed)).replace('{m}', String(monitorIndex + 1))]);
           } catch { /* the button is still there */ }
         }, 8000);
+      }
+    } catch (e: any) {
+      setLog([`✗ ${e.message}`]);
+    }
+    setBusy(null);
+  };
+
+  /** Pick a feature / language / mic / beep. Saved at once, started by nothing. */
+  const changeFeature = async (next: any) => {
+    setFeature(next);
+    featureSaving.current += 1;
+    try {
+      const d = await (await fetch('/api/services', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'setFeature', feature: next }),
+      })).json();
+      // Rows change with the choice (the beep swaps which sink is launched), so
+      // adopt them — but release the lock before adopting the choice itself.
+      featureSaving.current = Math.max(0, featureSaving.current - 1);
+      applyFeature(d);
+    } catch {
+      featureSaving.current = Math.max(0, featureSaving.current - 1);
+    }
+  };
+
+  const featureAct = async (action: 'startFeature' | 'stopFeature') => {
+    setBusy('feature');
+    setLog([]);
+    try {
+      const d = await (await fetch('/api/services', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, feature }),
+      })).json();
+      if (d.results) setLog(d.results.map((x: any) => `${x.ok ? '✓' : '✗'} ${x.label}: ${x.message}`));
+      if (d.error) setLog([`✗ ${d.error}`]);
+      applyFeature(d);
+      if (action === 'startFeature') {
+        setLog(prev => [...prev, t('audio.watching')]);
+        watchStatuses(60);
       }
     } catch (e: any) {
       setLog([`✗ ${e.message}`]);
@@ -222,7 +288,26 @@ export default function AudioSessionModal({ onClose }: any) {
           </button>
         </div>
 
-        {/* Session-wide actions */}
+        {/* One functional service → one button. The primary control now; the
+            process list below is for custom rows and for inspection. */}
+        {catalog.length > 0 && (
+          <AudioFeaturePanel
+            catalog={catalog}
+            feature={feature}
+            rows={featureRows}
+            running={featureRunning}
+            mics={mics}
+            micsLoading={micsLoading}
+            busy={busy}
+            onReloadMics={() => loadMics()}
+            onChange={changeFeature}
+            onStart={() => featureAct('startFeature')}
+            onStop={() => featureAct('stopFeature')}
+          />
+        )}
+
+        {/* Session-wide actions — these act on the hand-registered rows below,
+            not on the feature above. */}
         <div className="px-6 py-3 border-b border-border flex items-center gap-2 shrink-0 flex-wrap">
           <button
             onClick={() => act({ action: 'startAll' }, 'startAll')}
@@ -325,6 +410,25 @@ export default function AudioSessionModal({ onClose }: any) {
 
         <div className="p-6 space-y-3 overflow-y-auto">
           {loading && <div className="text-sm text-muted-foreground">{t('audio.loading')}</div>}
+
+          {/* The old hand-assembled combinations. Counted and offered, never
+              removed on their own: this is somebody's working setup, and on the
+              work PC the same list holds teams_bridge.py, which must survive. */}
+          {legacyCount > 0 && (
+            <div className="flex items-center gap-2 flex-wrap text-[11px] px-3 py-2 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-400">
+              <span className="flex-1 min-w-[14rem]">
+                {t('audio.feature.legacy').replace('{n}', String(legacyCount))}
+              </span>
+              <button
+                onClick={() => act({ action: 'clearLegacy' }, 'clearLegacy')}
+                disabled={!!busy}
+                className="px-2.5 py-1 rounded-lg font-semibold bg-amber-500/20 hover:bg-amber-500/30 disabled:opacity-40 flex items-center gap-1.5 shrink-0"
+              >
+                {busy === 'clearLegacy' ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
+                {t('audio.feature.legacyClear')}
+              </button>
+            </div>
+          )}
 
           {!loading && services.length === 0 && (
             <div className="text-sm text-muted-foreground">{renderRich(t('audio.noServices'))}</div>

@@ -5,6 +5,14 @@ import os from 'os';
 import path from 'path';
 import { spawn, execFile } from 'child_process';
 import { EAR_ENGINE_REL, earMicArgs, isNativeEar, parseEarDevices } from './nativeEar';
+import {
+  type FeatureConfig,
+  type FeaturePaths,
+  expandFeature,
+  isFeatureRow,
+  normalizeFeature,
+} from './audioFeatures';
+import { VOICECHANGER_DIR } from './voicechangerPaths';
 
 // Start/stop/monitor the local helper processes that make up an "audio session"
 // — the voice changer or logger, the ear logger, and the speech-recognition
@@ -308,7 +316,17 @@ export function resolvePythonInterpreter(
 
 type ServicesFile = Record<
   string,
-  { services: ServiceDef[]; monitorIndex?: number; outputDeviceId?: string }
+  {
+    services: ServiceDef[];
+    monitorIndex?: number;
+    outputDeviceId?: string;
+    /**
+     * The chosen feature — kind, language, microphone, beep. NOT the processes
+     * it expands into: those are derived on every start by audioFeatures.ts, so
+     * the two cannot drift. See that file's header.
+     */
+    feature?: FeatureConfig | null;
+  }
 >;
 
 export function hostKey(): string {
@@ -1232,6 +1250,125 @@ export async function startSession(): Promise<ActionResult[]> {
 /** Stop in reverse order, so producers go down before their consumers. */
 export async function stopSession(): Promise<ActionResult[]> {
   const defs = (await loadServices()).filter(d => d.enabled !== false).reverse();
+  const out: ActionResult[] = [];
+  for (const d of defs) out.push(await stopService(d));
+  return out;
+}
+
+// ── Features ─────────────────────────────────────────────────────────────────
+
+/**
+ * Absolute paths for the feature composition, resolved on THIS machine.
+ *
+ * Kept out of audioFeatures.ts so that file stays pure and its decisions stay
+ * testable without a filesystem. The ear engine ships inside the repository and
+ * the three sinks inside tools/voicechanger, so none of these is a question for
+ * the person installing — ふわふわ, 2026-12-19: "パスなんてユーザーがインストール
+ * する必要ないじゃないですか？"
+ */
+export function featurePaths(): FeaturePaths {
+  return {
+    earEngine: bundledEarEngine(),
+    voiceService: path.join(VOICECHANGER_DIR, 'voice_service.py'),
+    voiceServiceConfirm: path.join(VOICECHANGER_DIR, 'voice_service_confirm.py'),
+    voiceChanger: path.join(VOICECHANGER_DIR, 'voice_changer.py'),
+  };
+}
+
+export async function loadFeature(): Promise<FeatureConfig | null> {
+  const all = await readFileConfig();
+  return normalizeFeature(all[hostKey()]?.feature);
+}
+
+/**
+ * Persist the choice. Read-modify-write of the whole host entry, because the
+ * same object holds the custom services, the monitor and the output device —
+ * and this file is also rclone-synced between machines.
+ */
+export async function saveFeature(cfg: FeatureConfig | null): Promise<void> {
+  await fsp.mkdir(DATA_DIR, { recursive: true });
+  const all = await readFileConfig();
+  const cur = all[hostKey()] || { services: [] };
+  all[hostKey()] = { ...cur, feature: cfg ? normalizeFeature(cfg) : null };
+  await fsp.writeFile(SERVICES_FILE, JSON.stringify(all, null, 2), 'utf-8');
+}
+
+/** The processes the saved feature expands into, or [] when none is chosen. */
+export async function featureServices(cfg?: FeatureConfig | null): Promise<ServiceDef[]> {
+  const feature = cfg === undefined ? await loadFeature() : cfg;
+  if (!feature) return [];
+  return expandFeature(feature, featurePaths());
+}
+
+export interface FeatureStatus {
+  feature: FeatureConfig | null;
+  rows: ServiceStatus[];
+  /** True when every row of the chosen feature is up. */
+  running: boolean;
+}
+
+export async function getFeatureStatus(): Promise<FeatureStatus> {
+  const feature = await loadFeature();
+  const defs = await featureServices(feature);
+  const rows = await Promise.all(defs.map(async (d) => {
+    const { running, pid } = await probeService(d);
+    return { ...d, running, pid, pathExists: !!d.path && fs.existsSync(normalizePath(d.path)) };
+  }));
+  return { feature, rows, running: rows.length > 0 && rows.every(r => r.running) };
+}
+
+/**
+ * Switch a feature on.
+ *
+ * ⚠ STOPS THE PREVIOUS FEATURE FIRST, AND SAYS SO.
+ * Every feature's sink binds 13000, so two cannot run at once. Before this
+ * layer existed nothing said that: the second one launched, failed to bind, and
+ * left a console window that looked started — exactly the failure ふわふわ and
+ * I have hit all week in other layers ("表示されているエラーは、対処されている
+ * ように見える").
+ *
+ * She approved stopping it automatically. The reported results include a row
+ * for each process stopped, so nothing happens that the log does not name — the
+ * objection to auto-stopping was never the stopping, it was the silence.
+ *
+ * ⚠ Only `feature-` rows are touched. A hand-registered custom service — the
+ * work PC's teams_bridge.py — is never stopped by switching features, because
+ * it is not part of any feature and nobody said it conflicts.
+ */
+export async function startFeature(cfg: FeatureConfig): Promise<ActionResult[]> {
+  const out: ActionResult[] = [];
+  const next = normalizeFeature(cfg);
+  if (!next) return [{ id: '_feature', label: 'Feature', ok: false, message: 'no feature given' }];
+
+  const previous = await loadFeature();
+  const sameChoice = previous && JSON.stringify(previous) === JSON.stringify(next);
+  if (previous && !sameChoice) {
+    // Reverse order, same rule as stopSession: producers down before consumers.
+    const stale = (await featureServices(previous)).filter(isFeatureRow).reverse();
+    for (const d of stale) {
+      const { running } = await probeService(d);
+      if (!running) continue;
+      const r = await stopService(d);
+      out.push({ ...r, message: `stopped (previous feature): ${r.message || ''}`.trim() });
+    }
+  }
+
+  await saveFeature(next);
+
+  // ⚠ The TTS engines are NOT started here. For features that read out they
+  // have to come up first, but startEnginesForIdentities lives in ttsEngines.ts
+  // and importing it from this file would close an import cycle — so the route
+  // does it, before calling this, exactly as it already does for startAll.
+  const defs = await featureServices(next);
+  for (let i = 0; i < defs.length; i++) {
+    out.push(await startService(defs[i]));
+    if (i < defs.length - 1) await new Promise(r => setTimeout(r, LAUNCH_STAGGER_MS));
+  }
+  return out;
+}
+
+export async function stopFeature(): Promise<ActionResult[]> {
+  const defs = (await featureServices()).filter(isFeatureRow).reverse();
   const out: ActionResult[] = [];
   for (const d of defs) out.push(await stopService(d));
   return out;
