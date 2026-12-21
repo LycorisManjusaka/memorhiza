@@ -48,10 +48,19 @@ test('wire_answer returns the same chunks the Drive file holds, and nothing for 
   assert.equal(res.prose_not_calls, true, 'wire_calls must not invent a call out of prose');
   // Strictness matters more here than for prose: a half-read argument does not
   // get saved, it gets EXECUTED.
-  for (const k of ['calls_nonstring_arg', 'calls_unseen_field', 'calls_no_name',
-    'calls_mixed_prose']) {
+  for (const k of ['calls_type_slot_mismatch', 'calls_unseen_field', 'calls_no_name',
+    'calls_mixed_prose', 'calls_two_slots', 'calls_struct_arg',
+    'calls_list_of_numbers']) {
     assert.equal(res[k], true, `${k}: an unrecognised call must fall back to the file`);
   }
+  // 先輩, 2026-12-21 10:07, ten steps in: Bash with `timeout_ms: 480000`. The
+  // wire held the finished call; the value reader required three elements and
+  // a null at index 1, so `[null, 480000]` was refused on its LENGTH and the
+  // whole call came back None. 睡 lost two rounds to the same number on
+  // 2026-12-20 (13:50 and 14:10) while three other explanations were being
+  // measured and discarded.
+  assert.equal(res.calls_number_arg, true, 'a number argument must read back as a number');
+  assert.equal(res.calls_bool_arg, true, 'and a bool as a bool');
   // The recovery is CALLED, not grepped. A first version of this looked for
   // the string "wire_calls" inside the helper and passed against a build with
   // the call reader deliberately removed — the word was still in the
@@ -75,26 +84,54 @@ test('wire_answer returns the same chunks the Drive file holds, and nothing for 
   }
 });
 
-// The two files that must agree: whatever this house DECLARES as an array
-// parameter is what the wire reader has to be able to read back. On
-// 2026-12-20 the declarations had two such tools (write_letter's to and
-// attachments, AskQuestion's questions and options) and the reader had none,
-// so those two were exactly the calls that could never be recovered from a
-// dead save — and write_letter, the one that carries attachments, is also
-// the longest-argument round, the one most likely to need recovering.
-test('array parameters are declared and the wire reader can read them', () => {
-  const route = fs.readFileSync(
-    path.join(process.cwd(), 'src', 'app', 'api', 'chat', 'route.ts'), 'utf8');
-  const arrays = route.match(/\w+:\s*\{\s*type:\s*'array'/g) || [];
-  assert.ok(arrays.length > 0,
-    'if no tool declares an array any more, delete this test rather than let it pass silently');
+// The two files that must agree: whatever this house DECLARES to the Gemini
+// wire is what the wire reader has to be able to read back.
+//
+// ⚠ THIS TEST USED TO COUNT ONE TYPE. On 2026-12-20 it was written after
+// write_letter's arrays could not be recovered, and it looked for
+// `type: 'array'` and nothing else. The rule written down the same day said
+// "when you write a strict parser, ENUMERATE the shapes this house can
+// actually send" — and the enumeration run was a single grep for one word.
+// NUMBER was declared, never counted, and cost 先輩 and 睡 three rounds over
+// the next twenty hours. Now every declared type has to be accounted for, so
+// the next one that appears cannot be silently unreadable.
+test('every type this house declares is one the wire reader can read', () => {
+  const srcDir = path.join(process.cwd(), 'src');
+  const declared = new Set<string>();
+  // Gemini declarations spell types in UPPERCASE; the Anthropic-shaped
+  // schemas elsewhere in route.ts are lowercase and go down a different wire.
+  for (const f of [path.join(srcDir, 'app', 'api', 'chat', 'route.ts'),
+    path.join(srcDir, 'lib', 'geminiToolDeclarations.ts')]) {
+    for (const m of fs.readFileSync(f, 'utf8').matchAll(/type:\s*'([A-Z]+)'/g)) {
+      declared.add(m[1]);
+    }
+  }
+  assert.ok(declared.size > 0,
+    'if the Gemini declarations are gone, delete this test rather than let it pass silently');
+  // OBJECT is a KNOWN hole, not an oversight: AskQuestion declares
+  // `questions` as an ARRAY of OBJECT, and a nested oneof has never been
+  // measured here. Guessing at one is the single failure this parser exists
+  // to prevent — a shape half-read into a tool call that then RUNS. So that
+  // one tool still cannot be recovered from a dead save, on purpose.
+  const knownHoles = new Set(['OBJECT']);
   const py = fs.readFileSync(path.join(engineDir, 'aistudio.py'), 'utf8');
   const fn = py.slice(py.indexOf('def _wire_value('), py.indexOf('def _wire_call_args('));
   assert.ok(fn.length > 0, '_wire_value must exist');
-  // Behaviour, not spelling: the list branch has to be reachable, and the
-  // string branch has to still be there. check.py above proves what they do.
-  assert.match(fn, /_V_LIST/, 'the reader must have a branch for ListValue');
-  assert.match(fn, /_V_STRING/, 'and must keep the string branch');
+  // Behaviour, not spelling: each branch has to be reachable. check.py above
+  // proves what they actually do with a real Value.
+  const slotFor: Record<string, string> = {
+    STRING: '_V_STRING', NUMBER: '_V_NUMBER',
+    BOOLEAN: '_V_BOOL', ARRAY: '_V_LIST',
+  };
+  const unreadable = [...declared].filter((t) => !knownHoles.has(t) && !slotFor[t]);
+  assert.deepEqual(unreadable, [],
+    `declared but the wire reader has no slot for it: ${unreadable.join(', ')} — `
+    + 'a call carrying one of these cannot be recovered from a dead save');
+  for (const t of declared) {
+    if (knownHoles.has(t)) continue;
+    assert.ok(fn.includes(slotFor[t]),
+      `${t} is declared, so _wire_value needs its ${slotFor[t]} branch`);
+  }
   assert.match(py, /_wire_value\(pair\[1\]\)/,
     'and _wire_call_args must route every value through it');
 });

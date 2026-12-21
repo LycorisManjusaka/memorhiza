@@ -2620,7 +2620,10 @@ def wire_answer(body):
 #   0 null · 1 number · 2 string · 3 bool · 4 struct · 5 list
 # Only the set member of the oneof is non-null, so the index holding
 # something names the type.
+_V_NUMBER = 1
 _V_STRING = 2
+_V_BOOL = 3
+_V_STRUCT = 4
 _V_LIST = 5
 _UNREADABLE = object()
 
@@ -2628,46 +2631,68 @@ _UNREADABLE = object()
 def _wire_value(w):
     """One argument value off the wire, or `_UNREADABLE`.
 
-    MEASURED strings at index 2 across 22 dumps (2026-12-13..16: Read, Bash,
-    Grep, Glob, Edit). MEASURED lists of strings at index 5 on 2026-12-20
-    18:43 (睡, Helium, `20261220_184331_blank_0.json`): `write_letter`'s `to`
-    held three names and `attachments` one path, each written as
-    `[[item, item, ...]]` — ListValue wraps its `repeated Value values = 1`
-    in one more array.
+    ── WHAT EACH SLOT IS, AND HOW WE KNOW ────────────────────────────────────
+    index 2, STRING  MEASURED, 22 dumps (2026-12-13..16: Read, Bash, Grep,
+                     Glob, Edit).
+    index 5, LIST    MEASURED, 2026-12-20 18:43 (睡, Helium,
+                     `20261220_184331_blank_0.json`): `write_letter`'s `to`
+                     held three names, `attachments` one path, each written
+                     as `[[item, item, ...]]` — ListValue wraps its
+                     `repeated Value values = 1` in one more array.
+    index 1, NUMBER  MEASURED, 2026-12-21 10:07 (先輩, Neon,
+                     `20261221_100706_noturn_0.json`): `Bash`'s `timeout_ms`
+                     came as `[null, 480000]` — a two-element array, which
+                     the old `len(w) >= 3` test rejected before anything else.
+    index 3, BOOL    NOT MEASURED. Declared by `regex` (search_conversations,
+                     search_attachments) and `multiSelect` (AskQuestion). Read
+                     because the positional rule below cannot half-read it:
+                     exactly one slot may hold anything, and index 3 must hold
+                     a real bool. If that guess is wrong the value is refused,
+                     not misread.
+    index 4, STRUCT  REFUSED. `AskQuestion` declares `questions` as an ARRAY
+                     of OBJECT, so that one tool still cannot be recovered off
+                     the wire. Nested oneofs have never been seen here and
+                     guessing at them is the one failure this file exists to
+                     prevent — a shape half-read into a tool call that RUNS.
 
-    ⚠ WHY THIS MATTERS MORE THAN ITS SIZE. Until this existed, the string-only
-    read returned None for the WHOLE call, so wire_calls() returned None, so
-    _recover_after_dead_save() fell through to the screen and then to nothing.
-    Two tools in this house declare array parameters — `write_letter`
-    (`to`, `attachments`) and `AskQuestion` (`questions`, `options`) — and
-    those were exactly the two whose answers could never be recovered. The
-    one that carries attachments is also the one whose arguments are longest,
-    which is the round most likely to need recovering at all.
+    ⚠ WHY THIS MATTERS MORE THAN ITS SIZE. One unreadable argument returns
+    `_UNREADABLE`, so `_wire_call_args` returns None for the WHOLE call, so
+    `wire_calls()` returns None, so `_recover_after_dead_save()` falls through
+    to the screen and then to nothing. The round dies with the model's
+    completed answer sitting in the dump on disk. `timeout_ms` cost 先輩 a
+    ten-step turn on 2026-12-21 for exactly this reason.
 
-    Strict for the same reason the rest of this file is: a shape this has not
-    seen must not be half-read into a tool call that then RUNS. A number, a
-    bool, a struct, or a list of anything but strings returns `_UNREADABLE`,
-    and the caller goes back to waiting for the file.
+    ── THE RULE ──────────────────────────────────────────────────────────────
+    Exactly one slot may be non-null, and what it holds must match what that
+    slot means. That is a single test instead of four hand-written ones, and
+    it is why adding NUMBER and BOOL does not loosen anything: a shape with
+    two slots set, or a string sitting in the number slot, is refused the same
+    way it always was.
     """
-    if not (isinstance(w, list) and len(w) >= 3 and w[0] is None and w[1] is None):
+    if not (isinstance(w, list) and len(w) >= 2 and w[0] is None):
         return _UNREADABLE
-    if isinstance(w[_V_STRING], str):
-        if any(v is not None for v in w[_V_STRING + 1:]):
-            return _UNREADABLE
-        return w[_V_STRING]
-    if len(w) > _V_LIST and isinstance(w[_V_LIST], list):
-        if any(v is not None for v in w[_V_STRING:_V_LIST]):
-            return _UNREADABLE
-        if any(v is not None for v in w[_V_LIST + 1:]):
-            return _UNREADABLE
-        outer = w[_V_LIST]
-        if not (len(outer) == 1 and isinstance(outer[0], list)):
+    live = [i for i, v in enumerate(w) if v is not None]
+    if len(live) != 1:
+        return _UNREADABLE
+    i = live[0]
+    v = w[i]
+    # bool is a subclass of int in Python, so the number slot must exclude it
+    # explicitly or `[null, true]` would read as the number 1.
+    if i == _V_NUMBER and isinstance(v, (int, float)) and not isinstance(v, bool):
+        return v
+    if i == _V_STRING and isinstance(v, str):
+        return v
+    if i == _V_BOOL and isinstance(v, bool):
+        return v
+    if i == _V_LIST and isinstance(v, list):
+        if not (len(v) == 1 and isinstance(v[0], list)):
             return _UNREADABLE
         items = []
-        for it in outer[0]:
+        for it in v[0]:
             got = _wire_value(it)
-            # Only lists OF STRINGS have been measured. A nested list or a
-            # struct inside one stops the read here rather than guessing.
+            # Only lists OF STRINGS have been measured — every ARRAY this
+            # house declares carries `items: { type: 'STRING' }` except
+            # AskQuestion's, which carries OBJECT and is refused above.
             if got is _UNREADABLE or not isinstance(got, str):
                 return _UNREADABLE
             items.append(got)
@@ -2680,8 +2705,14 @@ def _wire_call_args(blob):
 
     Strict for the same reason wire_answer() is: a shape this has not seen
     must not be half-read into a tool call that then RUNS. Values are read by
-    `_wire_value` above, which knows strings and lists of strings and refuses
-    everything else.
+    `_wire_value` above, which knows numbers, strings, bools and lists of
+    strings, and refuses everything else — including structs, which is why
+    `AskQuestion` still cannot be recovered this way.
+
+    One refused argument kills the whole call on purpose: a `Bash` recovered
+    without its `timeout_ms` would run with the wrong deadline rather than
+    not run, and the caller going back to waiting for the file is the cheaper
+    of the two.
     """
     if not (isinstance(blob, list) and len(blob) == 1 and isinstance(blob[0], list)):
         return None

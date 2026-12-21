@@ -45,9 +45,40 @@ def cmutated(fn):
     t = copy.deepcopy(cbase); fn(t)
     return A.wire_calls(json.dumps(t)) is None
 fn_of = lambda t: t[0][1][0][0][0][0][0][10]          # the call node itself
-# An argument that is not a string has never been seen. Half-reading one into
-# a tool call that then RUNS is the one failure mode worth being strict about.
-res["calls_nonstring_arg"] = cmutated(lambda t: fn_of(t)[1][0][0].__setitem__(1, [None, None, 7]))
+def carg(v):
+    t = copy.deepcopy(cbase); fn_of(t)[1][0][0].__setitem__(1, v)
+    cs = A.wire_calls(json.dumps(t))
+    if not cs:
+        return None
+    return [c for c in cs if c.get("resolvedFunctionCall")][0][
+        "resolvedFunctionCall"]["functionCall"]["args"]
+key0 = cf["calls"][-1]["resolvedFunctionCall"]["functionCall"]["args"]
+key0 = next(iter(key0))
+
+# ── WHAT THE POSITIONAL SLOTS MEAN ────────────────────────────────────────
+# A Value is written positionally: 0 null · 1 number · 2 string · 3 bool ·
+# 4 struct · 5 list. Exactly one slot may hold something.
+#
+# ⚠ THE OLD NAME HERE WAS WIDER THAN THE CHECK. It said `calls_nonstring_arg`
+# and read as "a number is refused", but what it actually pinned was a number
+# sitting in the STRING slot — a type/slot MISMATCH. A number in its own slot
+# was never tested, and on 2026-12-20/21 four rounds died because of it:
+# Bash's `timeout_ms` arrives as `[null, 480000]`, which the old reader
+# rejected on its length before looking at anything. Renamed, and the shape
+# that actually broke is below it.
+res["calls_type_slot_mismatch"] = cmutated(lambda t: fn_of(t)[1][0][0].__setitem__(1, [None, None, 7]))
+# MEASURED 2026-12-21 10:07 (先輩, Neon): Bash timeout_ms = [null, 480000].
+res["calls_number_arg"] = carg([None, 480000]) == {key0: 480000}
+# NOT measured; declared by `regex` and `multiSelect`. Readable because the
+# one-live-slot rule cannot half-read it.
+res["calls_bool_arg"] = carg([None, None, None, True]) == {key0: True}
+# Two live slots is not a Value this house has ever sent — refuse, do not pick.
+res["calls_two_slots"] = carg([None, 5, "x"]) is None
+# A struct is the one shape still refused: AskQuestion's questions/options are
+# ARRAY of OBJECT, so that tool cannot be recovered off the wire at all.
+res["calls_struct_arg"] = carg([None, None, None, None, {"a": 1}]) is None
+# A list of anything but strings stops the read rather than guessing.
+res["calls_list_of_numbers"] = carg([None, None, None, None, None, [[[None, 1]]]]) is None
 # Anything past the id is unknown territory.
 res["calls_unseen_field"] = cmutated(lambda t: fn_of(t).append(["unknown"]))
 # A nameless call cannot be run at all.
