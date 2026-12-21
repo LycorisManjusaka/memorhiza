@@ -39,7 +39,25 @@ import path from 'path';
  * Inserting the path in Python code is correct whichever mechanism removed it.
  */
 
-/** Python that resolves `__file__`, argv and sys.path exactly as a direct run would. */
+/** Python that resolves `__file__`, argv and sys.path exactly as a direct run would.
+ *
+ * ⚠ AND NAMES THE INTERPRETER WHEN AN IMPORT FAILS (2026-12-22)
+ * `ModuleNotFoundError: No module named 'pyperclip'` is a complete sentence
+ * about a module and says nothing about WHO could not find it. ふわふわ read
+ * that line on her 180W twice in one night and asked "why can't it see
+ * pyperclip?" — the only honest answer being another question: which Python is
+ * speaking? Three could be, and they have separate package sets.
+ *
+ * The launcher already logs `interpreter: …` to server.log, which is where I
+ * look and not where she looks. She reads the console window, and copies the
+ * console window. So the answer belongs in the console window — the same
+ * correction as 2026-12-20, when the explanation for the blank browser sat in
+ * server.log and the notice she actually reads said nothing.
+ *
+ * Only ModuleNotFoundError is caught. Every other failure is left to fly with
+ * its own traceback: a shim that swallowed them would make this file part of
+ * the diagnosis of bugs that have nothing to do with it.
+ */
 export function shimBody(scriptPath: string, label = ''): string {
   const script = scriptPath.replace(/\\/g, '\\\\');
   const dir = path.dirname(scriptPath).replace(/\\/g, '\\\\');
@@ -52,7 +70,37 @@ export function shimBody(scriptPath: string, label = ''): string {
     `_script = "${script}"`,
     `sys.path.insert(0, "${dir}")`,
     'sys.argv = [_script] + sys.argv[1:]',
-    'runpy.run_path(_script, run_name="__main__")',
+    '',
+    '',
+    'def _say(line):',
+    '    # Never let the diagnostic itself raise: this runs while something is',
+    '    # already broken, and a console under a code page that cannot hold',
+    '    # these characters must still show the paths.',
+    '    try:',
+    '        sys.stderr.write(line + "\\n")',
+    '    except Exception:',
+    '        pass',
+    '',
+    '',
+    'try:',
+    '    runpy.run_path(_script, run_name="__main__")',
+    'except ModuleNotFoundError:',
+    '    import traceback',
+    '    traceback.print_exc()',
+    '    _say("")',
+    '    _say("[Memorhiza] The module above is missing FROM THIS INTERPRETER:")',
+    '    _say("    " + sys.executable)',
+    '    _say("")',
+    '    _say("  Memorhiza can install the audio service packages into exactly")',
+    '    _say("  this interpreter: Basic settings -> Audio session -> the")',
+    '    _say("  dependency row above the feature selector.")',
+    '    _say("  基本設定 → オーディオセッション の「依存パッケージを導入する」が、")',
+    '    _say("  この Python に入れます（別の Python ではなく）。")',
+    '    _say("")',
+    '    _say("  sys.path, in order:")',
+    '    for _p in sys.path:',
+    '        _say("    " + (_p or "(cwd)"))',
+    '    sys.exit(1)',
     '',
   ].join('\n');
 }
