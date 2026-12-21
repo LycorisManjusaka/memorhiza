@@ -14,6 +14,7 @@
 import fs from 'fs';
 import { convertEnglishToKatakana } from '@/lib/ttsEnToKatakana';
 import { speakersJsonPath } from '@/lib/voicechangerPaths';
+import { loadVoicevoxSpeakers } from '@/lib/voicevoxSpeakers';
 import { applyTtsDict } from '@/lib/ttsDictionary';
 import { ensureEngineRunning, ENGINES } from '@/lib/ttsEngines';
 import { TTS_ENGINES, ttsEngineByKey, ttsEngineByNum } from '@/lib/ttsEngineCatalog';
@@ -195,7 +196,39 @@ export async function synthesizeSegment(text: string, engine: number | string, c
     }
 
     if (engine === 0) {
-      const vvData = JSON.parse(fs.readFileSync(speakersJsonPath(), 'utf8'));
+      // Cache first, engine second — the opposite order from the pickers, and
+      // on purpose: this runs once per CHUNK, so a file read is the right cost
+      // and a live fetch is the right fallback.
+      //
+      // ⚠ The fallback is why this is not a bare readFileSync any more
+      // (2026-12-22). VOICEVOX was the only one of the four engines whose
+      // SYNTHESIS resolved a voice name through a file — and the only writer of
+      // that file was voice_changer.py, which needs five Python packages. So on
+      // an account with no Python, a running VOICEVOX could be picked (once the
+      // pickers started asking it directly) and still not speak. COEIROINK and
+      // AivisSpeech ask their engines here too; ふわふわ asked whether they had
+      // the same hole, and measured, they do not. This one did, on both halves.
+      let vvData: any[] = [];
+      try {
+        const parsed = JSON.parse(fs.readFileSync(speakersJsonPath(), 'utf8'));
+        if (Array.isArray(parsed)) vvData = parsed;
+      } catch {
+        vvData = [];
+      }
+      if (vvData.length === 0) {
+        const r = await loadVoicevoxSpeakers({
+          fetchLive: async () => {
+            const res = await fetch('http://127.0.0.1:50021/speakers', {
+              signal: AbortSignal.timeout(5000),
+            });
+            return res.ok ? await res.json() : null;
+          },
+          readCache: () => { throw new Error('already tried'); },
+          writeCache: (text) => fs.writeFileSync(speakersJsonPath(), text, 'utf8'),
+        });
+        if (r.source !== 'engine') throw new Error('Voicevox character not found');
+        vvData = r.speakers as any[];
+      }
       const char = resolveByName(vvData, char_idx, char_name);
       if (!char) throw new Error('Voicevox character not found');
       const style = resolveByName(char.styles, style_idx, style_name) || char.styles[0];

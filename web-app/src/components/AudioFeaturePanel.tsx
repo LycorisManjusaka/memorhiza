@@ -3,6 +3,12 @@
 import React from 'react';
 import { Play, Square, Loader2, Mic, RefreshCw } from 'lucide-react';
 import { useLanguage, useT } from '@/lib/i18n';
+import {
+  pyDepsPhase,
+  pyDepsActionable,
+  type PyDepsStatus,
+  type PyDepsJobView,
+} from '@/lib/audioPyGate';
 
 /**
  * One functional service → one button.
@@ -90,7 +96,12 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
   const micName = feature?.micName || '';
   const confirm = !!feature?.confirm;
   const dbThreshold = Number(feature?.dbThreshold) > 0 ? Number(feature.dbThreshold) : 0;
-  const vadLevel = Number.isFinite(Number(feature?.vadLevel)) ? Number(feature.vadLevel) : 2;
+  // ⚠ 0, not the library's 2 — and this literal must stay equal to
+  // ear_engine.py's `--vad-level` default, or the panel shows a strictness the
+  // engine is not using. Pinned by tests/audioFeatures.test.ts, which reads
+  // both files: no compiler looks at the two sides of this boundary.
+  // Why 0: measured on 1000W and 180W, 2026-12-21 — see VAD_THRESHOLDS.
+  const vadLevel = Number.isFinite(Number(feature?.vadLevel)) ? Number(feature.vadLevel) : 0;
 
   const uiLang = useLanguage();
   const all = (props.languages && props.languages.length ? props.languages : [...HOUSE_LANGUAGES]);
@@ -102,6 +113,58 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
 
   const upCount = rows.filter(r => r.running).length;
   const missing = rows.filter(r => !r.pathExists).map(r => r.path);
+
+  // ── Python packages for the sinks ──────────────────────────────────────────
+  // Fetched here rather than passed down: /api/services answers on every poll
+  // of the process list, and asking an interpreter what it has costs a process
+  // spawn. This asks once on mount, and then only while an install is running.
+  const [pyStatus, setPyStatus] = React.useState<PyDepsStatus | null>(null);
+  const [pyJob, setPyJob] = React.useState<PyDepsJobView | null>(null);
+  const [pyStartedAt, setPyStartedAt] = React.useState<number | null>(null);
+  const [pyTick, setPyTick] = React.useState(0);
+
+  const refreshPy = React.useCallback(async () => {
+    try {
+      const res = await fetch('/api/audio/py-setup');
+      if (!res.ok) return;
+      const d = await res.json();
+      setPyStatus(d);
+      setPyJob(d.job || null);
+      setPyStartedAt(d.job?.startedAt ?? null);
+    } catch {
+      /* leaving the previous answer in place is better than replacing a true
+         one with a guess; the panel keeps showing what was last measured */
+    }
+  }, []);
+
+  React.useEffect(() => { void refreshPy(); }, [refreshPy]);
+
+  const pyPhase = pyDepsPhase(pyStatus, pyJob);
+  const pyActionable = pyDepsActionable(pyPhase);
+  const pySecs = pyStartedAt ? Math.max(0, Math.round((Date.now() - pyStartedAt) / 1000)) : 0;
+
+  React.useEffect(() => {
+    if (pyPhase !== 'installing') return;
+    // Two jobs in one timer: advance the seconds a reader watches, and re-ask
+    // the server. ⚠ The elapsed count is what tells "still working" apart from
+    // "stopped" — ふわふわ, 2026-12-17.
+    const id = setInterval(() => { setPyTick(n => n + 1); void refreshPy(); }, 2000);
+    return () => clearInterval(id);
+  }, [pyPhase, refreshPy]);
+  void pyTick; // read only to force the elapsed figure to re-render
+
+  const installPyDeps = React.useCallback(async () => {
+    // Optimistic only about the PHASE, never about the outcome: the server
+    // decides done/failed by asking the interpreter again after pip exits.
+    setPyJob({ phase: 'running', detail: '' });
+    setPyStartedAt(Date.now());
+    try {
+      await fetch('/api/audio/py-setup', { method: 'POST' });
+    } catch {
+      /* the poll below will read the real state */
+    }
+    void refreshPy();
+  }, [refreshPy]);
 
   return (
     <div className="px-6 py-3 border-b border-border shrink-0 space-y-2 bg-emerald-500/[0.04]">
@@ -218,8 +281,12 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
           disabled={!!busy}
           className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500"
         >
+          {/* ⚠ The marker below follows the default, which moved 2→0 on
+              2026-12-22. Left pointing at 2, it would have labelled the one
+              setting both of ふわふわ's machines had to move away from as
+             「既定」. */}
           {[0, 1, 2, 3].map(n => (
-            <option key={n} value={String(n)}>{n}{n === 2 ? t('audio.feature.vadDefault') : ''}</option>
+            <option key={n} value={String(n)}>{n}{n === 0 ? t('audio.feature.vadDefault') : ''}</option>
           ))}
         </select>
       </div>
@@ -236,6 +303,44 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
           {t('audio.feature.confirm')}
         </label>
       )}
+
+      {/* The Python packages the sinks import. See lib/audioPyGate.ts for why
+          `ready` is a sentence and not a silence. */}
+      <div className="flex items-center gap-2 flex-wrap pl-6">
+        <span
+          className={
+            'text-[10px] shrink-0 ' +
+            (pyPhase === 'ready'
+              ? 'text-muted-foreground'
+              : pyPhase === 'installing'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-amber-600 dark:text-amber-400')
+          }
+        >
+          {pyPhase === 'ready' && `✓ ${t('audio.feature.pyReady')}`}
+          {pyPhase === 'installing' && `${t('audio.feature.pyInstalling')}${pySecs ? ` (${pySecs}s)` : ''}`}
+          {pyPhase === 'missing' && `${t('audio.feature.pyMissing')}: ${(pyStatus?.missing || []).join(', ')}`}
+          {pyPhase === 'failed' && `${t('audio.feature.pyFailed')}: ${pyJob?.detail || ''}`}
+          {pyPhase === 'no-python' && t('audio.feature.pyNoPython')}
+          {pyPhase === 'unreadable' && t('audio.feature.pyUnreadable')}
+          {pyPhase === 'absent' && t('audio.feature.pyAbsent')}
+        </span>
+        {/* The interpreter, named. Printed in every state that HAS one, because
+            "which Python is this?" is a question ふわふわ asked on three
+            separate nights and the answer was in a log she does not read. */}
+        {pyStatus?.python && (
+          <span className="text-[10px] font-mono text-muted-foreground/70 break-all">{pyStatus.python}</span>
+        )}
+        {pyActionable && (
+          <button
+            onClick={installPyDeps}
+            disabled={!!busy || pyPhase === 'installing'}
+            className="px-2 py-1 text-[10px] font-semibold rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 shrink-0 disabled:opacity-40"
+          >
+            {t('audio.feature.pyInstall')}
+          </button>
+        )}
+      </div>
 
       {/* What this feature is made of, right now. Shown because a combination
           that a person cannot see is the thing this layer exists to replace —

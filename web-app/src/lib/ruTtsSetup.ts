@@ -1,4 +1,5 @@
 import path from 'path';
+import { missingFromNames } from './pyDeps';
 
 /**
  * One-button setup for the Russian TTS engine (vosk-tts + RUAccent).
@@ -173,12 +174,6 @@ export interface RuTtsJob {
   endedAt?: number;
 }
 
-/** PEP 503 normalisation, which is also how pip names the `.dist-info` it
- *  leaves behind: `vosk-tts` installs as `vosk_tts-0.9.dist-info`. */
-function normalizeDist(name: string): string {
-  return name.trim().toLowerCase().replace(/[-_.]+/g, '_');
-}
-
 /**
  * Which lines of requirements.txt have no matching `.dist-info` on disk.
  *
@@ -197,27 +192,23 @@ function normalizeDist(name: string): string {
  */
 export function missingPackages(requirementsText: string, entries: string[]): string[] {
   const SUFFIX = '.dist-info';
-  const installed = new Set(
-    entries
-      .filter(e => e.toLowerCase().endsWith(SUFFIX))
-      .map(e => {
-        // ⚠ Strip the suffix BEFORE looking for the version dash: `dist-info`
-        //   carries a hyphen of its own, so searching the whole name finds
-        //   that one and leaves `vosk_tts-0.9.dist` as the package name. The
-        //   test caught this on the first run.
-        const base = e.slice(0, e.length - SUFFIX.length);
-        const dash = base.lastIndexOf('-');
-        return normalizeDist(dash >= 0 ? base.slice(0, dash) : base);
-      }),
-  );
-  const wanted = requirementsText
-    .split(/\r?\n/)
-    .map(l => l.replace(/#.*$/, '').trim())
-    .filter(l => l.length > 0)
-    // Strip extras and any version specifier: `vosk-tts[foo]>=0.9` → `vosk-tts`.
-    .map(l => l.split(/[[<>=!~;]/)[0].trim())
-    .filter(l => l.length > 0);
-  return wanted.filter(w => !installed.has(normalizeDist(w)));
+  const installed = entries
+    .filter(e => e.toLowerCase().endsWith(SUFFIX))
+    .map(e => {
+      // ⚠ Strip the suffix BEFORE looking for the version dash: `dist-info`
+      //   carries a hyphen of its own, so searching the whole name finds
+      //   that one and leaves `vosk_tts-0.9.dist` as the package name. The
+      //   test caught this on the first run.
+      const base = e.slice(0, e.length - SUFFIX.length);
+      const dash = base.lastIndexOf('-');
+      return dash >= 0 ? base.slice(0, dash) : base;
+    });
+  // Requirement parsing and name matching live in pyDeps.ts, shared with the
+  // voice changer's own dependency check. Two copies of "which of these is
+  // missing" would be two places for a specifier syntax to be handled
+  // differently, and the difference would show up as a button that is armed on
+  // one engine and not the other.
+  return missingFromNames(requirementsText, installed);
 }
 
 export interface RuTtsReadiness {

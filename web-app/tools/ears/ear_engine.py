@@ -792,15 +792,33 @@ def run(args) -> int:
             pass
 
 
-#: Silero speech probability per --vad-level. Level 2 is the library's own
-#: default, so the middle of this scale is exactly what this engine did before
-#: the control existed and nobody's working setup moves by upgrading.
+#: Silero speech probability per --vad-level.
 #:
 #: ふわふわ remembered a 0–3 strength and was right about where it lives:
 #: recognize.exe's `--vad_google_mode`, 0–3, is webrtcvad's aggressiveness.
 #: faster-whisper does not take that scale — its VAD is Silero, tuned by a
 #: probability — so this maps 0–3 onto the knob that exists rather than
 #: inventing a webrtc setting the model would ignore.
+#:
+#: ⚠ THE DEFAULT IS 0, NOT THE LIBRARY'S 2 (changed 2026-12-22).
+#: Shipped on 2026-12-21 defaulting to 2 with this reasoning, which was wrong:
+#:
+#:   "Level 2 is the library's own default, so the middle of this scale is
+#:    exactly what this engine did before the control existed and nobody's
+#:    working setup moves by upgrading."
+#:
+#: Both halves are true and the conclusion still failed. Nobody's setup moved —
+#: because at level 2 there were no transcriptions to move. ふわふわ measured it
+#: the same night on BOTH machines she has: "ケルンさんが初期値としてつけた
+#: 「声の検出の強さ」の２は強すぎて、ほとんど認識されない状態よ" — 1000W and
+#: 180W, different microphones, different compute types, both usable only at 0.
+#:
+#: A library default is a claim about that library's typical input. Two
+#: independent machines running THIS pipeline (SpeechRecognition cuts on
+#: silence first, so Silero is handed an already-trimmed chunk and judges it a
+#: second time) outrank it. The cost of 0 is more false positives, and those
+#: already have two defences downstream: the 0.35 s minimum here, and
+#: voice_service.py's hallucination filter.
 VAD_THRESHOLDS = {0: 0.20, 1: 0.35, 2: 0.50, 3: 0.70}
 
 
@@ -832,9 +850,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-phrase", type=float, default=0.35,
                    help="shortest utterance kept, in seconds; shorter chunks "
                         "are dropped before transcription")
-    p.add_argument("--vad-level", type=int, default=2, choices=[0, 1, 2, 3],
+    p.add_argument("--vad-level", type=int, default=0, choices=[0, 1, 2, 3],
                    help="speech-detection strictness, 0 loose … 3 strict "
-                        "(2 = the library default)")
+                        "(0 is the default here; see VAD_THRESHOLDS for why it "
+                        "is not the library's 2)")
     p.add_argument("--calibrate", type=float, default=1.0,
                    help="seconds of ambient noise calibration at start; 0 = skip")
     p.add_argument("--no-meter", action="store_true",

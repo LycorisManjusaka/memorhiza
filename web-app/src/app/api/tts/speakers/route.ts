@@ -3,6 +3,7 @@ import fs from 'fs';
 import { speakersJsonPath } from '@/lib/voicechangerPaths';
 import { ENGINES } from '@/lib/ttsEngines';
 import { fetchCoeiroinkSpeakers, type CoeiroinkSpeaker } from '@/lib/coeiroinkSpeakers';
+import { loadVoicevoxSpeakers } from '@/lib/voicevoxSpeakers';
 
 // Probing an engine that isn't installed normally fails in milliseconds
 // (ECONNREFUSED on a closed loopback port). But "refused" is not the only way a
@@ -15,12 +16,27 @@ const PROBE_TIMEOUT_MS = 5000;
 
 export async function GET() {
   try {
-    let voicevox = [];
-    try {
-      const vvData = fs.readFileSync(speakersJsonPath(), 'utf8');
-      voicevox = JSON.parse(vvData);
-    } catch(e) {
-      console.error('Failed to read Voicevox speakers', e);
+    // ⚠ Live first, cache second — see voicevoxSpeakers.ts. Until 2026-12-22
+    // this read the file ALONE, which made the only engine in this list that
+    // Memorhiza never asked directly also the only one whose voices could be
+    // missing while it was running.
+    const vv = await loadVoicevoxSpeakers({
+      fetchLive: async () => {
+        const res = await fetch(`${ENGINES[0].base}/speakers`, {
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        });
+        return res.ok ? await res.json() : null;
+      },
+      readCache: () => fs.readFileSync(speakersJsonPath(), 'utf8'),
+      writeCache: (text) => fs.writeFileSync(speakersJsonPath(), text, 'utf8'),
+    });
+    const voicevox = vv.speakers;
+    if (vv.source === 'engine' && !vv.refreshed) {
+      // The list is correct; only the write-back failed. Said out loud because
+      // the consequence is deferred and otherwise invisible: synthesis resolves
+      // a saved voice NAME through that file, so a picker that works today and
+      // a voice that cannot be spoken tomorrow have the same cause.
+      console.error(`Voicevox speakers fetched but the cache could not be written: ${speakersJsonPath()}`);
     }
     
     // Annotated, not inferred: the light-endpoint helper returns a TYPED list,

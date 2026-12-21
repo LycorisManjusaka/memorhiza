@@ -762,7 +762,13 @@ export const UI_STRINGS_EN: Record<string, string> = {
     'Russian. Style = accent frontend: RUAccent resolves homographs (замок lock vs castle), "Dictionary only" is bare vosk and does not. Speed and Pitch both work. vosk has no pitch parameter, so the service shifts the finished audio instead — which moves the timbre along with the pitch, unlike VOICEVOX. Pitch reaches one octave at about ±0.23 on the slider and stops there. First line after a cold start takes about a minute while the models load.',
   'voice.notRunning': '{engine} is not running — no voices to list.',
   'voice.noVoicevox':
-    'No Voicevox voices found. Voicevox voices are read from a catalog the voice changer writes to local_data/voicechanger/speakers.json — install and run Voicevox, or pick another engine.',
+    // ⚠ The old text sent the reader to a file: "voices are read from a catalog
+    // the voice changer writes to local_data/voicechanger/speakers.json". True
+    // when written, and on 2026-12-22 it was the most misleading sentence in the
+    // app — ふわふわ had VOICEVOX running and was told to go look at a cache
+    // written by a program that needs five Python packages. The pickers now ask
+    // the engine directly, so the only remaining cause is the one named here.
+    'No Voicevox voices found. Install and start Voicevox, or pick another engine.',
   'voice.starting': 'Starting {engine}…',
   'voice.startingLong':
     'Starting {engine}… voices appear once it finishes loading (up to a minute).',
@@ -1033,6 +1039,14 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'audio.feature.sensitivityAuto': 'measured at startup',
   'audio.feature.vad': 'Speech detection',
   'audio.feature.vadDefault': ' (default)',
+  'audio.feature.pyReady': 'audio service packages: installed',
+  'audio.feature.pyInstalling': 'installing packages (5, about 33 MB)',
+  'audio.feature.pyMissing': 'missing packages',
+  'audio.feature.pyFailed': 'installing the packages stopped',
+  'audio.feature.pyNoPython': 'no Python on this machine. The Russian voice "prepare" button fetches one.',
+  'audio.feature.pyUnreadable': 'a Python was found, but it could not be asked what it has',
+  'audio.feature.pyAbsent': 'the audio service files are not in this copy of Memorhiza',
+  'audio.feature.pyInstall': 'install the packages',
   'audio.feature.mic': 'Microphone',
   'audio.feature.micDefault': 'Use the OS default input',
   'audio.feature.micAbsent': ' (not present right now)',
@@ -3048,7 +3062,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
     'ロシア語。スタイルはアクセント処理の選択です — RUAccent は同形異義語を判別し（замок は錠か城か）、「Dictionary only」は素の vosk で判別しません。速度もピッチも効きます。vosk にはピッチの指定が無いため、合成し終えた音声をサービス側でずらしています — そのため VOICEVOX と違って、音色も音高と一緒に動きます。ピッチはスライダー ±0.23 あたりで上下1オクターブに達し、そこで止まります。起動直後の1行目はモデル読み込みで約1分かかります。',
   'voice.notRunning': '{engine} が起動していません — 一覧を取得できません。',
   'voice.noVoicevox':
-    'Voicevox の音声が見つかりません。Voicevox の音声一覧は、ボイスチェンジャーが local_data/voicechanger/speakers.json に書き出すカタログから読み込まれます。Voicevox をインストールして起動するか、別のエンジンを選んでください。',
+    'Voicevox の音声が見つかりません。Voicevox をインストールして起動するか、別のエンジンを選んでください。',
   'voice.starting': '{engine} を起動中…',
   'voice.startingLong':
     '{engine} を起動中… 読み込みが終わると音声が表示されます（最大1分ほど）。',
@@ -3308,6 +3322,14 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'audio.feature.sensitivityAuto': '起動時に室内で測る',
   'audio.feature.vad': '声の検出の強さ',
   'audio.feature.vadDefault': '（既定）',
+  'audio.feature.pyReady': '音声サービスの依存パッケージ：準備済み',
+  'audio.feature.pyInstalling': '依存パッケージを導入中（5個・約33 MB）',
+  'audio.feature.pyMissing': '依存パッケージが足りません',
+  'audio.feature.pyFailed': '依存パッケージの導入に失敗',
+  'audio.feature.pyNoPython': 'この機械には Python がありません。ロシア語音声の「準備」ボタンが Python 本体を取得します。',
+  'audio.feature.pyUnreadable': 'Python は見つかりましたが、何が入っているかを訊けませんでした',
+  'audio.feature.pyAbsent': '音声サービスのファイルが、この Memorhiza にありません',
+  'audio.feature.pyInstall': '依存パッケージを導入する',
   'audio.feature.mic': 'マイク',
   'audio.feature.micDefault': 'OS の既定の入力を使う',
   'audio.feature.micAbsent': '（今は見つかりません）',

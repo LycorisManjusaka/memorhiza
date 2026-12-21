@@ -5,6 +5,7 @@ import { readCharacterMap, findIdentity } from '@/lib/characterMap';
 import { resolveUserIdentity } from '@/lib/userIdentity';
 import { ENGINES } from '@/lib/ttsEngines';
 import { fetchCoeiroinkSpeakers } from '@/lib/coeiroinkSpeakers';
+import { loadVoicevoxSpeakers } from '@/lib/voicevoxSpeakers';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,11 +33,23 @@ async function loadCatalog(engine: string): Promise<any[]> {
     try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return []; }
   };
   if (engine === 'voicevox') {
-    try {
-      const res = await fetch('http://127.0.0.1:50021/speakers');
-      if (res.ok) return await res.json();
-    } catch { /* engine down — fall through to the cached catalog */ }
-    return readCache(speakersJsonPath());
+    // Shared with /api/tts/speakers (voicevoxSpeakers.ts) rather than a second
+    // copy of the same live-then-cache dance. Two gains beyond tidiness: a live
+    // answer here now REFRESHES the catalog, so the picker on a machine without
+    // the voice changer's Python stops being empty; and the fetch gained the
+    // 5 s timeout this route never had — it is called by the chat input, where
+    // a port that accepts and never answers used to hang the control.
+    const r = await loadVoicevoxSpeakers({
+      fetchLive: async () => {
+        const res = await fetch(`${ENGINES[0].base}/speakers`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        return res.ok ? await res.json() : null;
+      },
+      readCache: () => fs.readFileSync(speakersJsonPath(), 'utf8'),
+      writeCache: (text) => fs.writeFileSync(speakersJsonPath(), text, 'utf8'),
+    });
+    return r.speakers as any[];
   }
   if (engine === 'coeiroink') {
     try {
