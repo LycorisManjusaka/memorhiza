@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { spawn, execFile } from 'child_process';
 import { EAR_ENGINE_REL, earMicArgs, isNativeEar, parseEarDevices } from './nativeEar';
+import { needsPathShim, shimBody, shimNameFor } from './pythonShim';
 import {
   type FeatureConfig,
   type FeaturePaths,
@@ -1059,6 +1060,27 @@ export function buildLaunchWrapperBody(
   ].join('\r\n');
 }
 
+function listFilesSafe(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** Write the sys.path shim for one script; '' when it could not be written. */
+async function writeShim(scriptPath: string, label: string): Promise<string> {
+  try {
+    await fsp.mkdir(LAUNCH_DIR, { recursive: true });
+    const file = path.join(LAUNCH_DIR, shimNameFor(scriptPath));
+    await fsp.writeFile(file, shimBody(scriptPath, label), 'utf-8');
+    return file;
+  } catch (e: any) {
+    console.log(`[audio-session] shim not written: ${e?.message || e}`);
+    return '';
+  }
+}
+
 async function writeLaunchWrapper(
   def: ServiceDef,
   cwd: string,
@@ -1125,6 +1147,24 @@ export async function startService(def: ServiceDef): Promise<ActionResult> {
     console.log(`[audio-session] "${def.label}" interpreter: ${py.cmd} (${py.via})`);
     command = py.cmd;
     argv = [exePath, ...resolvedArgs];
+    // An embeddable interpreter does not put the script's own folder on
+    // sys.path, so `import nexus_identity` from voice_service.py dies there.
+    // See pythonShim.ts — this is a no-op for a venv or a PATH interpreter.
+    if (needsPathShim(py.cmd, listFilesSafe)) {
+      const shim = await writeShim(exePath, def.label);
+      if (shim) {
+        console.log(`[audio-session]   via sys.path shim: ${shim}`);
+        argv = [shim, ...resolvedArgs];
+      } else {
+        // Said out loud rather than launched anyway: the import error that
+        // follows names a module, not an interpreter, and reads as a missing
+        // file on a machine where the file is present.
+        console.log(
+          `[audio-session]   WARNING: ${py.cmd} omits the script directory from ` +
+          `sys.path and the shim could not be written — sibling imports will fail`,
+        );
+      }
+    }
   } else if (def.kind === 'bat') {
     command = 'cmd.exe';
     argv = ['/c', exePath, ...resolvedArgs];

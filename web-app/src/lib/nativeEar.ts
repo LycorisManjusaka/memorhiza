@@ -39,6 +39,35 @@ export const EAR_STATUS_PORT = 13002;
 
 export const EAR_DEFAULT_MODEL = 'kotoba-tech/kotoba-whisper-v2.0-faster';
 
+/**
+ * Every language the model can be asked for — the engine's own list.
+ *
+ * Dumped from `faster_whisper.tokenizer._LANGUAGE_CODES` on 2026-12-21 (100
+ * entries) rather than typed from memory, because the cost of a wrong entry is
+ * silent: an unknown code makes the engine fall back to autodetect, which looks
+ * like a working ear that occasionally transcribes the wrong language.
+ *
+ * ⚠ NO NAMES HERE ON PURPOSE. A hand-written code→name table in one language is
+ * a hundred strings to translate and a hundred to keep correct; the panel asks
+ * `Intl.DisplayNames` instead, which answers in the reader's own language and
+ * cannot drift from this list because it is not a copy of it.
+ *
+ * ふわふわ, 2026-12-21, asked for the whole list rather than the three the house
+ * happens to use — "すべて対応されている言語をリストに入れてもらえる？" — and the
+ * two the model actually has downloaded are a separate question from the two it
+ * can be asked about. The model choice is in modelForLanguage.
+ */
+export const EAR_LANGUAGES: readonly string[] = [
+  'af', 'am', 'ar', 'as', 'az', 'ba', 'be', 'bg', 'bn', 'bo', 'br', 'bs', 'ca',
+  'cs', 'cy', 'da', 'de', 'el', 'en', 'es', 'et', 'eu', 'fa', 'fi', 'fo', 'fr',
+  'gl', 'gu', 'ha', 'haw', 'he', 'hi', 'hr', 'ht', 'hu', 'hy', 'id', 'is', 'it',
+  'ja', 'jw', 'ka', 'kk', 'km', 'kn', 'ko', 'la', 'lb', 'ln', 'lo', 'lt', 'lv',
+  'mg', 'mi', 'mk', 'ml', 'mn', 'mr', 'ms', 'mt', 'my', 'ne', 'nl', 'nn', 'no',
+  'oc', 'pa', 'pl', 'ps', 'pt', 'ro', 'ru', 'sa', 'sd', 'si', 'sk', 'sl', 'sn',
+  'so', 'sq', 'sr', 'su', 'sv', 'sw', 'ta', 'te', 'tg', 'th', 'tk', 'tl', 'tr',
+  'tt', 'uk', 'ur', 'uz', 'vi', 'yi', 'yo', 'yue', 'zh',
+];
+
 /** True when a configured path is this engine rather than recognize.exe. */
 export function isNativeEar(p: string): boolean {
   return /(^|[\\/])ear_engine\.py$/i.test(String(p || '').trim().replace(/^["']|["']$/g, ''));
@@ -53,6 +82,10 @@ export interface NativeEarOptions {
   id?: string;
   label?: string;
   micName?: string;
+  /** Fixed silence threshold in dB; 0/undefined = ambient calibration. */
+  dbThreshold?: number;
+  /** Speech-detection strictness 0–3; undefined = the engine's default (2). */
+  vadLevel?: number;
 }
 
 /**
@@ -81,6 +114,14 @@ export function nativeEarServiceDef(engineAbsPath: string, opts: NativeEarOption
       '--language', language,
       '--port', String(sinkPort),
       '--status-port', String(statusPort),
+      // ⚠ Only passed when actually set. An explicit `--db-threshold 0` and no
+      // flag at all mean the same thing to the engine today, but a flag that is
+      // always present is a flag somebody will later read as "the user chose
+      // this", and 0 is the absence of a choice.
+      ...(Number(opts.dbThreshold) > 0 ? ['--db-threshold', String(Number(opts.dbThreshold))] : []),
+      ...(Number.isFinite(Number(opts.vadLevel))
+        ? ['--vad-level', String(Math.min(3, Math.max(0, Math.round(Number(opts.vadLevel)))))]
+        : []),
     ],
     probe: { type: 'tcp' as const, port: statusPort },
     enabled: true,

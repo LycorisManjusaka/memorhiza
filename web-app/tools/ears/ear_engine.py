@@ -214,6 +214,14 @@ class Meter:
         # returned `rms 0 peak 0` and only a read count proved it had seen 158
         # frames.
         self.reads = 0
+        # ⚠ Reads that came back with NO BYTES. SpeechRecognition's listen()
+        # treats a zero-length read as "reached end of the stream" and returns
+        # whatever it holds, so a device in this state produces a flood of
+        # fragments a tenth of a second long with the level never once crossing
+        # the threshold — which is what 1000W did on 2026-12-21 while 180W, with
+        # the same physical microphone, behaved. Without this counter the two
+        # are indistinguishable from the log: both show `rms 0`.
+        self.empty = 0
         self._last = 0.0
         self._peak_at = 0.0
 
@@ -295,7 +303,9 @@ def install_meter(sr_module) -> bool:
         def read(self, size):
             data = original(self, size)
             try:
-                METER.feed(audioop.rms(data, 2))
+                if not data:
+                    METER.empty += 1
+                METER.feed(audioop.rms(data, 2) if data else 0)
             except Exception:
                 pass
             return data
@@ -336,6 +346,11 @@ class State:
         # nothing each time. Collapsing them loses the only distinction a person
         # watching a quiet ear actually needs.
         self.blank = 0
+        # ⚠ Fragments shorter than --min-phrase, thrown away before the model
+        # ran. A third answer to the same question, and the one that names a
+        # broken capture: heard=0, blank=0, dropped=400 is a stream ending over
+        # and over, which no amount of speaking into the microphone will fix.
+        self.dropped = 0
         self.sending = False         # the websocket to the house is open
         self.started_at = time.time()
 
@@ -355,6 +370,7 @@ class State:
                 "language": self.language,
                 "heard": self.heard,
                 "blank": self.blank,
+                "dropped": self.dropped,
                 "sending": self.sending,
                 "last_text": self.last_text,
                 "elapsed": round(time.time() - self.started_at, 1),
@@ -369,7 +385,8 @@ class State:
                 # meter is not attached". `reads` is what tells those apart, so
                 # it ships alongside rather than being inferred from a zero.
                 **({"rms": METER.rms, "threshold": METER.threshold,
-                    "peak": METER.peak, "reads": METER.reads} if METER.reads else {}),
+                    "peak": METER.peak, "reads": METER.reads,
+                    "empty_reads": METER.empty} if METER.reads else {}),
             }
 
 
@@ -614,11 +631,30 @@ def run(args) -> int:
     # the most convincing wrong answer this engine could give.
     METER.enabled = not args.no_meter
     METER.recognizer = rec
-    if METER.enabled:
-        install_meter(sr)
+    # ⚠ Attached whether or not the bar is drawn. The read counter and the
+    # empty-read counter are DIAGNOSIS, not display, and making them depend on
+    # --no-meter would mean the one machine quiet enough to want the bar off is
+    # the one machine that cannot be diagnosed.
+    install_meter(sr)
 
     mic = sr.Microphone(device_index=dev_index, sample_rate=16000)
-    if args.calibrate > 0:
+    if args.db_threshold > 0:
+        # A FIXED threshold, named in dB, which is how recognize.exe has always
+        # solved this: `--mic_db_threshold`, "設定した値より小さい音を無言として
+        # 扱う閾値", converted with db2rms(db) = 10**(db/20) and no ambient
+        # calibration anywhere in the path. Its `--mic_energy_threshold`, the
+        # raw RMS number, is marked 互換性のため残されています — the dB form
+        # replaced it. Same conversion and same unit here on purpose: a number
+        # that worked over there has to mean the same thing here.
+        #
+        # ⚠ And it REPLACES calibration rather than adjusting it. Calibration
+        # reads the room for one second and trusts it; on 1000W that second
+        # landed on a burst and set the line at 17754, which no later speech
+        # could reach.
+        rec.energy_threshold = 10.0 ** (args.db_threshold / 20.0)
+        log(f"energy threshold fixed at {rec.energy_threshold:.0f}"
+            f" (--db-threshold {args.db_threshold:g} dB; ambient calibration skipped)")
+    elif args.calibrate > 0:
         with mic as source:
             rec.adjust_for_ambient_noise(source, duration=args.calibrate)
         log(f"energy threshold after calibration: {rec.energy_threshold:.0f}")
@@ -633,6 +669,8 @@ def run(args) -> int:
     # running and hands finished chunks over a queue.
     audio_q: "queue.Queue" = queue.Queue()
     blanks = Folded()
+    shorts = Folded()
+    empty_seen = 0
 
     def on_audio(_recognizer, audio) -> None:
         audio_q.put(audio)
@@ -658,6 +696,45 @@ def run(args) -> int:
             # up would lose exactly the speech this engine exists to carry.
             backlog = audio_q.qsize()
 
+            secs = (len(audio.get_raw_data())
+                    / max(1, audio.sample_width) / max(1, audio.sample_rate))
+
+            # ⚠ A FLOOR ON HOW SHORT AN UTTERANCE MAY BE.
+            # 2026-12-21, 1000W: hundreds of chunks of 0.13–0.19 s, each one
+            # transcribed into え / はい / ごめん — whisper inventing syllables
+            # out of a fragment too short to hold one. Nothing here was heard;
+            # every one of those words was manufactured downstream of a broken
+            # capture. Dropping them before the model runs costs nothing real
+            # (no human utterance is a seventh of a second) and stops the flood
+            # at its source instead of filtering its output.
+            if secs < args.min_phrase:
+                with STATE.lock:
+                    STATE.dropped += 1
+                run = shorts.hit()
+                if run:
+                    # ⚠ Two different faults produce short chunks, and the
+                    # message must not merge them: speech genuinely clipped
+                    # short, versus a stream handing back nothing at all. Empty
+                    # reads tell them apart, so the count goes in the sentence.
+                    grew = METER.empty - empty_seen
+                    empty_seen = METER.empty
+                    tail = ""
+                    if grew:
+                        tail = (f" — the microphone returned {grew} EMPTY read(s)"
+                                " since the last one, so the stream is ending"
+                                " rather than producing audio; this is a device"
+                                " fault, not a quiet room")
+                    elif METER.peak < METER.threshold:
+                        tail = (f" — the level never crossed the threshold"
+                                f" (peak {METER.peak} < th {METER.threshold}),"
+                                " so nothing here was loud enough to be speech")
+                    log(f"ignored {secs:.2f}s fragment, under --min-phrase"
+                        f" {args.min_phrase:g}s"
+                        + (f" ({run} in a row)" if run > 1 else "")
+                        + tail)
+                continue
+            shorts.reset()
+
             try:
                 import numpy as np
 
@@ -669,6 +746,7 @@ def run(args) -> int:
                     language=args.language or None,
                     beam_size=args.beam,
                     vad_filter=True,
+                    vad_parameters=vad_options(args.vad_level),
                     condition_on_previous_text=False,
                 )
                 text = "".join(s.text for s in segments).strip()
@@ -691,8 +769,6 @@ def run(args) -> int:
                 # whether any words were recognised".
                 with STATE.lock:
                     STATE.blank += 1
-                secs = (len(audio.get_raw_data())
-                        / max(1, audio.sample_width) / max(1, audio.sample_rate))
                 run = blanks.hit()
                 if run:
                     log(f"no words in {secs:.1f}s of audio"
@@ -716,6 +792,22 @@ def run(args) -> int:
             pass
 
 
+#: Silero speech probability per --vad-level. Level 2 is the library's own
+#: default, so the middle of this scale is exactly what this engine did before
+#: the control existed and nobody's working setup moves by upgrading.
+#:
+#: ふわふわ remembered a 0–3 strength and was right about where it lives:
+#: recognize.exe's `--vad_google_mode`, 0–3, is webrtcvad's aggressiveness.
+#: faster-whisper does not take that scale — its VAD is Silero, tuned by a
+#: probability — so this maps 0–3 onto the knob that exists rather than
+#: inventing a webrtc setting the model would ignore.
+VAD_THRESHOLDS = {0: 0.20, 1: 0.35, 2: 0.50, 3: 0.70}
+
+
+def vad_options(level: int) -> dict:
+    return {"threshold": VAD_THRESHOLDS.get(int(level), 0.50)}
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Memorhiza native ear")
     p.add_argument("--model", default="kotoba-tech/kotoba-whisper-v2.0-faster",
@@ -734,6 +826,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pause", type=float, default=0.8,
                    help="seconds of silence that end an utterance")
     p.add_argument("--max-phrase", type=float, default=15.0)
+    p.add_argument("--db-threshold", type=float, default=0.0,
+                   help="fixed silence threshold in dB (recognize.exe's "
+                        "--mic_db_threshold); 0 = use ambient calibration")
+    p.add_argument("--min-phrase", type=float, default=0.35,
+                   help="shortest utterance kept, in seconds; shorter chunks "
+                        "are dropped before transcription")
+    p.add_argument("--vad-level", type=int, default=2, choices=[0, 1, 2, 3],
+                   help="speech-detection strictness, 0 loose … 3 strict "
+                        "(2 = the library default)")
     p.add_argument("--calibrate", type=float, default=1.0,
                    help="seconds of ambient noise calibration at start; 0 = skip")
     p.add_argument("--no-meter", action="store_true",

@@ -1,6 +1,24 @@
 import fs from 'fs';
 import { NextResponse } from 'next/server';
-import { isNativeEar, nativeEarServiceDef, nextFreeStatusPort } from '@/lib/nativeEar';
+import { EAR_LANGUAGES, isNativeEar, nativeEarServiceDef, nextFreeStatusPort } from '@/lib/nativeEar';
+import { loadUserSettings } from '@/lib/fsStorage';
+
+/**
+ * The language this install speaks, as a two-letter code the model knows.
+ *
+ * Falls back to 'ja' when the setting is absent or is a code the engine has no
+ * entry for — autodetect would be the other option and is worse here, because
+ * an ear that guesses is an ear whose mistakes look like bad recognition.
+ */
+async function installLanguage(): Promise<string> {
+  try {
+    const s: any = await loadUserSettings();
+    const code = String(s?.language || '').trim().slice(0, 3).toLowerCase();
+    return EAR_LANGUAGES.includes(code) ? code : 'ja';
+  } catch {
+    return 'ja';
+  }
+}
 import {
   bundledEarEngine,
   listEarDevices,
@@ -62,6 +80,16 @@ export async function GET() {
     // feature cannot be offered by the UI that the server cannot start.
     feature: feature.feature, featureRows: feature.rows, featureRunning: feature.running,
     catalog: FEATURES,
+    // The engine's own 100 codes, served for the same reason as `catalog`: a
+    // language the UI offers that the model cannot be asked for falls back to
+    // autodetect, which looks like a working ear transcribing the wrong tongue.
+    languages: EAR_LANGUAGES,
+    // ⚠ The install's OWN language, as the default for a feature nobody has
+    // configured yet. ふわふわ, 2026-12-21: "言語が決まっていないなら、初期値と
+    // して Memorhiza の言語を読めばいいの". Read from user_settings.json — the
+    // one the BEINGS actually receive — and not from the browser's copy, which
+    // is this screen's language and may legitimately differ.
+    defaultLanguage: await installLanguage(),
     // Counted HERE, not in the panel. The panel is a client component and
     // audioFeatures.ts reaches `path` through nativeEar — the import that broke
     // the 3000 build on 2026-12-18. A second copy of the rule in the UI would
@@ -215,7 +243,7 @@ export async function POST(req: Request) {
     if (action === 'setFeature') {
       // Save the choice without starting anything. Picking a language from a
       // dropdown must not launch a model load.
-      await saveFeature(body.feature ? normalizeFeature(body.feature) : null);
+      await saveFeature(body.feature ? normalizeFeature(body.feature, await installLanguage()) : null);
       const st = await getFeatureStatus();
       return NextResponse.json({ ok: true, feature: st.feature, featureRows: st.rows, featureRunning: st.running });
     }
@@ -225,7 +253,7 @@ export async function POST(req: Request) {
       if (action === 'stopFeature') {
         results = await stopFeature();
       } else {
-        const cfg = normalizeFeature(body.feature);
+        const cfg = normalizeFeature(body.feature, await installLanguage());
         if (!cfg) return NextResponse.json({ error: 'no feature given' }, { status: 400 });
         // Engines FIRST, and only for a feature that reads out — the voice
         // changer expects its engine to already be listening, and startEngine

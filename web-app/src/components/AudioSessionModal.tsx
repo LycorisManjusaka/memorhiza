@@ -72,6 +72,8 @@ export default function AudioSessionModal({ onClose }: any) {
   // expansion is DERIVED server-side on every read — never stored — so these
   // rows cannot drift from the choice above them (audioFeatures.ts header).
   const [catalog, setCatalog] = useState<any[]>([]);
+  const [languages, setLanguages] = useState<string[]>([]);
+  const [defaultLanguage, setDefaultLanguage] = useState('');
   const [feature, setFeature] = useState<any | null>(null);
   const [featureRows, setFeatureRows] = useState<any[]>([]);
   const [featureRunning, setFeatureRunning] = useState(false);
@@ -135,6 +137,8 @@ export default function AudioSessionModal({ onClose }: any) {
       if (Array.isArray(d.outputDevices)) setOutputDevices(d.outputDevices);
       if (typeof d.outputDeviceId === 'string') setOutputDeviceId(d.outputDeviceId);
       if (Array.isArray(d.catalog)) setCatalog(d.catalog);
+      if (Array.isArray(d.languages)) setLanguages(d.languages);
+      if (d.defaultLanguage) setDefaultLanguage(String(d.defaultLanguage));
       if (typeof d.legacyCount === 'number') setLegacyCount(d.legacyCount);
       applyFeature(d);
     } catch { /* panel just shows stale data */ }
@@ -298,6 +302,8 @@ export default function AudioSessionModal({ onClose }: any) {
             running={featureRunning}
             mics={mics}
             micsLoading={micsLoading}
+            languages={languages}
+            defaultLanguage={defaultLanguage}
             busy={busy}
             onReloadMics={() => loadMics()}
             onChange={changeFeature}
@@ -618,19 +624,12 @@ export default function AudioSessionModal({ onClose }: any) {
             <Plus size={14} /> {t('audio.add')}
           </button>
 
-          {/* The bundled ear, with no path to type: the engine ships inside the
-              repository, so its location is a fact about this clone. Hidden once
-              a row for it exists, because the only thing it can do then is tell
-              you it is already there. */}
-          {!services.some((s: any) => /ear_engine\.py$/i.test(String(s.path || '').trim())) && (
-            <button
-              onClick={() => act({ action: 'addEar', language: 'ja' }, 'addEar')}
-              disabled={busy === 'addEar'}
-              className="text-xs text-emerald-500 hover:text-emerald-400 flex items-center gap-1 disabled:opacity-50"
-            >
-              <Plus size={14} /> {busy === 'addEar' ? '…' : t('audio.addEar')}
-            </button>
-          )}
+          {/* ⚠ REMOVED 2026-12-21, one day old. It added a bare ear row — one
+              process, pointed at a sink nothing was holding — which is the exact
+              hand-assembly the feature panel above exists to end. ふわふわ: "下の
+              「耳を追加」はもう要らないなら消してもらいたいの". The `addEar`
+              action stays on the route: it is how a second ear gets added for
+              the VRChat capture, and that composition is not built yet. */}
 
           {log.length > 0 && (
             <div className="mt-3 p-3 rounded-lg bg-muted/40 border border-border space-y-0.5">

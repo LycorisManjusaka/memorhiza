@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Play, Square, Loader2, Mic, RefreshCw } from 'lucide-react';
-import { useT } from '@/lib/i18n';
+import { useLanguage, useT } from '@/lib/i18n';
 
 /**
  * One functional service → one button.
@@ -36,6 +36,10 @@ export interface AudioFeaturePanelProps {
   mics: any[];
   micsLoading: boolean;
   busy: string | null;
+  /** The engine's own codes, from /api/services. */
+  languages?: string[];
+  /** This install's language, for a feature nobody has configured yet. */
+  defaultLanguage?: string;
   onReloadMics: () => void;
   onChange: (next: any) => void;
   onStart: () => void;
@@ -43,12 +47,34 @@ export interface AudioFeaturePanelProps {
 }
 
 /**
- * Languages offered. Japanese is kotoba-whisper; everything else is
- * faster-whisper-medium, and the server owns that mapping so it is not
- * duplicated here (a second copy is the shape where a button downloads one
- * model while the engine loads another).
+ * ⚠ RETRACTED 2026-12-21, kept because it was the limit: `const LANGUAGES =
+ * ['ja', 'en', 'ru']`. Everything the comment said about the model mapping was
+ * true and still is — the server owns it. What was wrong is that three codes
+ * are the languages this house happens to use, not the languages the engine
+ * supports, and nothing on screen said which of the two the list was. The 100
+ * the model actually accepts now arrive from /api/services alongside `catalog`.
+ *
+ * The house's own three stay FIRST in the dropdown. A hundred alphabetical
+ * codes with Japanese at position 40 is complete and unusable.
  */
-const LANGUAGES = ['ja', 'en', 'ru'] as const;
+const HOUSE_LANGUAGES = ['ja', 'en', 'ru'] as const;
+
+/**
+ * Language name in the reader's language, from the browser's own ICU tables.
+ *
+ * No code→name table of ours: a hundred names per UI language is a hundred
+ * strings to translate and a hundred to keep correct, and `Intl.DisplayNames`
+ * already holds them for every locale. Falls back to the bare code — which is
+ * what the engine takes anyway, so the fallback is never wrong, only terser.
+ */
+function languageName(code: string, uiLang: string): string {
+  try {
+    const n = new Intl.DisplayNames([uiLang || 'ja'], { type: 'language' }).of(code);
+    return n && n !== code ? `${n} (${code})` : code;
+  } catch {
+    return code;
+  }
+}
 
 export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
   const t = useT();
@@ -56,11 +82,23 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
 
   const kind = feature?.kind || catalog[0]?.kind || '';
   const spec = catalog.find(c => c.kind === kind);
-  const language = feature?.language || 'ja';
+  // ⚠ The default comes from the SERVER (user_settings.json — the language the
+  // beings actually receive), not from the literal 'ja' that was here and not
+  // from the browser's own locale. A Russian install transcribing its first
+  // session in Japanese would say nothing about why.
+  const language = feature?.language || props.defaultLanguage || 'ja';
   const micName = feature?.micName || '';
   const confirm = !!feature?.confirm;
+  const dbThreshold = Number(feature?.dbThreshold) > 0 ? Number(feature.dbThreshold) : 0;
+  const vadLevel = Number.isFinite(Number(feature?.vadLevel)) ? Number(feature.vadLevel) : 2;
 
-  const set = (changes: any) => props.onChange({ kind, language, micName, confirm, ...changes });
+  const uiLang = useLanguage();
+  const all = (props.languages && props.languages.length ? props.languages : [...HOUSE_LANGUAGES]);
+  const others = all.filter(l => !HOUSE_LANGUAGES.includes(l as any));
+
+  const set = (changes: any) => props.onChange({
+    kind, language, micName, confirm, dbThreshold, vadLevel, ...changes,
+  });
 
   const upCount = rows.filter(r => r.running).length;
   const missing = rows.filter(r => !r.pathExists).map(r => r.path);
@@ -108,8 +146,17 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
           disabled={!!busy}
           className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500"
         >
-          {LANGUAGES.map(l => <option key={l} value={l}>{t(`audio.feature.lang.${l}`)}</option>)}
-          {!LANGUAGES.includes(language as any) && <option value={language}>{language}</option>}
+          {HOUSE_LANGUAGES.map(l => (
+            <option key={l} value={l}>{t(`audio.feature.lang.${l}`)}</option>
+          ))}
+          {others.length > 0 && <option disabled>──────────</option>}
+          {others.map(l => (
+            <option key={l} value={l}>{languageName(l, uiLang)}</option>
+          ))}
+          {/* A saved code the served list does not contain is shown as itself
+              rather than dropped — silently selecting a different language is
+              the one outcome this control must never produce. */}
+          {language && !all.includes(language) && <option value={language}>{language}</option>}
         </select>
 
         <span className="text-[10px] text-muted-foreground shrink-0 ml-2">{t('audio.feature.mic')}</span>
@@ -138,6 +185,43 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
         >
           {micsLoading ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
         </button>
+      </div>
+
+      {/* Microphone sensitivity, in the unit recognize.exe has always used.
+          ふわふわ, 2026-12-21: the same physical microphone runs away on 1000W
+          and behaves on 180W, and the suppression that existed before is gone.
+          0 means "measure the room at startup", which is what every machine did
+          until now — so this control appears without changing anybody's setup
+          until they move it. */}
+      <div className="flex items-center gap-2 flex-wrap pl-6">
+        <span className="text-[10px] text-muted-foreground shrink-0">{t('audio.feature.sensitivity')}</span>
+        <input
+          type="range"
+          min={0}
+          max={96}
+          step={1}
+          value={dbThreshold}
+          onChange={e => set({ dbThreshold: Number(e.target.value) })}
+          disabled={!!busy}
+          className="accent-emerald-500 w-40"
+        />
+        <span className="text-[10px] font-mono text-muted-foreground shrink-0 w-28">
+          {dbThreshold > 0
+            ? `${dbThreshold} dB ≈ rms ${Math.round(10 ** (dbThreshold / 20))}`
+            : t('audio.feature.sensitivityAuto')}
+        </span>
+
+        <span className="text-[10px] text-muted-foreground shrink-0 ml-2">{t('audio.feature.vad')}</span>
+        <select
+          value={String(vadLevel)}
+          onChange={e => set({ vadLevel: Number(e.target.value) })}
+          disabled={!!busy}
+          className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500"
+        >
+          {[0, 1, 2, 3].map(n => (
+            <option key={n} value={String(n)}>{n}{n === 2 ? t('audio.feature.vadDefault') : ''}</option>
+          ))}
+        </select>
       </div>
 
       {spec?.supportsConfirm && (

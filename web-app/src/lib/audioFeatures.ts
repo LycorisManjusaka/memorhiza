@@ -64,6 +64,26 @@ export interface FeatureConfig {
    * Only meaningful for `mic-transcribe`: the voice changer is its own sink.
    */
   confirm?: boolean;
+  /**
+   * Fixed silence threshold in dB. 0 = measure the room at startup instead.
+   *
+   * ⚠ A PROPERTY OF THE MACHINE, NOT OF THE MICROPHONE.
+   * ふわふわ, 2026-12-21: "同じマイクは、このPCでは暴走するけれど、180Wでは普通
+   * に動くの。抑える必要があるのはこのPCだけよ" — and the VRChat side needs no
+   * suppression on either. Settings live per host already (audio_services.json
+   * is keyed by machine), so this field is in the right place to differ.
+   *
+   * The scale is recognize.exe's `--mic_db_threshold` with its conversion
+   * (10**(db/20)), deliberately: a value that worked over there has to mean the
+   * same thing here. 60 dB ≈ 1000, 85 dB ≈ 17783.
+   */
+  dbThreshold?: number;
+  /**
+   * Speech-detection strictness 0–3, the scale ふわふわ remembered from
+   * recognize.exe's `--vad_google_mode`. 2 is the library default, so leaving
+   * it alone changes nothing.
+   */
+  vadLevel?: number;
 }
 
 /** Fixed by the engines themselves — voice_service.py takes no --port at all. */
@@ -205,6 +225,8 @@ export function expandFeature(cfg: FeatureConfig, paths: FeaturePaths): ServiceD
       model: modelForLanguage(language),
       sinkPort: SINK_PORT_MINE,
       statusPort: EAR_STATUS_PORT,
+      ...(Number(cfg.dbThreshold) > 0 ? { dbThreshold: Number(cfg.dbThreshold) } : {}),
+      ...(Number.isFinite(Number(cfg.vadLevel)) ? { vadLevel: Number(cfg.vadLevel) } : {}),
       ...(cfg.micName ? { micName: cfg.micName } : {}),
     }) as ServiceDef,
   ];
@@ -242,14 +264,25 @@ export function isLegacyRow(s: { path?: string } | null | undefined): boolean {
  * rather than throwing: this reads a synced file that another machine's newer
  * Memorhiza may have written.
  */
-export function normalizeFeature(raw: any): FeatureConfig | null {
+export function normalizeFeature(raw: any, fallbackLanguage = 'ja'): FeatureConfig | null {
   if (!raw || typeof raw !== 'object') return null;
   const kind: FeatureKind = FEATURES.some(f => f.kind === raw.kind) ? raw.kind : FEATURES[0].kind;
   const spec = featureSpec(kind)!;
+  const db = Number(raw.dbThreshold);
+  const vad = Number(raw.vadLevel);
   return {
     kind,
-    language: String(raw.language || 'ja').trim() || 'ja',
+    // ⚠ The fallback is a PARAMETER, not the literal 'ja' that was here.
+    // ふわふわ, 2026-12-21: "言語が決まっていないなら、初期値として Memorhiza の
+    // 言語を読めばいいの". A hard-coded 'ja' makes a Russian-speaking install
+    // transcribe its first session in Japanese and say nothing about why, and
+    // the house already knows which language this install speaks.
+    language: String(raw.language || fallbackLanguage || 'ja').trim() || 'ja',
     ...(raw.micName ? { micName: String(raw.micName) } : {}),
     ...(spec.supportsConfirm && raw.confirm ? { confirm: true } : {}),
+    // Clamped rather than rejected: this file is synced between machines, and a
+    // value out of range is still a statement of intent about the direction.
+    ...(Number.isFinite(db) && db > 0 ? { dbThreshold: Math.min(96, Math.round(db)) } : {}),
+    ...(Number.isFinite(vad) ? { vadLevel: Math.min(3, Math.max(0, Math.round(vad))) } : {}),
   };
 }
