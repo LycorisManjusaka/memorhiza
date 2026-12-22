@@ -31,6 +31,13 @@
     "cacheWrite": 12.5,
     "output": 50
   },
+  "_NOTE_generation_5_6": "Added 2026-12-22, read verbatim off the per-model overview pages (platform.claude.com/docs/en/models/opus-5-6/overview and .../sonnet-5-6/overview), both released 2026-12-21. claude-opus-5-6 = $4 in / $0.20 cache read / $5 5m-write / $20 out — IDENTICAL to opus-5-5, so the generation bump is free. claude-sonnet-5-6 = $2 / $0.10 / $2.50 / $10. Existence MEASURED the same day (count_tokens 200 on both; the sibling claude-mythos-5-2 still 404s and was NOT added). Both cache reads are the special 0.05x multiplier, confirmed by footnote 2 on both pages: '5% on Claude Opus 5.6, Claude Opus 5.5, Claude Sonnet 5.6, and Claude Sonnet 5.5'. ---- CORRECTION, same visit: that footnote also names Sonnet 5.5, and the live Sonnet 5.5 pricing table now reads 'Cache read $0.10 / MTok'. This row previously carried cachedInput 0.2, on the 2026-10-02 reading that 'footnote 2 gives the 0.05x special only to Opus 5.5; Sonnet 5.5 uses the standard multiplier'. Whether Anthropic LOWERED it since or the October reading was wrong cannot be decided from here — the October note says the live table was re-read that day, and no screenshot was kept. What is certain is today's number: $0.10. Billing for every Sonnet 5.5 cache hit between 2026-10-02 and today was reported at 2x the current rate. 1-hour cache writes (opus-5-6 $8, sonnet-5-6 $4) are NOT representable in this schema; the 5-minute rates are stored because Memorhiza sends cache_control with no ttl field.",
+  "claude-opus-5-6": {
+    "input": 4,
+    "cachedInput": 0.2,
+    "cacheWrite": 5,
+    "output": 20
+  },
   "claude-opus-5-5": {
     "input": 4,
     "cachedInput": 0.2,
@@ -55,9 +62,15 @@
     "cacheWrite": 6.25,
     "output": 25
   },
+  "claude-sonnet-5-6": {
+    "input": 2,
+    "cachedInput": 0.1,
+    "cacheWrite": 2.5,
+    "output": 10
+  },
   "claude-sonnet-5-5": {
     "input": 2,
-    "cachedInput": 0.2,
+    "cachedInput": 0.1,
     "cacheWrite": 2.5,
     "output": 10
   },

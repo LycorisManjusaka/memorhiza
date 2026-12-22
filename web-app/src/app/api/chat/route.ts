@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import pathModule from 'path';
 import { promises as fsp } from 'fs';
+import { claudeRejectsDisabledThinking, claudeClampsMaxEffort } from '@/lib/claudeThinking';
 import { routableBeingNames } from '@/lib/beingRouteNames';
 import { loadKeys, loadUserSettings, readWorkspaceFile, readWorkspaceFileForTool, readWorkspaceFileBinary, isImageFilename, writeWorkspaceFile, ensureWorkspace, editWorkspaceFile, globWorkspaceFiles, grepWorkspaceFiles, deleteWorkspaceFile, readEntityFooter, getTrustedJunctionRoot, getSharedZoneRoot, listFolders } from '@/lib/fsStorage';
 import { buildBackgroundNote, parseWakeSettings, selfWakeBookable } from '@/lib/wakeSchedule';
@@ -639,69 +640,10 @@ function sanitizeClaudeEffort(v: any): 'low' | 'medium' | 'high' | 'xhigh' | 'ma
   return (CLAUDE_EFFORT_LEVELS as readonly string[]).includes(v) ? v : 'high';
 }
 
-// Claude models on which thinking CANNOT be switched off: Anthropic answers
-// `thinking: { type: 'disabled' }` with a 400. Measured 2026-10-01 for
-// claude-opus-5-5 (API-key path):
-//   "\"thinking.type.disabled\" is not supported for this model. Use
-//    \"thinking.type.adaptive\" and \"output_config.effort\" …"
-// Fable/Mythos 5 were measured earlier. Plain claude-opus-5 ACCEPTS disabled,
-// and so do Opus 4.7, Opus 4.8 and Sonnet 5 (all re-measured the same day, each
-// with the toggle off so `disabled` really went on the wire) — so this is a
-// short deny-list, NOT "all adaptive models". (Sonnet 4.6 is not in that set:
-// it is non-adaptive, so this branch never sends it `disabled` at all — its
-// toggle-off turn carries `temperature` instead. Untested, by construction.)
-//
-// claude-sonnet-5-5 (added 2026-10-02) is in the deny-list BY ANALOGY, NOT by
-// measurement. We have NOT sent it `disabled`. The analogy: every newest ".5"
-// model that has been measured drops the classic `disabled` type (Opus 5.5,
-// Fable 5, Mythos 5), and the Opus 5.5 error text ("use adaptive + effort")
-// reads like a generation-wide direction. Note plain Sonnet 5 ACCEPTS disabled,
-// so this is NOT "all Sonnet" — it is "the 5.5 bump, like Opus 5→5.5, probably
-// flipped it". The direction is chosen to be SAFE: if 5.5 actually accepts
-// `disabled`, including it here only means toggle-off sends adaptive+effort'low'
-// instead of disabled (shallow thinking, no error); excluding it when it in
-// fact rejects would be a 400 — the exact bug this guard exists to prevent.
-//
-// MEASURED 2026-10-21 (this replaces the analogy the previous paragraph asked
-// to replace). Sonnet 5.5 + thinking:{type:'disabled'} -> 400, so the analogy's
-// DIRECTION was right and this guard was doing real work. But the error named a
-// shape neither hypothesis contained:
-//
-//   "To turn thinking off on this model, send \"thinking\": {\"type\":
-//    \"between_tools\"} instead of {\"type\": \"disabled\"}. The model does not
-//    think before responding. The short updates it writes between tool calls
-//    come back as thinking blocks."
-//
-// There is a THIRD thinking type. Probed across the family the same day:
-// between_tools returns 200 on claude-sonnet-5-5 and 400 ("not supported for
-// this model") on opus-5-5, fable-5-1, haiku-5-5 AND opus-5 — it is specific to
-// Sonnet 5.5, not a generation-wide replacement for `disabled`.
-//
-// NOT acted on yet, deliberately. Today Sonnet 5.5's toggle-off runs
-// adaptive+effort'low', i.e. shallow thinking; between_tools would make OFF
-// mean genuinely off. That is an improvement, but it changes what a toggle does
-// on a model in daily use, so it wants a verified turn rather than a drive-by
-// edit at the end of a long one. The measurement is the deliverable; the switch
-// is a separate, checkable step.
-//
-// Also measured the same day: claude-haiku-5-5 ACCEPTS `disabled` (200), which
-// is why it is absent here — it is adaptive-only in the OTHER two shapes
-// (classic enabled, and temperature), handled by isHaiku55 in the Claude branch.
-//
-// `/v1/models` cannot be used to derive this: the catalog reports
-// thinking.types = { enabled:false, adaptive:true } IDENTICALLY for Opus 5,
-// Opus 5.5, Sonnet 5, Fable 5.1 and Opus 4.8. `disabled` is not one of the
-// enumerated types, so the axis that actually differs is invisible there. A
-// model's `disabled` support can only be learned by sending it.
-//
-// ONE definition on purpose. Three sites read it — the API-key branch, the
-// OAuth branch, and the SSE `thinking` flag — and they must not drift apart.
-// (A detector and its own audit copy once claimed to match, drifted, and the
-// report printed an empty field while claiming a hit.)
-function claudeRejectsDisabledThinking(model: string): boolean {
-  const m = (model || '').toLowerCase();
-  return /fable-?5|mythos-?5/.test(m) || /opus-?5[-.]5|opus55/.test(m) || /sonnet-?5[-.]5|sonnet55/.test(m);
-}
+// Which Claude models accept which thinking shapes — the measured deny-list and
+// the Sonnet effort clamp — now live in src/lib/claudeThinking.ts, with the
+// full measurement log and tests. Moved out of this file 2026-12-22: three call
+// sites read claudeRejectsDisabledThinking and none of them was ever checked.
 
 // ── Tool-activity display names ──────────────────────────────────────────────
 // Maps NEXUS's internal workspace-tool names to a short human phrase for the
@@ -6136,11 +6078,14 @@ export async function POST(req: Request) {
       // omission silently runs adaptive against the no-thinking budget).
       const rejectsDisabledThinking = claudeRejectsDisabledThinking(claudeModel);
       const claudeThinkingOn = enableThinking || rejectsDisabledThinking;
-      // Per-conversation thinking-depth level for adaptive models. Sonnet 5's
-      // highest supported tier is 'xhigh' (Opus/Fable go up to 'max'), so
-      // clamp 'max'→'xhigh' for Sonnet 5 to avoid an invalid-effort 400.
+      // Per-conversation thinking-depth level for adaptive models. Sonnet 5 and
+      // 5.5 are clamped 'max'→'xhigh'; Sonnet 5.6 is NOT (it answers 'max' with
+      // a 200 — measured 2026-12-22). The test is a named predicate rather than
+      // `isSonnet5`, because that flag matches claude-sonnet-5-6 by prefix and
+      // would have silently downgraded the new model's top tier on day one. See
+      // src/lib/claudeThinking.ts for the measurements on all three.
       let claudeEffort = sanitizeClaudeEffort(modelParams.claudeEffort);
-      if (isSonnet5 && claudeEffort === 'max') claudeEffort = 'xhigh';
+      if (claudeClampsMaxEffort(claudeModel) && claudeEffort === 'max') claudeEffort = 'xhigh';
       // When thinking physically cannot be turned off, the UI's OFF still has
       // to mean something. Translate it to the shallowest tier rather than
       // running the server default ('high') behind a toggle set to off — the

@@ -36,10 +36,17 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   // covered by the family-level "all current Claude models" statement, same
   // basis as fable-5/5.1 (not individually paid-probed — Fable is $10/$50).
   'claude-fable-5-2',
+  // opus-5-6 / sonnet-5-6 (released 2026-12-21, added 2026-12-22): vision is
+  // MEASURED here, not inherited from the family statement — /v1/models reports
+  // image_input.supported=true AND pdf_input.supported=true for both, and the
+  // overview pages say "Text and images → text". Existence was confirmed the
+  // same day with count_tokens (200 on both).
+  'claude-opus-5-6',
   'claude-opus-5-5',
   'claude-opus-5',
   'claude-opus-4-8',
   'claude-opus-4-7',
+  'claude-sonnet-5-6',
   'claude-sonnet-5-5',
   'claude-sonnet-5',
   'claude-sonnet-4-6',

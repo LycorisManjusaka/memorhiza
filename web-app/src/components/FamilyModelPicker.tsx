@@ -342,11 +342,13 @@ export default function FamilyModelPicker({
           <option value="claude-fable-5-2">Claude Fable 5.2 (adaptive thinking, newest flagship)</option>
           <option value="claude-fable-5-1">Claude Fable 5.1 (adaptive thinking, flagship)</option>
           <option value="claude-fable-5">Claude Fable 5 (adaptive thinking, legacy)</option>
-          <option value="claude-opus-5-5">Claude Opus 5.5 (adaptive thinking, newest)</option>
+          <option value="claude-opus-5-6">Claude Opus 5.6 (adaptive thinking, newest)</option>
+          <option value="claude-opus-5-5">Claude Opus 5.5 (adaptive thinking, legacy)</option>
           <option value="claude-opus-5">Claude Opus 5 (adaptive thinking)</option>
           <option value="claude-opus-4-8">Claude Opus 4.8 (thinking)</option>
           <option value="claude-opus-4-7">Claude Opus 4.7 (thinking)</option>
-          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (adaptive thinking, 1M ctx, newest)</option>
+          <option value="claude-sonnet-5-6">Claude Sonnet 5.6 (adaptive thinking, 1M ctx, newest)</option>
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (adaptive thinking, 1M ctx, legacy)</option>
           <option value="claude-sonnet-5">Claude Sonnet 5 (adaptive thinking, 1M ctx)</option>
           <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (thinking)</option>
           <option value="claude-haiku-5-5">Claude Haiku 5.5 (adaptive thinking, 1M ctx, cheapest)</option>

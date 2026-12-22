@@ -166,18 +166,23 @@ const CLOUD_MODELS_FILL =
 # Format: family | specificModel | on|off | optional display label
 
 # ── Claude (Anthropic) ─────────────────────────────────────────────
-# fable-5 / fable-5-1 / fable-5-2 / opus-5-5 CANNOT disable thinking (Anthropic 400s on
-# thinking:{type:'disabled'} — measured 2026-10-01 for opus-5-5; sonnet-5-5
-# added 2026-10-02 by analogy, UNMEASURED), so the on/off column is advisory for
-# those rows: off sends adaptive at effort 'low'. Plain claude-opus-5 and
-# claude-sonnet-5 DO accept disabled — the ".5" ids differ from their base here.
+# fable-5 / fable-5-1 / fable-5-2 / opus-5-5 / opus-5-6 / sonnet-5-5 / sonnet-5-6
+# CANNOT disable thinking (Anthropic 400s on thinking:{type:'disabled'}), so the
+# on/off column is advisory for those rows: off sends adaptive at effort 'low'.
+# ALL MEASURED, none by analogy — opus-5-5 on 2026-10-01, sonnet-5-5 on
+# 2026-10-21 (this line used to say sonnet-5-5 was "UNMEASURED by analogy"; that
+# was true when written and stale from 2026-10-21, found 2026-12-22), and both
+# 5.6 ids on 2026-12-22. Plain claude-opus-5 and claude-sonnet-5 DO accept
+# disabled — the ".5"/".6" ids differ from their base here.
 Claude   | claude-fable-5-2             | on  | Claude Fable 5.2 Thinking
 Claude   | claude-fable-5-1             | on  | Claude Fable 5.1 Thinking
 Claude   | claude-fable-5               | on  | Claude Fable 5 Thinking
+Claude   | claude-opus-5-6              | on  | Claude Opus 5.6 Thinking
 Claude   | claude-opus-5-5              | on  | Claude Opus 5.5 Thinking
 Claude   | claude-opus-5                | on  | Claude Opus 5 Thinking
 Claude   | claude-opus-4-8              | on  | Claude Opus 4.8 Thinking
 Claude   | claude-opus-4-7              | on  | Claude Opus 4.7 Thinking
+Claude   | claude-sonnet-5-6            | on  | Claude Sonnet 5.6 Thinking
 Claude   | claude-sonnet-5-5           | on  | Claude Sonnet 5.5 Thinking
 Claude   | claude-sonnet-5              | on  | Claude Sonnet 5 Thinking
 Claude   | claude-sonnet-4-6            | on  | Claude Sonnet 4.6 Thinking
