@@ -617,7 +617,11 @@ export function bundledEarEngine(): string {
  * the one that failed earlier tonight under `-I`, because isolated mode
  * discards every PYTHON* variable, including the one set to fix this.
  */
-export function listEarDevices(enginePath: string, timeoutMs = 30000): Promise<MicDevice[]> {
+export function listEarDevices(
+  enginePath: string,
+  timeoutMs = 30000,
+  loopback = false,
+): Promise<MicDevice[]> {
   return new Promise(resolve => {
     const engine = normalizePath(enginePath);
     if (!engine || !fs.existsSync(engine)) return resolve([]);
@@ -625,7 +629,11 @@ export function listEarDevices(enginePath: string, timeoutMs = 30000): Promise<M
     if ('error' in py) return resolve([]);
     execFile(
       py.cmd,
-      ['-X', 'utf8', engine, '--list-devices'],
+      // ⚠ The flag goes to the engine, not just to the capture. Asking for
+      // microphones while the panel is offering OUTPUT endpoints would fill the
+      // dropdown with names the engine then refuses, and the refusal only shows
+      // up later, inside a console window.
+      ['-X', 'utf8', engine, '--list-devices', ...(loopback ? ['--loopback'] : [])],
       { cwd: path.dirname(engine), timeout: timeoutMs, windowsHide: true, encoding: 'utf-8', maxBuffer: 4 * 1024 * 1024 },
       (_err, stdout) => resolve(parseEarDevices(String(stdout || ''))),
     );
@@ -1312,6 +1320,7 @@ export function featurePaths(): FeaturePaths {
     voiceService: path.join(VOICECHANGER_DIR, 'voice_service.py'),
     voiceServiceConfirm: path.join(VOICECHANGER_DIR, 'voice_service_confirm.py'),
     voiceChanger: path.join(VOICECHANGER_DIR, 'voice_changer.py'),
+    earService: path.join(VOICECHANGER_DIR, 'ear_service.py'),
   };
 }
 

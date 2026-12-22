@@ -272,8 +272,8 @@ describe('the guide document itself', () => {
     // CHARACTER FOR CHARACTER, because that is what the reader sees on the
     // button.
     const labels = {
-      en: ['API Keys', 'VRChat & Audio', 'User Identity', 'Runner', 'Other'],
-      ja: ['APIキー', 'VRChat・音声', 'ユーザーの識別', 'ランナー', 'その他'],
+      en: ['API Keys', 'Audio & Microphone', 'User Identity', 'Runner', 'Other'],
+      ja: ['APIキー', '音声・マイク', 'ユーザーの識別', 'ランナー', 'その他'],
     } as const;
     const lead = { en: 'Preferences → ', ja: '基本設定 → ' } as const;
     for (const lang of ['en', 'ja'] as const) {

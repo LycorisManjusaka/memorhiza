@@ -1,5 +1,11 @@
 faster-whisper
 SpeechRecognition
 pyaudio
+# WASAPI loopback: capturing what an OUTPUT device is playing, which is how the
+# second ear hears the other voices in a VRChat room without a virtual audio
+# cable. Same library as pyaudio with the loopback host API exposed, under a
+# separate module name, so it does not shadow pyaudio. Windows only; a wheel
+# exists and nothing is built from source.
+PyAudioWPatch; sys_platform == "win32"
 websockets
 numpy

@@ -3,6 +3,7 @@
 import React from 'react';
 import { Play, Square, Loader2, Mic, RefreshCw } from 'lucide-react';
 import { useLanguage, useT } from '@/lib/i18n';
+import { collidesWithOutput } from '@/lib/audioOutputCollision';
 import {
   pyDepsPhase,
   pyDepsActionable,
@@ -32,6 +33,7 @@ export interface FeatureSpecLite {
   key: string;
   usesVoice: boolean;
   supportsConfirm: boolean;
+  needsOutsideDevice?: boolean;
 }
 
 export interface AudioFeaturePanelProps {
@@ -102,14 +104,58 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
   // both files: no compiler looks at the two sides of this boundary.
   // Why 0: measured on 1000W and 180W, 2026-12-21 — see VAD_THRESHOLDS.
   const vadLevel = Number.isFinite(Number(feature?.vadLevel)) ? Number(feature.vadLevel) : 0;
+  const outsideDevice = feature?.outsideDevice || '';
 
   const uiLang = useLanguage();
   const all = (props.languages && props.languages.length ? props.languages : [...HOUSE_LANGUAGES]);
   const others = all.filter(l => !HOUSE_LANGUAGES.includes(l as any));
 
   const set = (changes: any) => props.onChange({
-    kind, language, micName, confirm, dbThreshold, vadLevel, ...changes,
+    kind, language, micName, confirm, dbThreshold, vadLevel, outsideDevice, ...changes,
   });
+
+  // ── The output endpoint the second ear captures ────────────────────────────
+  // Asked for only by the feature that has one, and only when it is selected:
+  // enumerating loopback endpoints costs a Python process, and a machine using
+  // the microphone feature has no use for the answer.
+  const [loopbacks, setLoopbacks] = React.useState<{ index: number; name: string }[]>([]);
+  const [houseOutputs, setHouseOutputs] = React.useState<string[]>([]);
+  const [loopbacksLoading, setLoopbacksLoading] = React.useState(false);
+  const [loopbacksAsked, setLoopbacksAsked] = React.useState(false);
+
+  const reloadLoopbacks = React.useCallback(async () => {
+    setLoopbacksLoading(true);
+    try {
+      const res = await fetch('/api/services', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'loopbacks' }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setLoopbacks(Array.isArray(d.devices) ? d.devices : []);
+        setHouseOutputs(Array.isArray(d.outputs) ? d.outputs : []);
+      }
+    } catch {
+      /* keep the previous answer rather than replacing a measured list with [] */
+    } finally {
+      setLoopbacksLoading(false);
+      setLoopbacksAsked(true);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (spec?.needsOutsideDevice && !loopbacksAsked) void reloadLoopbacks();
+  }, [spec?.needsOutsideDevice, loopbacksAsked, reloadLoopbacks]);
+
+  // ⚠ The SAME function the server composes with, not a copy of it.
+  // audioOutputCollision.ts imports nothing, which is what makes it reachable
+  // from a client component — see its header for why the twelve lines are not
+  // written twice with a test comparing their spelling.
+  const collision = React.useMemo(
+    () => collidesWithOutput(outsideDevice, houseOutputs),
+    [outsideDevice, houseOutputs],
+  );
 
   const upCount = rows.filter(r => r.running).length;
   const missing = rows.filter(r => !r.pathExists).map(r => r.path);
@@ -290,6 +336,49 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
           ))}
         </select>
       </div>
+
+      {/* The output endpoint whose sound the second ear transcribes. Offered
+          only by the feature that has one, so no other setup grows a control
+          it cannot use. */}
+      {spec?.needsOutsideDevice && (
+        <div className="space-y-1 pl-6">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[10px] text-muted-foreground shrink-0">{t('audio.feature.outside')}</span>
+            <select
+              value={outsideDevice}
+              onChange={e => set({ outsideDevice: e.target.value })}
+              disabled={!!busy}
+              className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500 max-w-[22rem] flex-1 min-w-[10rem]"
+            >
+              <option value="">{t('audio.feature.outsideDefault')}</option>
+              {loopbacks.map(d => <option key={d.index} value={d.name}>{d.name}</option>)}
+              {!!outsideDevice && !loopbacks.some(d => d.name === outsideDevice) && (
+                <option value={outsideDevice}>{outsideDevice}{t('audio.feature.micAbsent')}</option>
+              )}
+            </select>
+            <button
+              onClick={reloadLoopbacks}
+              disabled={!!busy || loopbacksLoading}
+              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-40 shrink-0"
+              title={t('audio.reloadMics')}
+            >
+              {loopbacksLoading ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+            </button>
+          </div>
+          {/* ⚠ Said here, where the choice is made. The cost of getting this
+              wrong is the being hearing itself — its own sentence returns as an
+              outside voice, lands in ear_log.txt, and can be read out again. */}
+          {collision && (
+            <p className="text-[10px] text-amber-600 dark:text-amber-400">
+              {t('audio.feature.outsideCollision').replace('{device}', collision)}
+            </p>
+          )}
+          {!collision && loopbacksAsked && loopbacks.length === 0 && (
+            <p className="text-[10px] text-amber-600 dark:text-amber-400">{t('audio.feature.outsideNone')}</p>
+          )}
+          <p className="text-[10px] text-muted-foreground">{t('audio.feature.outsideHelp')}</p>
+        </div>
+      )}
 
       {spec?.supportsConfirm && (
         <label className="flex items-center gap-2 pl-6 text-[10px] text-muted-foreground cursor-pointer">

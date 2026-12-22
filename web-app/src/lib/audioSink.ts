@@ -204,7 +204,7 @@ export async function applySinkId(
       `not-found:${which}`,
       `[audio] ${which} output device not found. Saved id="${target.id ?? ''}" label="${target.label ?? ''}" ` +
       'matches no current device, so playback will use the system default. Re-pick the device in ' +
-      'Preferences → VRChat & Audio.',
+      'Preferences → Audio & Microphone.',
     );
     return { ok: false, reason: 'not-found' };
   }
@@ -219,7 +219,7 @@ export async function applySinkId(
         `no-permission:${which}`,
         `[audio] ${which}: setSinkId was refused (NotAllowedError). The origin does not hold the ` +
         'microphone permission that output-device selection requires, so audio is going to the system ' +
-        'default device. Enable the audio session (or open Preferences → VRChat & Audio) and allow the ' +
+        'default device. Enable the audio session (or open Preferences → Audio & Microphone) and allow the ' +
         'microphone prompt.',
       );
       return { ok: false, reason: 'no-permission', detail: err?.message };
@@ -228,7 +228,7 @@ export async function applySinkId(
       warnOnce(
         `gone:${which}`,
         `[audio] ${which}: the selected output device is gone (NotFoundError). Re-pick it in ` +
-        'Preferences → VRChat & Audio.',
+        'Preferences → Audio & Microphone.',
       );
       return { ok: false, reason: 'not-found', detail: err?.message };
     }

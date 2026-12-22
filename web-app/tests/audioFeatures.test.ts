@@ -5,7 +5,8 @@ import path from 'node:path';
 import {
   FEATURES, EAR_MODEL_JA, EAR_MODEL_OTHER, SINK_PORT_MINE,
   expandFeature, featureSpec, isFeatureRow, isLegacyRow, modelForLanguage,
-  normalizeFeature, type FeatureConfig, type FeaturePaths,
+  normalizeFeature, collidesWithOutput, SINK_PORT_OTHERS,
+  type FeatureConfig, type FeaturePaths,
 } from '@/lib/audioFeatures';
 
 // ── 2026-12-21: one functional service → one button ─────────────────────────
@@ -22,6 +23,7 @@ const PATHS: FeaturePaths = {
   voiceService: 'C:/x/web-app/tools/voicechanger/voice_service.py',
   voiceServiceConfirm: 'C:/x/web-app/tools/voicechanger/voice_service_confirm.py',
   voiceChanger: 'C:/x/web-app/tools/voicechanger/voice_changer.py',
+  earService: 'C:/x/web-app/tools/voicechanger/ear_service.py',
 };
 
 test('every feature kind can actually be started', () => {
@@ -30,7 +32,7 @@ test('every feature kind can actually be started', () => {
   // nothing — the shape of last night's AskQuestion defect, where the AI Studio
   // route declared a tool it could not dispatch and the absence was silent
   // because nobody could call it to find out.
-  const kinds: FeatureConfig['kind'][] = ['mic-transcribe', 'voicechanger'];
+  const kinds: FeatureConfig['kind'][] = ['mic-transcribe', 'voicechanger', 'voicechanger-ears'];
   for (const k of kinds) {
     assert.ok(featureSpec(k), `FeatureKind "${k}" has no row in FEATURES`);
     const rows = expandFeature({ kind: k, language: 'ja' }, PATHS);
@@ -144,8 +146,13 @@ test('the legacy sweep names programs, and spares anything it does not know', ()
 test('a saved choice from a newer Memorhiza does not wedge this one', () => {
   // audio_services.json is rclone-synced between machines. A kind this build
   // does not know has to read as the first feature, not throw on load.
-  const n = normalizeFeature({ kind: 'voicechanger-ears', language: 'ja' })!;
+  // ⚠ This fixture WAS 'voicechanger-ears' and the test failed on 2026-12-22
+  // when that kind shipped — correctly: it had stopped being unknown. The name
+  // below is deliberately not a feature, and if it ever becomes one this test
+  // will say so again rather than quietly asserting nothing.
+  const n = normalizeFeature({ kind: 'telepathy', language: 'ja' })!;
   assert.equal(n.kind, FEATURES[0].kind);
+  assert.ok(!FEATURES.some(f => f.kind === ('telepathy' as any)));
   assert.equal(normalizeFeature(null), null);
   assert.equal(normalizeFeature({ kind: 'mic-transcribe' })!.language, 'ja');
 });
@@ -180,4 +187,115 @@ test('the panel does not reach a module that imports path or fs', () => {
   for (const s of specifiers) {
     assert.ok(!forbidden.includes(s), `AudioFeaturePanel.tsx imports ${s}`);
   }
+});
+
+// ── 2026-12-22: the third feature, and the ear that hears the room ───────────
+
+test('the outside-voice feature is a voice changer plus a second sink and ear', () => {
+  const rows = expandFeature(
+    { kind: 'voicechanger-ears', language: 'ja', micName: 'My Mic', outsideDevice: 'Headphones' },
+    PATHS,
+  );
+  assert.deepEqual(rows.map(r => r.id), [
+    'feature-voice-changer', 'feature-ear-mine', 'feature-ear-service', 'feature-ear-others',
+  ]);
+  // Order is load-bearing in both halves: each sink must be bound before the
+  // ear that pushes text at it, and startSession walks this array forwards.
+  assert.ok(rows.indexOf(rows.find(r => r.id === 'feature-ear-service')!)
+    < rows.indexOf(rows.find(r => r.id === 'feature-ear-others')!));
+  const others = rows.find(r => r.id === 'feature-ear-others')!;
+  assert.ok(others.args?.includes('--loopback'),
+    'the outside ear captures a microphone instead of the room');
+  assert.equal(others.args?.[others.args.indexOf('--port') + 1], String(SINK_PORT_OTHERS));
+  assert.equal(rows.find(r => r.id === 'feature-ear-service')!.probe?.port, SINK_PORT_OTHERS);
+});
+
+test('two ears never share a status port', () => {
+  // ⚠ The false green this whole layer can produce. Both ears are probed on
+  // their status port, so one shared port makes the second one's probe answer
+  // for the first — Start reports "already running" about a process that never
+  // launched, and the room is never transcribed.
+  const rows = expandFeature({ kind: 'voicechanger-ears', language: 'ja' }, PATHS);
+  const ports = rows.map(r => r.probe?.port).filter(Boolean);
+  assert.equal(new Set(ports).size, ports.length, `status/sink ports collide: ${ports}`);
+});
+
+test('the outside ear takes the OUTPUT device, and the mic stays with the mic', () => {
+  // Two devices, two meanings. Handing the microphone's name to the loopback ear
+  // would transcribe the speaker twice and the room never.
+  const rows = expandFeature(
+    { kind: 'voicechanger-ears', language: 'ja', micName: 'My Mic', outsideDevice: 'Headphones' },
+    PATHS,
+  );
+  assert.equal((rows.find(r => r.id === 'feature-ear-mine') as any).micName, 'My Mic');
+  assert.equal((rows.find(r => r.id === 'feature-ear-others') as any).micName, 'Headphones');
+  // And the plain voice changer grows neither of the extra rows nor the flag.
+  const plain = expandFeature({ kind: 'voicechanger', language: 'ja' }, PATHS);
+  assert.equal(plain.length, 2);
+  assert.ok(!plain.some(r => r.args?.includes('--loopback')));
+});
+
+test('an endpoint Memorhiza plays to is named as a collision', () => {
+  const outs = ['X2483/2481 (NVIDIA High Definition Audio)', 'Speakers (USB PnP Sound Device)'];
+  // The suffix PyAudioWPatch adds must not defeat the comparison.
+  assert.equal(
+    collidesWithOutput('Speakers (USB PnP Sound Device) [Loopback]', outs),
+    'Speakers (USB PnP Sound Device)',
+  );
+  // Truncated both ways: PortAudio cuts at 31 characters, device_settings.json
+  // holds a hand-written keyword. Neither side is reliably the longer one.
+  assert.ok(collidesWithOutput('X2483/2481 (NVIDIA High Definit [Loopback]', outs));
+  assert.ok(collidesWithOutput('Speakers', outs));
+  // A genuinely separate endpoint is clean, and so is "no choice made".
+  assert.equal(collidesWithOutput('CABLE-B Output [Loopback]', outs), null);
+  assert.equal(collidesWithOutput('', outs), null);
+  assert.equal(collidesWithOutput('[Loopback]', outs), null);
+  // ⚠ An empty output list means "nothing known to collide with", not "unknown":
+  // a fresh install has no voice changer configured and must not be warned.
+  assert.equal(collidesWithOutput('Anything', []), null);
+  assert.equal(collidesWithOutput('Anything', [null, undefined, '  ']), null);
+});
+
+test('the collision check is shared, not copied', () => {
+  // ⚠ The instrument for the boundary itself. If this module ever imports
+  // anything, it stops being reachable from the client component and the twelve
+  // lines get written a second time — which is how they drift.
+  const src = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'lib', 'audioOutputCollision.ts'), 'utf-8');
+  const imports = [...src.matchAll(/^\s*import\b/gm)];
+  assert.equal(imports.length, 0, 'audioOutputCollision.ts has grown an import');
+  const panel = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'components', 'AudioFeaturePanel.tsx'), 'utf-8');
+  assert.ok(panel.includes("from '@/lib/audioOutputCollision'"),
+    'the panel no longer uses the shared check');
+});
+
+test('the engine accepts every flag the composition sends it', () => {
+  // ⚠ TS writes these; Python decides whether they exist. No compiler looks at
+  // this boundary, and a flag the engine does not know makes argparse exit 2 —
+  // in a console window, after the panel has reported a successful start.
+  const engine = fs.readFileSync(
+    path.join(process.cwd(), 'tools', 'ears', 'ear_engine.py'), 'utf-8');
+  const rows = expandFeature(
+    { kind: 'voicechanger-ears', language: 'ja', micName: 'M', outsideDevice: 'H',
+      dbThreshold: 85, vadLevel: 1 },
+    PATHS,
+  );
+  const flags = new Set<string>();
+  for (const r of rows) for (const a of r.args || []) if (a.startsWith('--')) flags.add(a);
+  assert.ok(flags.has('--loopback'), 'the fixture stopped exercising the loopback path');
+  for (const f of flags) {
+    assert.ok(engine.includes(`"${f}"`), `ear_engine.py has no ${f}`);
+  }
+});
+
+test('the ear reports how much silence it supplied, even when none', () => {
+  // ⚠ A convenient zero, 2026-12-19's rule applied to this engine: on a loopback
+  // capture "0 padded" and "this build cannot pad" are different facts, and a
+  // missing key makes them the same absence. Reported inside the block that
+  // already fires once any read has happened.
+  const engine = fs.readFileSync(
+    path.join(process.cwd(), 'tools', 'ears', 'ear_engine.py'), 'utf-8');
+  assert.ok(engine.includes('"padded_reads"'), 'the status snapshot dropped padded_reads');
+  assert.ok(/METER\.padded \+= 1/.test(engine), 'nothing increments the padded counter');
 });

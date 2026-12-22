@@ -86,6 +86,11 @@ export interface NativeEarOptions {
   dbThreshold?: number;
   /** Speech-detection strictness 0–3; undefined = the engine's default (2). */
   vadLevel?: number;
+  /**
+   * Capture what an OUTPUT device is playing (WASAPI loopback) instead of a
+   * microphone. `micName` then names an output endpoint, not an input.
+   */
+  loopback?: boolean;
 }
 
 /**
@@ -122,6 +127,7 @@ export function nativeEarServiceDef(engineAbsPath: string, opts: NativeEarOption
       ...(Number.isFinite(Number(opts.vadLevel))
         ? ['--vad-level', String(Math.min(3, Math.max(0, Math.round(Number(opts.vadLevel)))))]
         : []),
+      ...(opts.loopback ? ['--loopback'] : []),
     ],
     probe: { type: 'tcp' as const, port: statusPort },
     enabled: true,

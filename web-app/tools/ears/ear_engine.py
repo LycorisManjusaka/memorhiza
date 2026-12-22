@@ -222,6 +222,13 @@ class Meter:
         # the same physical microphone, behaved. Without this counter the two
         # are indistinguishable from the log: both show `rms 0`.
         self.empty = 0
+        # ⚠ Chunks of silence this engine SUPPLIED because a loopback endpoint
+        # had nothing to give. See install_loopback_pacer: an idle WASAPI
+        # loopback returns no frames rather than quiet ones, so "the room is
+        # quiet" and "nothing is being rendered" arrive as the same bytes. This
+        # is the only number that separates them, which is why it is not folded
+        # into `reads`.
+        self.padded = 0
         self._last = 0.0
         self._peak_at = 0.0
 
@@ -318,6 +325,129 @@ def install_meter(sr_module) -> bool:
         return False
 
 
+# ---------------------------------------------------------- loopback capture
+
+def audio_backend(loopback: bool):
+    """The pyaudio module to hand SpeechRecognition.
+
+    Plain `pyaudio` cannot see a WASAPI loopback endpoint at all: measured
+    2026-12-22, its 0.2.14 build exposes no loopback entry point and the
+    enumeration contains only real inputs. `pyaudiowpatch` is the same library
+    with the WASAPI loopback host API exposed, installs as a separate module
+    name, and does not shadow pyaudio.
+
+    Raises with the install line rather than falling back, because the fall-back
+    would be "capture the microphone instead of the speakers" — a working-looking
+    ear pointed at the wrong sound.
+    """
+    if not loopback:
+        import pyaudio
+        return pyaudio
+    try:
+        import pyaudiowpatch
+        return pyaudiowpatch
+    except Exception as e:
+        raise RuntimeError(
+            f"--loopback needs PyAudioWPatch ({type(e).__name__}: {e}); "
+            f"run pip install -r requirements.txt in {HERE}"
+        )
+
+
+def install_loopback_pacer(sr_module, rate: int) -> bool:
+    """Make an idle loopback endpoint look like a quiet microphone.
+
+    ⚠ THE DEFECT THIS EXISTS FOR, MEASURED 2026-12-22.
+    On a WASAPI loopback device, silence is not zero-valued frames — it is NO
+    FRAMES AT ALL. With nothing playing, the stream opens in 0.05 s and then the
+    first `read()` BLOCKS, indefinitely (probe_flow.txt: five trace lines, the
+    sixth never printed, killed at 30 s). With audio playing, frames arrive and
+    carry a real level (peak RMS 6875 against a floor of 0).
+
+    SpeechRecognition's splitter ends an utterance after `pause_threshold`
+    seconds of QUIET, so on a stream shaped like that it can never end one: the
+    quiet it is waiting for arrives as a stalled read. The last sentence of a
+    conversation would sit unflushed until the next sentence started, and
+    `adjust_for_ambient_noise` would hang before the engine ever said
+    "listening".
+
+    So when the device has nothing to give, this hands back a chunk of digital
+    silence — and sleeps for exactly as long as that chunk represents. Without
+    the sleep the silence would be produced faster than real time and the
+    splitter's clock would run fast, cutting utterances short; the pacing is the
+    half that makes the lie honest.
+
+    ⚠ Counted separately in METER.padded, never folded into reads. "The endpoint
+    is idle" and "the room is quiet" produce identical bytes, and this counter
+    is the only thing that tells them apart from the window.
+
+    ⚠ Installed BEFORE install_meter so the meter wraps this one: the level the
+    bar shows then includes the supplied silence, which is what a person watching
+    a conversation they can hear should see.
+    """
+    try:
+        stream_cls = sr_module.Microphone.MicrophoneStream
+        original = stream_cls.read
+        if getattr(original, "_memorhiza_pacer", False):
+            return True
+
+        # The clock the supplied silence is paced against. An absolute deadline
+        # rather than "sleep for one chunk": measured 2026-12-22 on an idle
+        # endpoint, per-chunk sleeping produced 31.4 reads/s where real time is
+        # 43/s, because Windows' sleep granularity overshoots every 23 ms chunk
+        # by ~9 ms. 27% slow sounds harmless and is not — it stretches
+        # pause_threshold by the same factor, so an utterance ends a third of a
+        # second later than the person asked for. A deadline self-corrects: an
+        # overshoot leaves the next one already past, and the average converges.
+        due = {"at": 0.0}
+
+        def read(self, size):
+            stream = self.pyaudio_stream
+            try:
+                available = stream.get_read_available()
+            except Exception:
+                # The query is the whole mechanism; without it there is no way
+                # to avoid the blocking read, so behave exactly as before.
+                return original(self, size)
+            if available >= size:
+                due["at"] = 0.0
+                return original(self, size)
+            # ⚠ The rate is closed over, not read off the stream object.
+            # SpeechRecognition's MicrophoneStream holds only the PortAudio
+            # handle — it has no SAMPLE_RATE — so asking it would quietly return
+            # a default, and at 44100 a 16000-shaped guess paces the synthesised
+            # silence 2.75x too slowly, which stretches pause_threshold by the
+            # same factor without saying so.
+            chunk_secs = max(0.005, float(size) / float(max(1, rate)))
+            now = time.monotonic()
+            deadline = due["at"] or (now + chunk_secs)
+            while available < size and time.monotonic() < deadline:
+                time.sleep(0.002)
+                try:
+                    available = stream.get_read_available()
+                except Exception:
+                    return original(self, size)
+            if available >= size:
+                due["at"] = 0.0
+                return original(self, size)
+            now = time.monotonic()
+            if now < deadline:
+                time.sleep(deadline - now)
+            # The NEXT chunk is due one chunk after this one was, not one chunk
+            # after it actually came out — that is the self-correction.
+            due["at"] = deadline + chunk_secs
+            METER.padded += 1
+            # 16-bit mono: Microphone.__enter__ opens paInt16 with channels=1,
+            # and `size` is in FRAMES, so one frame is two bytes.
+            return b"\x00" * (size * 2)
+
+        read._memorhiza_pacer = True  # type: ignore[attr-defined]
+        stream_cls.read = read  # type: ignore[assignment]
+        return True
+    except Exception as e:
+        log(f"loopback pacer not attached: {type(e).__name__}: {e}")
+        return False
+
+
 # ---------------------------------------------------------------- state
 
 class State:
@@ -386,7 +516,13 @@ class State:
                 # it ships alongside rather than being inferred from a zero.
                 **({"rms": METER.rms, "threshold": METER.threshold,
                     "peak": METER.peak, "reads": METER.reads,
-                    "empty_reads": METER.empty} if METER.reads else {}),
+                    "empty_reads": METER.empty,
+                    # ⚠ Reported even when zero, unlike the block it sits in.
+                    # On a loopback capture, zero here means the endpoint is
+                    # feeding frames continuously and a missing key would be
+                    # read as "this engine does not pad" — two different facts
+                    # that must not share one absence.
+                    "padded_reads": METER.padded} if METER.reads else {}),
             }
 
 
@@ -521,35 +657,71 @@ def compute_ladder(device: str, compute_type: str):
     return out
 
 
-def pick_device(name_fragment: str):
-    """Index of the first input device whose name contains `name_fragment`.
+def input_devices(pa, loopback: bool):
+    """(index, name, rate) for everything this mode can capture from.
 
-    Returns (index, full_name). Raises with the full list when nothing matches —
-    a person who typed the wrong fragment needs to see what was actually there,
-    not a default.
+    In loopback mode the candidates are the WASAPI loopback endpoints — the
+    OUTPUTS, offered as inputs — and nothing else. Mixing the two lists would
+    let a name fragment match a microphone while the person was asking for the
+    speakers, which is the one mistake in this file that produces a transcript
+    of the wrong voice.
     """
-    import pyaudio
+    found = []
+    if loopback:
+        for d in pa.get_loopback_device_info_generator():
+            found.append((int(d["index"]), str(d.get("name", "")),
+                          int(d.get("defaultSampleRate", 48000) or 48000)))
+        return found
+    for i in range(pa.get_device_count()):
+        d = pa.get_device_info_by_index(i)
+        if d.get("maxInputChannels", 0) > 0:
+            found.append((i, str(d.get("name", "")),
+                          int(d.get("defaultSampleRate", 16000) or 16000)))
+    return found
 
-    pa = pyaudio.PyAudio()
+
+def pick_device(name_fragment: str, loopback: bool = False):
+    """Index of the first capture device whose name contains `name_fragment`.
+
+    Returns (index, full_name, default_rate). Raises with the full list when
+    nothing matches — a person who typed the wrong fragment needs to see what was
+    actually there, not a default.
+    """
+    pa = audio_backend(loopback).PyAudio()
     try:
-        found = []
-        for i in range(pa.get_device_count()):
-            d = pa.get_device_info_by_index(i)
-            if d.get("maxInputChannels", 0) > 0:
-                found.append((i, str(d.get("name", ""))))
+        found = input_devices(pa, loopback)
         if not name_fragment:
+            if loopback:
+                # ⚠ The DEFAULT OUTPUT's loopback, not the default input. With
+                # no name given in loopback mode the thing a person means is
+                # "whatever this machine is playing through".
+                try:
+                    out = pa.get_default_output_device_info()
+                except Exception as e:
+                    raise RuntimeError(f"no default output device: {e}")
+                name = str(out.get("name", ""))
+                for i, n, r in found:
+                    if name and name.lower() in n.lower():
+                        return i, n, r
+                if found:
+                    return found[0]
+                raise RuntimeError(
+                    "no WASAPI loopback endpoint is present on this machine"
+                )
             try:
                 di = pa.get_default_input_device_info()
-                return int(di["index"]), str(di["name"])
+                return (int(di["index"]), str(di["name"]),
+                        int(di.get("defaultSampleRate", 16000) or 16000))
             except Exception as e:
                 raise RuntimeError(f"no default input device: {e}")
         frag = name_fragment.lower()
-        for i, n in found:
+        for i, n, r in found:
             if frag in n.lower():
-                return i, n
-        listing = "; ".join(f"[{i}] {n}" for i, n in found)
+                return i, n, r
+        listing = "; ".join(f"[{i}] {n}" for i, n, _ in found)
+        kind = "loopback endpoint" if loopback else "input device"
         raise RuntimeError(
-            f"no input device matches {name_fragment!r}. Present: {listing}"
+            f"no {kind} matches {name_fragment!r}. Present: {listing}"
         )
     finally:
         pa.terminate()
@@ -575,14 +747,30 @@ def run(args) -> int:
         log(f"IMPORT FAILED: {e}\nfix: run pip install -r requirements.txt in {HERE}")
         return 2
 
+    loopback = bool(getattr(args, "loopback", False))
+    if loopback:
+        try:
+            # Every Microphone in this process now asks PortAudio through the
+            # WASAPI-aware build. The same one-staticmethod technique as
+            # install_meter, for the same reason: SpeechRecognition reaches its
+            # backend through exactly one seam.
+            sr.Microphone.get_pyaudio = staticmethod(lambda: audio_backend(True))
+        except Exception as e:
+            STATE.set(phase="failed", detail=str(e))
+            log(f"LOOPBACK FAILED: {e}")
+            return 3
+
     try:
-        dev_index, dev_name = pick_device(args.device_name)
+        dev_index, dev_name, dev_rate = pick_device(args.device_name, loopback)
     except Exception as e:
         STATE.set(phase="failed", detail=str(e))
         log(f"DEVICE FAILED: {e}")
         return 3
     STATE.set(device=dev_name)
-    log(f"input device [{dev_index}] {dev_name}")
+    capture_rate = int(dev_rate) if loopback else 16000
+    log(f"{'loopback endpoint' if loopback else 'input device'}"
+        f" [{dev_index}] {dev_name}"
+        + (f" at {capture_rate} Hz" if loopback else ""))
 
     STATE.set(phase="loading", detail=f"loading {args.model}")
     log(f"loading {args.model} ({args.device}/{args.compute_type}) into {MODELS_DIR}")
@@ -629,6 +817,13 @@ def run(args) -> int:
     # the model has loaded so the bar never appears while the ear is still deaf
     # — a volume display over a window that cannot yet hear anything would be
     # the most convincing wrong answer this engine could give.
+    # ⚠ Installed BEFORE the meter, so the meter ends up on the outside and the
+    # bar reports the supplied silence too. A loopback endpoint that stalls
+    # would otherwise freeze the bar at its last value, which reads as a crashed
+    # engine rather than as a quiet room.
+    if loopback:
+        install_loopback_pacer(sr, capture_rate)
+
     METER.enabled = not args.no_meter
     METER.recognizer = rec
     # ⚠ Attached whether or not the bar is drawn. The read counter and the
@@ -637,7 +832,13 @@ def run(args) -> int:
     # the one machine that cannot be diagnosed.
     install_meter(sr)
 
-    mic = sr.Microphone(device_index=dev_index, sample_rate=16000)
+    # ⚠ 16 kHz for a microphone, the endpoint's OWN rate for a loopback.
+    # A WASAPI loopback stream is opened in shared mode against a device that is
+    # already rendering, and asking it for a rate the mixer is not running at is
+    # how that open fails. Whisper still receives 16 kHz either way — the chunk
+    # is resampled on its way to the model, see get_raw_data(convert_rate=...)
+    # below — so this rate is a fact about the device and not about the model.
+    mic = sr.Microphone(device_index=dev_index, sample_rate=capture_rate)
     if args.db_threshold > 0:
         # A FIXED threshold, named in dB, which is how recognize.exe has always
         # solved this: `--mic_db_threshold`, "設定した値より小さい音を無言として
@@ -654,6 +855,17 @@ def run(args) -> int:
         rec.energy_threshold = 10.0 ** (args.db_threshold / 20.0)
         log(f"energy threshold fixed at {rec.energy_threshold:.0f}"
             f" (--db-threshold {args.db_threshold:g} dB; ambient calibration skipped)")
+    elif loopback:
+        # ⚠ NO AMBIENT CALIBRATION ON A LOOPBACK ENDPOINT.
+        # adjust_for_ambient_noise reads the device for a second and trusts what
+        # it hears. Here that second is either synthesised silence — which sets
+        # the line at the floor, so every faint sound becomes an utterance — or,
+        # if the pacer could not attach, a read that never returns and an engine
+        # that never reaches "listening". --energy is used as given, and a
+        # person who wants a different line sets --db-threshold.
+        log(f"energy threshold fixed at {rec.energy_threshold:.0f}"
+            " (--energy; ambient calibration is skipped on a loopback endpoint,"
+            " which reports an idle device as no frames rather than as quiet)")
     elif args.calibrate > 0:
         with mic as source:
             rec.adjust_for_ambient_noise(source, duration=args.calibrate)
@@ -724,6 +936,15 @@ def run(args) -> int:
                                 " since the last one, so the stream is ending"
                                 " rather than producing audio; this is a device"
                                 " fault, not a quiet room")
+                    elif METER.padded:
+                        # On a loopback capture this is the ordinary case, not a
+                        # fault: the endpoint went idle mid-phrase and the
+                        # silence that ended the utterance was supplied here.
+                        # Named so it is not read as a broken microphone.
+                        tail = (f" — {METER.padded} chunk(s) of silence have been"
+                                " SUPPLIED because the endpoint had no frames to"
+                                " give; on a loopback capture that is how a quiet"
+                                " moment arrives, not a device fault")
                     elif METER.peak < METER.threshold:
                         tail = (f" — the level never crossed the threshold"
                                 f" (peak {METER.peak} < th {METER.threshold}),"
@@ -738,7 +959,16 @@ def run(args) -> int:
             try:
                 import numpy as np
 
-                pcm = np.frombuffer(audio.get_raw_data(), dtype=np.int16)
+                # ⚠ RESAMPLED HERE, NOT AT CAPTURE.
+                # Whisper is a 16 kHz model and reads the array as 16 kHz
+                # whatever it actually is, so handing it a 44.1 kHz loopback
+                # chunk unchanged would stretch every word to 2.75x its length —
+                # an ear that transcribes confident nonsense rather than failing.
+                # A no-op on the microphone path, which captures at 16 kHz.
+                pcm = np.frombuffer(
+                    audio.get_raw_data(convert_rate=16000, convert_width=2),
+                    dtype=np.int16,
+                )
                 samples = pcm.astype(np.float32) / 32768.0
                 t = time.time()
                 segments, _info = model.transcribe(
@@ -833,6 +1063,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--language", default="ja", help="ja / ru / en … empty = autodetect")
     p.add_argument("--device-name", default="",
                    help="substring of the input device NAME (never an index)")
+    p.add_argument("--loopback", action="store_true", default=False,
+                   help="capture what an OUTPUT device is playing (WASAPI "
+                        "loopback) instead of a microphone — the other voices "
+                        "in a VRChat room, with no virtual audio cable")
     p.add_argument("--port", type=int, default=13000,
                    help="13000 = voice_service/voice_changer, 13001 = ear_service")
     p.add_argument("--status-port", type=int, default=13002)
@@ -867,14 +1101,19 @@ def main() -> int:
     args.url = f"ws://127.0.0.1:{args.port}"
 
     if args.list_devices:
-        import pyaudio
-
-        pa = pyaudio.PyAudio()
-        for i in range(pa.get_device_count()):
-            d = pa.get_device_info_by_index(i)
-            if d.get("maxInputChannels", 0) > 0:
-                print(f"[{i}] {d['name']}")
-        pa.terminate()
+        # ⚠ The flag is honoured here too. Listing microphones while the caller
+        # asked about loopback would offer a picker full of names the engine
+        # will then refuse, and the refusal happens later, in a console window.
+        try:
+            pa = audio_backend(bool(args.loopback)).PyAudio()
+        except Exception as e:
+            print(f"{type(e).__name__}: {e}", file=sys.stderr)
+            return 2
+        try:
+            for i, name, _rate in input_devices(pa, bool(args.loopback)):
+                print(f"[{i}] {name}")
+        finally:
+            pa.terminate()
         return 0
 
     try:

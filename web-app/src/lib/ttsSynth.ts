@@ -182,7 +182,7 @@ export async function synthesizeSegment(text: string, engine: number | string, c
     if (!speakable) { if (meta) meta.skipped = true; return null; }
 
     // Start the engine if it isn't running and the user configured its path in
-    // Preferences → VRChat & Audio. Deliberately placed AFTER the speakable
+    // Preferences → Audio & Microphone. Deliberately placed AFTER the speakable
     // check so a punctuation-only chunk never boots an engine.
     //
     // Never throws and never blocks the no-configuration case: if the engine is
@@ -335,7 +335,7 @@ export async function synthesizeSegment(text: string, engine: number | string, c
     else if (engine === 3) {
       // vosk-tts + RUAccent (Russian). An HTTP service rather than a bundled
       // binary — see web-app/tools/ru_tts/server.py and the engine row in
-      // Preferences → VRChat & Audio.
+      // Preferences → Audio & Microphone.
       //
       // ⚠ This line said `workspace/ru_tts_lab/server.py` until 2026-12-20.
       // Twice wrong: the lab never lived under workspace (it was C:\dev\

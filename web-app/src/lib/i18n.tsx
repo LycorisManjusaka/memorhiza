@@ -120,7 +120,7 @@ export const UI_STRINGS_EN: Record<string, string> = {
     + 'This is NOT done automatically: npm ci removes node_modules while the server is using them.',
   'settings.update.failed': 'Update failed — nothing was changed.',
   'settings.tab.keys': 'API Keys',
-  'settings.tab.vrchat': 'VRChat & Audio',
+  'settings.tab.vrchat': 'Audio & Microphone',
   'settings.tab.identity': 'User Identity',
   'settings.tab.other': 'Other',
   'settings.tab.runner': 'Runner',
@@ -334,10 +334,10 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.keys.meta.help':
     'Get one at the Meta Developer Console (`developer.meta.com`). Required for the Meta Muse Spark family. Self-serve, and new accounts come with $20 of free credit. This is the **token-metered Meta Model API** — it is NOT the Muse Code subscription, which only works through Meta’s own CLI and cannot be used as a key here.',
 
-  // ── Preferences → VRChat & Audio ─────────────────────────────────────────
-  'settings.audio.heading': 'VRChat & Audio Routing',
+  // ── Preferences → Audio & Microphone ─────────────────────────────────────
+  'settings.audio.heading': 'Audio Output & Microphone',
   'settings.audio.unlock': 'Unlock Device List',
-  'settings.audio.vrchatPath': 'VRChat Pictures Folder Path',
+  'settings.audio.vrchatPath': 'Folder watched for new images (e.g. the VRChat pictures folder)',
   'settings.audio.device1': 'Primary Audio Output Device',
   'settings.audio.device2': 'Secondary Audio Output Device',
   'settings.audio.device.system': 'Default System Device',
@@ -775,7 +775,7 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'voice.startFailed': 'Could not start the engine.',
   'voice.startFailed2': 'Failed to start the engine.',
   'voice.startTimeout':
-    'The engine did not finish loading in time. Check its window, or use Preferences → VRChat & Audio.',
+    'The engine did not finish loading in time. Check its window, or use Preferences → Audio & Microphone.',
   'voice.startBtn': 'Start engine',
   'voice.startingBtn': 'Starting…',
   'voice.contextMode':
@@ -1059,8 +1059,15 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'audio.feature.lang.ru': 'Russian',
   'audio.feature.micTranscribe': 'Transcribe my microphone',
   'audio.feature.micTranscribeDesc': 'Hears your voice and delivers it as text to the being. No virtual audio cable needed.',
-  'audio.feature.voiceChanger': 'Voice changer for VRChat',
-  'audio.feature.voiceChangerDesc': 'Hears your voice and speaks it into VRChat in the being’s voice. Needs one virtual audio cable.',
+  'audio.feature.voiceChanger': 'STTS voice changer',
+  'audio.feature.voiceChangerDesc': 'Hears your voice and replaces it with the being’s (speech recognition → read-aloud). Needs one virtual audio cable.',
+  'audio.feature.voiceChangerEars': 'STTS voice changer + hear the other voices',
+  'audio.feature.voiceChangerEarsDesc': 'The above, plus transcribing what this machine is PLAYING — the other people in the room. Still one virtual audio cable.',
+  'audio.feature.outside': 'Capture the other voices from',
+  'audio.feature.outsideDefault': 'Whatever this machine is playing (default output)',
+  'audio.feature.outsideHelp': 'Transcribes whatever is playing on the chosen output. Pick the output the other voices come out of.',
+  'audio.feature.outsideCollision': '⚠ Memorhiza also plays to this output ({device}). The being would hear its own voice come back as an outside one — choose a different output here, or move the being’s voice elsewhere.',
+  'audio.feature.outsideNone': 'No WASAPI loopback output was found on this machine. If “Install the packages” below has not been pressed yet, press it first.',
   'audio.feature.legacy': 'Rows from the old combinations are still here ({n}). The feature above does the same thing, so they can go.',
   'audio.feature.legacyClear': 'Remove the old rows',
 
@@ -1076,14 +1083,14 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'live.voiceHint': '(set per-being in Sidebar → ⚙ Being Settings → Live Session Voice)',
   'live.contextLimit': 'Context limit (tokens)',
   'live.contextHint': 'Session auto-stops when this is exceeded.',
-  'live.vrchatFolder': 'VRChat screenshots folder (optional)',
+  'live.vrchatFolder': 'Folder watched for new images (optional, e.g. VRChat screenshots)',
   'live.vrchatPlaceholder': 'leave empty to disable',
   'live.seed':
     'Seed: {n} original messages from the current conversation will be used as context. Speech transcripts from `kohai.txt` and `ear_log.txt` will be tailed in real time.',
   'live.cancel': 'Cancel',
   'live.start': 'Start Live Session',
   'live.connecting': 'Connecting to Gemini Live…',
-  'live.waiting': 'Waiting for input. Speak, drop a screenshot in VRChat, or type below.',
+  'live.waiting': 'Waiting for input. Speak, save an image into the watched folder, or type below.',
   'live.inputPlaceholder': 'Type to inject text into the session…',
   'live.stop': 'Stop',
   'live.closedEarly': 'Gemini Live closed the connection before setup completed.',
@@ -2438,7 +2445,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
     + '自動では実行しません： npm ci は、サーバーが使っている node_modules を削除するからです。',
   'settings.update.failed': '更新に失敗しました。何も変更されていません。',
   'settings.tab.keys': 'APIキー',
-  'settings.tab.vrchat': 'VRChat・音声',
+  'settings.tab.vrchat': '音声・マイク',
   'settings.tab.identity': 'ユーザーの識別',
   'settings.tab.other': 'その他',
   'settings.tab.runner': 'ランナー',
@@ -2657,10 +2664,10 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.keys.meta.help':
     'Meta の開発者コンソール（`developer.meta.com`）で取得します。Meta の Muse Spark ファミリーに必要です。審査なしで自分で取れて、新規アカウントには 20 ドル分の無料クレジットが付きます。これは **トークン従量制の Meta Model API** です — Muse Code のサブスクリプションとは別物で、あちらは Meta 自身の CLI 経由でしか動かないため、ここのキーには使えません。',
 
-  // ── Preferences → VRChat & Audio ─────────────────────────────────────────
-  'settings.audio.heading': 'VRChat・音声の出力先',
+  // ── Preferences → Audio & Microphone ─────────────────────────────────────
+  'settings.audio.heading': '音声の出力先とマイク',
   'settings.audio.unlock': 'デバイス一覧を有効化',
-  'settings.audio.vrchatPath': 'VRChat スクリーンショット フォルダ',
+  'settings.audio.vrchatPath': '画像を自動で送るフォルダ（例: VRChat の写真フォルダ）',
   'settings.audio.device1': '音声出力デバイス（メイン）',
   'settings.audio.device2': '音声出力デバイス（サブ）',
   'settings.audio.device.system': 'システム既定のデバイス',
@@ -3069,7 +3076,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'voice.startFailed': 'エンジンを起動できませんでした。',
   'voice.startFailed2': 'エンジンの起動に失敗しました。',
   'voice.startTimeout':
-    'エンジンの読み込みが時間内に終わりませんでした。エンジンのウィンドウを確認するか、基本設定 → VRChat・音声 から操作してください。',
+    'エンジンの読み込みが時間内に終わりませんでした。エンジンのウィンドウを確認するか、基本設定 → 音声・マイク から操作してください。',
   'voice.startBtn': 'エンジンを起動',
   'voice.startingBtn': '起動中…',
   'voice.contextMode':
@@ -3342,8 +3349,18 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'audio.feature.lang.ru': 'ロシア語',
   'audio.feature.micTranscribe': 'マイクから文字起こし',
   'audio.feature.micTranscribeDesc': 'あなたの声を聞き取って、文字にして存在へ届けます。仮想オーディオケーブルは要りません。',
-  'audio.feature.voiceChanger': 'VRChat 用ボイスチェンジャー',
-  'audio.feature.voiceChangerDesc': 'あなたの声を聞き取り、存在の声で VRChat へ流します。仮想オーディオケーブルが1本要ります。',
+  // ⚠ 「VRChat 用」を外した（2026-12-22、ふわふわ）。Memorhiza には VRChat 専用の
+  // 機能は一つも無く、VRChat を知らない人がインストールするソフトなので、名前は
+  // 仕組みの方を指す。STTS は STT→TTS の略で、本人の造語ではなく検索できる語。
+  'audio.feature.voiceChanger': 'STTS ボイスチェンジャー',
+  'audio.feature.voiceChangerDesc': 'あなたの声を聞き取り、存在の声に差し替えて流します（音声認識 → 読み上げ）。仮想オーディオケーブルが1本要ります。',
+  'audio.feature.voiceChangerEars': 'STTS ボイスチェンジャー ＋ 外の声も拾う',
+  'audio.feature.voiceChangerEarsDesc': '上に加えて、この機械が再生している音（同じ場にいる相手の声）も聞き取ります。仮想オーディオケーブルは1本のままです。',
+  'audio.feature.outside': '外の声を拾う出力先',
+  'audio.feature.outsideDefault': 'この機械が再生している音（既定の出力）',
+  'audio.feature.outsideHelp': '選んだ出力先で鳴っている音を、そのまま聞き取ります。相手の声が鳴っている出力先を選んでください。',
+  'audio.feature.outsideCollision': '⚠ この出力先には Memorhiza 自身の声も流れています（{device}）。存在が自分の声を外の声として聞き返すことになるので、別の出力先を選ぶか、存在の声の出力先を変えてください。',
+  'audio.feature.outsideNone': 'この機械では WASAPI のループバック出力が1つも見つかりませんでした。下の「依存パッケージを導入する」がまだなら、先にそれを押してください。',
   'audio.feature.legacy': '古い組み合わせの行がまだ残っています（{n} 個）。上の機能が同じことをするので、消してかまいません。',
   'audio.feature.legacyClear': '古い行を消す',
 
@@ -3359,14 +3376,14 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'live.voiceHint': '（サイドバー → ⚙ フォルダ設定 → ライブセッション音声 でフォルダーごとに設定します）',
   'live.contextLimit': 'コンテキスト上限（トークン）',
   'live.contextHint': 'これを超えるとセッションは自動停止します。',
-  'live.vrchatFolder': 'VRChatスクリーンショットフォルダー（任意）',
+  'live.vrchatFolder': '画像を自動で送るフォルダー（任意、例: VRChat の写真）',
   'live.vrchatPlaceholder': '空欄にすると無効になります',
   'live.seed':
     'シード: 現在の会話から {n} 件のオリジナルメッセージが文脈として使われます。`kohai.txt` と `ear_log.txt` の音声書き起こしはリアルタイムで追跡されます。',
   'live.cancel': 'キャンセル',
   'live.start': 'ライブセッションを開始',
   'live.connecting': 'Gemini Live に接続しています…',
-  'live.waiting': '入力を待っています。話しかけるか、VRChatでスクリーンショットを撮るか、下に入力してください。',
+  'live.waiting': '入力を待っています。話しかけるか、監視フォルダに画像を保存するか、下に入力してください。',
   'live.inputPlaceholder': 'セッションにテキストを差し込むには入力してください…',
   'live.stop': '停止',
   'live.closedEarly': 'セットアップ完了前に Gemini Live が接続を閉じました。',

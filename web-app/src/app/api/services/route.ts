@@ -1,5 +1,7 @@
 import fs from 'fs';
+import fsp from 'fs/promises';
 import { NextResponse } from 'next/server';
+import { deviceSettingsPath } from '@/lib/voicechangerPaths';
 import { EAR_LANGUAGES, isNativeEar, nativeEarServiceDef, nextFreeStatusPort } from '@/lib/nativeEar';
 import { loadUserSettings } from '@/lib/fsStorage';
 
@@ -143,6 +145,29 @@ export async function POST(req: Request) {
           error: 'Could not read the microphone list from recognize.exe or from the bundled ear engine.',
         }),
       });
+    }
+
+    if (action === 'loopbacks') {
+      // The OUTPUT endpoints the second ear can capture, plus every output
+      // Memorhiza itself plays to — so the panel can say "that one carries your
+      // own voice" instead of leaving the person to notice it afterwards.
+      // See collidesWithOutput in lib/audioFeatures.ts for why this is checked
+      // rather than merely documented.
+      const engine = bundledEarEngine();
+      const devices = await listEarDevices(engine, 30000, true);
+      let outputs: string[] = [];
+      try {
+        const raw = await fsp.readFile(deviceSettingsPath(), 'utf-8');
+        const d = JSON.parse(raw);
+        outputs = [d?.voice_speaker_keyword, d?.notification_speaker_keyword]
+          .map((s: any) => String(s || '').trim())
+          .filter(Boolean);
+      } catch {
+        // No settings file yet is not an error: a fresh install has no voice
+        // changer configured, and an empty list means "nothing known to
+        // collide with", which is the truth here.
+      }
+      return NextResponse.json({ devices, outputs });
     }
 
     if (action === 'setOutputDevice') {

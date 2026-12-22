@@ -73,9 +73,16 @@ function thirdPartyImports(file: string): string[] {
 // inside the transcription loop — so the scanner reads lazy imports too.
 test('every third-party module the ear imports is in requirements.txt', () => {
   const req = fs.readFileSync(path.join(ENGINE_DIR, 'requirements.txt'), 'utf8');
+  // ⚠ The NAME only. A requirement line may carry an environment marker or a
+  // version specifier — `PyAudioWPatch; sys_platform == "win32"` is in there
+  // because the loopback capture is Windows-only — and comparing whole lines
+  // made this test fail on 2026-12-22 for a package that was correctly
+  // declared. It would have done the same to the first pinned version.
   const declared = new Set(
     req.split(/\r?\n/)
-      .map((l) => normalise(l.replace(/#.*$/, '')))
+      .map((l) => l.replace(/#.*$/, '').split(';')[0])
+      .map((l) => l.split(/[<>=!~[]/)[0])
+      .map((l) => normalise(l))
       .filter(Boolean),
   );
   const imported = thirdPartyImports('ear_engine.py');

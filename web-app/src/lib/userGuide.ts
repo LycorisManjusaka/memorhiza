@@ -527,7 +527,7 @@ Memorhiza は話すことも聞くこともできますが、どれも必須で�
 
 ## 音声合成（TTS）
 
-対応エンジン: **VOICEVOX**、**COEIROINK**、**AivisSpeech**。どれかを入れて、**基本設定 → VRChat・音声**で実行ファイルの場所を指定すれば、Memorhiza が起動と停止を行えます。
+対応エンジン: **VOICEVOX**、**COEIROINK**、**AivisSpeech**。どれかを入れて、**基本設定 → 音声・マイク**で実行ファイルの場所を指定すれば、Memorhiza が起動と停止を行えます。
 
 声は存在ごとに選びます: **会話設定 → 存在 → TTS音声**。
 
@@ -545,7 +545,7 @@ Memorhiza は話すことも聞くこともできますが、どれも必須で�
 
 ## 読み上げ中の色
 
-**基本設定 → VRChat・音声**で、いま読み上げているフレーズに色を付けられます。ブラウザがテキスト選択を描くのと同じ仕組みなので、文字がずれたり折り返しが変わったりすることはありません。
+**基本設定 → 音声・マイク**で、いま読み上げているフレーズに色を付けられます。ブラウザがテキスト選択を描くのと同じ仕組みなので、文字がずれたり折り返しが変わったりすることはありません。
 `.trim(),
   },
 
@@ -1314,7 +1314,7 @@ Memorhiza can speak and listen, but none of it is required — with no engine in
 
 ## Text to speech
 
-Supported engines: **Voicevox**, **Coeiroink**, **AivisSpeech**. Install any of them, point **Preferences → VRChat & Audio** at the executable, and Memorhiza can start and stop them for you.
+Supported engines: **Voicevox**, **Coeiroink**, **AivisSpeech**. Install any of them, point **Preferences → Audio & Microphone** at the executable, and Memorhiza can start and stop them for you.
 
 The voice is chosen per being: **Conversation Settings → Being → TTS Voice**.
 
@@ -1332,7 +1332,7 @@ You can rewrite it in **Conversation Settings → Behavior → Audio session not
 
 ## Highlighting while speaking
 
-In **Preferences → VRChat & Audio** you can tint the phrase currently being pronounced. It is drawn the way the browser draws a text selection, so the text can never shift or reflow.
+In **Preferences → Audio & Microphone** you can tint the phrase currently being pronounced. It is drawn the way the browser draws a text selection, so the text can never shift or reflow.
 `.trim(),
   },
 

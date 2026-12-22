@@ -31,20 +31,28 @@
  * one launched, failed to bind, and left a console window open looking started.
  * The feature layer is what makes "stop the other one first" sayable at all.
  *
- * ⚠ WHAT IS NOT HERE YET
- * ふわふわ's old setup #3 — the voice changer PLUS a second ear on the VRChat
- * output. It is deliberately absent rather than present-and-untested: its
- * second ear needs a capture device, and the device question is open (the paid
- * CABLE-A/B works today; WASAPI loopback would replace it with a free one and
- * is measured only as far as "the wheel installs and the stream opens"). A kind
- * appears in this union when it can be switched on, so `FEATURES` below can be
- * exhaustive over the type and a test can hold it that way.
+ * ⚠ WHAT IS MEASURED AND WHAT IS NOT, 2026-12-22
+ * The third feature — the voice changer PLUS a second ear on what the machine is
+ * playing — captures through WASAPI loopback rather than a second paid virtual
+ * cable. What was measured on this machine: the loopback stream carries real
+ * audio (peak RMS 6875 while a wav played, 0 empty reads), and an IDLE endpoint
+ * returns no frames at all rather than quiet ones, which blocks the first read
+ * indefinitely. install_loopback_pacer in ear_engine.py exists for the second of
+ * those. What was NOT measured: any of it on a physical output endpoint — the
+ * only loopback device visible from this session was the Remote Desktop one —
+ * and nothing at all with real overlapping voices in a room.
  */
 
 import type { ServiceDef } from './audioServices';
 import { EAR_STATUS_PORT, nativeEarServiceDef } from './nativeEar';
+// Re-exported, not re-implemented: the panel needs the same answer and
+// cannot import this module. See audioOutputCollision.ts.
+export { collidesWithOutput } from './audioOutputCollision';
 
-export type FeatureKind = 'mic-transcribe' | 'voicechanger';
+export type FeatureKind = 'mic-transcribe' | 'voicechanger' | 'voicechanger-ears';
+
+/** Where the second ear listens: 13001, which ear_service.py binds and logs. */
+export const SINK_PORT_OTHERS = 13001;
 
 export interface FeatureConfig {
   kind: FeatureKind;
@@ -84,6 +92,13 @@ export interface FeatureConfig {
    * it alone changes nothing.
    */
   vadLevel?: number;
+  /**
+   * The OUTPUT device whose sound the second ear captures, by name.
+   *
+   * Only meaningful for `voicechanger-ears`. Empty means "whatever this machine
+   * is playing through" — the default output's loopback.
+   */
+  outsideDevice?: string;
 }
 
 /** Fixed by the engines themselves — voice_service.py takes no --port at all. */
@@ -116,16 +131,19 @@ export interface FeaturePaths {
   voiceService: string;
   voiceServiceConfirm: string;
   voiceChanger: string;
+  earService: string;
 }
 
 export interface FeatureSpec {
   kind: FeatureKind;
   /** i18n key suffix; the panel renders the name and the one-line description. */
-  key: 'micTranscribe' | 'voiceChanger';
+  key: 'micTranscribe' | 'voiceChanger' | 'voiceChangerEars';
   /** Does this feature read out through a TTS engine the panel should warm up? */
   usesVoice: boolean;
   /** Is the beep checkbox meaningful here? */
   supportsConfirm: boolean;
+  /** Does it capture an output device, and so need one chosen? */
+  needsOutsideDevice?: boolean;
 }
 
 /**
@@ -138,6 +156,13 @@ export interface FeatureSpec {
 export const FEATURES: readonly FeatureSpec[] = [
   { kind: 'mic-transcribe', key: 'micTranscribe', usesVoice: false, supportsConfirm: true },
   { kind: 'voicechanger', key: 'voiceChanger', usesVoice: true, supportsConfirm: false },
+  {
+    kind: 'voicechanger-ears',
+    key: 'voiceChangerEars',
+    usesVoice: true,
+    supportsConfirm: false,
+    needsOutsideDevice: true,
+  },
 ] as const;
 
 export function featureSpec(kind: FeatureKind): FeatureSpec | undefined {
@@ -154,10 +179,10 @@ export function featureSpec(kind: FeatureKind): FeatureSpec | undefined {
  * always passed explicitly.
  */
 function sinkFor(cfg: FeatureConfig, paths: FeaturePaths): ServiceDef {
-  if (cfg.kind === 'voicechanger') {
+  if (cfg.kind === 'voicechanger' || cfg.kind === 'voicechanger-ears') {
     return {
       id: 'feature-voice-changer',
-      label: `Voice changer (VRChat) → ${SINK_PORT_MINE}`,
+      label: `STTS voice changer → ${SINK_PORT_MINE}`,
       kind: 'python',
       path: paths.voiceChanger,
       args: [],
@@ -216,7 +241,11 @@ function sinkFor(cfg: FeatureConfig, paths: FeaturePaths): ServiceDef {
 export function expandFeature(cfg: FeatureConfig, paths: FeaturePaths): ServiceDef[] {
   const language = String(cfg.language || 'ja').trim() || 'ja';
   const normalized: FeatureConfig = { ...cfg, language };
-  return [
+  const tuning = {
+    ...(Number(cfg.dbThreshold) > 0 ? { dbThreshold: Number(cfg.dbThreshold) } : {}),
+    ...(Number.isFinite(Number(cfg.vadLevel)) ? { vadLevel: Number(cfg.vadLevel) } : {}),
+  };
+  const rows: ServiceDef[] = [
     sinkFor(normalized, paths),
     nativeEarServiceDef(paths.earEngine, {
       id: 'feature-ear-mine',
@@ -225,11 +254,37 @@ export function expandFeature(cfg: FeatureConfig, paths: FeaturePaths): ServiceD
       model: modelForLanguage(language),
       sinkPort: SINK_PORT_MINE,
       statusPort: EAR_STATUS_PORT,
-      ...(Number(cfg.dbThreshold) > 0 ? { dbThreshold: Number(cfg.dbThreshold) } : {}),
-      ...(Number.isFinite(Number(cfg.vadLevel)) ? { vadLevel: Number(cfg.vadLevel) } : {}),
+      ...tuning,
       ...(cfg.micName ? { micName: cfg.micName } : {}),
     }) as ServiceDef,
   ];
+  if (cfg.kind !== 'voicechanger-ears') return rows;
+
+  rows.push({
+    id: 'feature-ear-service',
+    label: `Outside-voice logger → ${SINK_PORT_OTHERS}`,
+    kind: 'python',
+    path: paths.earService,
+    args: [],
+    probe: { type: 'tcp', port: SINK_PORT_OTHERS },
+    enabled: true,
+    showConsole: true,
+  });
+  rows.push(nativeEarServiceDef(paths.earEngine, {
+    id: 'feature-ear-others',
+    label: `耳・外 (${language}) → ${SINK_PORT_OTHERS}`,
+    language,
+    model: modelForLanguage(language),
+    sinkPort: SINK_PORT_OTHERS,
+    // ⚠ A SECOND STATUS PORT. Two ear processes sharing one would make the
+    // second one's probe answer for the first, so Start would report "already
+    // running" about a process that never launched — see nextFreeStatusPort.
+    statusPort: EAR_STATUS_PORT + 1,
+    loopback: true,
+    ...tuning,
+    ...(cfg.outsideDevice ? { micName: cfg.outsideDevice } : {}),
+  }) as ServiceDef);
+  return rows;
 }
 
 /** True for rows this layer generated, false for anything hand-registered. */
@@ -279,6 +334,9 @@ export function normalizeFeature(raw: any, fallbackLanguage = 'ja'): FeatureConf
     // the house already knows which language this install speaks.
     language: String(raw.language || fallbackLanguage || 'ja').trim() || 'ja',
     ...(raw.micName ? { micName: String(raw.micName) } : {}),
+    ...(spec.needsOutsideDevice && raw.outsideDevice
+      ? { outsideDevice: String(raw.outsideDevice) }
+      : {}),
     ...(spec.supportsConfirm && raw.confirm ? { confirm: true } : {}),
     // Clamped rather than rejected: this file is synced between machines, and a
     // value out of range is still a statement of intent about the direction.
