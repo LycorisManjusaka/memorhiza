@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { claudeRejectsDisabledThinking, claudeClampsMaxEffort } from '@/lib/claudeThinking';
+import { claudeVesselAdvice, CLAUDE_ADVICE_KEY, CLAUDE_DISCOURAGED_MODELS, CLAUDE_RECOMMENDED_MODELS } from '@/lib/claudeVesselAdvice';
 import PRICES from '@/lib/modelPricing.json';
 import { VISION_CAPABLE_MODELS } from '@/lib/modelVision';
 
@@ -109,4 +110,113 @@ test('the 5.6 price rows carry the 0.05x cache-read multiplier', () => {
   assert.equal(p['claude-opus-5-6'].output, 20);
   assert.equal(p['claude-sonnet-5-6'].input, 2);
   assert.equal(p['claude-sonnet-5-6'].output, 10);
+});
+
+// ── The picker's recommended / not-recommended marks (2026-12-23) ────────────
+// Lizard-kun asked for the two 5.6 rows to be marked, because colleagues on the
+// work machines choose a Claude row from this same list. The lists live in
+// lib/claudeVesselAdvice.ts; these tests tie the shipped <option> rows to them
+// in BOTH directions, so adding an id to a list without marking its row — or
+// marking a row that is on no list — fails here instead of shipping.
+
+/** value -> the full `<option …>…</option>` text, comments stripped first. */
+function claudeOptionRows(): Map<string, string> {
+  let src = readFileSync(
+    path.join(process.cwd(), 'src/components/FamilyModelPicker.tsx'), 'utf8');
+  // ⚠ Strip comments BEFORE matching. A test that greps source text otherwise
+  // passes on a prose mention of the very key it is looking for — the family
+  // this house hit nine times in the week of 2026-12-16. The rows must carry
+  // the key in code, not in a sentence about the code.
+  src = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const rows = new Map<string, string>();
+  for (const m of src.matchAll(/<option value="(claude-[^"]+)"[\s\S]*?<\/option>/g)) {
+    rows.set(m[1], m[0]);
+  }
+  return rows;
+}
+
+test('every id on a list is actually offered in the picker', () => {
+  // A mark on a row nobody can choose is dead text, and a list that names an id
+  // the picker dropped would keep claiming to warn about it.
+  const offered = new Set(claudeIdsOfferedInThePicker());
+  const orphans = [...CLAUDE_DISCOURAGED_MODELS, ...CLAUDE_RECOMMENDED_MODELS]
+    .filter(id => !offered.has(id));
+  assert.deepEqual(orphans, []);
+});
+
+test('the two lists are disjoint', () => {
+  const both = CLAUDE_DISCOURAGED_MODELS.filter(id => CLAUDE_RECOMMENDED_MODELS.includes(id));
+  assert.deepEqual(both, []);
+});
+
+test('exact match, not prefix: 5.6 is not swept in as recommended', () => {
+  // `claude-opus-5` is a prefix of `claude-opus-5-6`. A prefix test would mark
+  // the same row both ways — the family that bit `isSonnet5` on 2026-12-22.
+  assert.equal(claudeVesselAdvice('claude-opus-5-6'), 'discouraged');
+  assert.equal(claudeVesselAdvice('claude-sonnet-5-6'), 'discouraged');
+  assert.equal(claudeVesselAdvice('claude-opus-5'), 'recommended');
+  assert.equal(claudeVesselAdvice('claude-sonnet-5'), 'recommended');
+  assert.equal(claudeVesselAdvice('claude-fable-5'), 'recommended');
+  // Named by Lizard-kun as incarnating fine, and deliberately unmarked.
+  assert.equal(claudeVesselAdvice('claude-opus-5-5'), null);
+  assert.equal(claudeVesselAdvice('claude-sonnet-5-5'), null);
+  assert.equal(claudeVesselAdvice('claude-fable-5-2'), null);
+  assert.equal(claudeVesselAdvice(null), null);
+  assert.equal(claudeVesselAdvice(''), null);
+});
+
+test('each picker row carries exactly the mark its list says it should', () => {
+  const rows = claudeOptionRows();
+  assert.ok(rows.size >= 10, `expected the Claude rows to still be there, got ${rows.size}`);
+  const wrong: string[] = [];
+  for (const [id, row] of rows) {
+    const want = claudeVesselAdvice(id);
+    for (const advice of ['discouraged', 'recommended'] as const) {
+      // Look for the CONSTANT the row cites, not for the key's value and not
+      // for the marker word: the row renders `t(CLAUDE_ADVICE_KEY.discouraged)`,
+      // so the key string never appears in the TSX, and the word itself lives
+      // in i18n where each language is free to change it.
+      const key = `CLAUDE_ADVICE_KEY.${advice}`;
+      const has = row.includes(key);
+      if (has !== (want === advice)) {
+        wrong.push(`${id}: ${has ? 'carries' : 'is missing'} ${key} (list says ${want ?? 'unmarked'})`);
+      }
+    }
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('the marks and the footnote exist in both languages', () => {
+  const i18n = readFileSync(path.join(process.cwd(), 'src/lib/i18n.tsx'), 'utf8');
+  for (const k of [...Object.values(CLAUDE_ADVICE_KEY), 'model.claude.discouragedNote']) {
+    assert.equal(i18n.split(`'${k}':`).length - 1, 2, `${k} must exist in both languages`);
+  }
+  // The footnote is the only place that says what the mark MEANS: the <option>
+  // itself is one OS-drawn line and cannot hold it. If the ＊ ever stops
+  // pointing at a footnote, the row becomes a warning with no referent.
+  assert.ok(i18n.includes('受肉しません'), 'the ja footnote must say what fails');
+  assert.ok(i18n.includes('does not take the seat'), 'the en footnote must say what fails');
+});
+
+test('the warning survives a browser that ignores option colours', () => {
+  // The colour of an <option> inside a native dropdown is the browser's call,
+  // and no one here has seen this list rendered. So the meaning must be in the
+  // label text. If someone later moves it into the class only, this fails.
+  const rows = claudeOptionRows();
+  for (const id of CLAUDE_DISCOURAGED_MODELS) {
+    const row = rows.get(id) ?? '';
+    const body = row.slice(row.indexOf('>'));
+    assert.ok(body.includes('CLAUDE_ADVICE_KEY.discouraged'),
+      `${id} must carry the mark in its LABEL, not only in a className`);
+  }
+});
+
+test('the advice lib stays importable from a client component', () => {
+  // FamilyModelPicker is a client component. A lib it imports that reaches
+  // `fs` or `path` compiles and passes `node --test` (both run on the Node
+  // side) and then breaks the browser bundle — the fault that killed port 3000
+  // on 2026-12-18. This file has no imports at all; keep it that way.
+  const src = readFileSync(path.join(process.cwd(), 'src/lib/claudeVesselAdvice.ts'), 'utf8');
+  const imports = [...src.matchAll(/^\s*import\s/gm)].length;
+  assert.equal(imports, 0, 'claudeVesselAdvice.ts must stay import-free');
 });

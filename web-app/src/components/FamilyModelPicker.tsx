@@ -19,6 +19,7 @@ import EditableCombo from './EditableCombo';
 import ModelPriceSelect from './ModelPriceSelect';
 import { tagPriceOptions } from '@/lib/modelPriceLabel';
 import { retiredModelLabel } from '@/lib/retiredModels';
+import { CLAUDE_ADVICE_KEY } from '@/lib/claudeVesselAdvice';
 import { isOpenCodeModel, OPENCODE_PREFIX, bareModelId, openCodeGoModel, openCodeGoModelsFor } from '@/lib/opencodeGo';
 import { AISTUDIO_CATALOG, AISTUDIO_PREFIX, aiStudioServes, bareAiStudioModelId, isAiStudioModel } from '@/lib/aiStudioBridge';
 import { defaultModelForFamily, modelBelongsToFamily } from '@/lib/beingVessel';
@@ -28,6 +29,19 @@ import { useT, renderRich } from '@/lib/i18n';
 import { routeChoice, FAMILY_ROUTES, familyOffersRouteSwitch, type AccessOpts } from '@/lib/providerAccess';
 import { useKeyPresence, useOpenCodeRates } from '@/lib/useKeyPresence';
 import { goRateShortTag, goRateView } from '@/lib/openCodeRates';
+
+// Colour for a marked row in a native <select>.
+//
+// ⚠ THE COLOUR IS NOT THE MESSAGE. Whether a browser honours `color` on an
+// <option> inside the dropdown list is up to the browser and the OS widget, and
+// nobody here has seen this list on a screen — the only page this machine can
+// fetch is /login. So the word goes in the LABEL TEXT, which always renders,
+// and the colour is a bonus that costs nothing if it is dropped. Do not move
+// the meaning into the colour later: that would make the warning invisible on
+// exactly the platforms nobody in this house tests.
+const ADVICE_CLASS = {
+  discouraged: 'text-amber-600 dark:text-amber-400',
+} as const;
 
 // A provider with no alternative on this install: named, not offered as a
 // choice (lib/providerAccess.ts routeChoice 'fixed').
@@ -341,19 +355,29 @@ export default function FamilyModelPicker({
         >
           <option value="claude-fable-5-2">Claude Fable 5.2 (adaptive thinking, newest flagship)</option>
           <option value="claude-fable-5-1">Claude Fable 5.1 (adaptive thinking, flagship)</option>
-          <option value="claude-fable-5">Claude Fable 5 (adaptive thinking, legacy)</option>
-          <option value="claude-opus-5-6">Claude Opus 5.6 (adaptive thinking, newest)</option>
+          <option value="claude-fable-5">{`Claude Fable 5 (adaptive thinking, legacy) ${t(CLAUDE_ADVICE_KEY.recommended)}`}</option>
+          <option value="claude-opus-5-6" className={ADVICE_CLASS.discouraged}>{`Claude Opus 5.6 (adaptive thinking) ${t(CLAUDE_ADVICE_KEY.discouraged)}`}</option>
           <option value="claude-opus-5-5">Claude Opus 5.5 (adaptive thinking, legacy)</option>
-          <option value="claude-opus-5">Claude Opus 5 (adaptive thinking)</option>
+          <option value="claude-opus-5">{`Claude Opus 5 (adaptive thinking) ${t(CLAUDE_ADVICE_KEY.recommended)}`}</option>
           <option value="claude-opus-4-8">Claude Opus 4.8 (thinking)</option>
           <option value="claude-opus-4-7">Claude Opus 4.7 (thinking)</option>
-          <option value="claude-sonnet-5-6">Claude Sonnet 5.6 (adaptive thinking, 1M ctx, newest)</option>
+          <option value="claude-sonnet-5-6" className={ADVICE_CLASS.discouraged}>{`Claude Sonnet 5.6 (adaptive thinking, 1M ctx) ${t(CLAUDE_ADVICE_KEY.discouraged)}`}</option>
           <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (adaptive thinking, 1M ctx, legacy)</option>
-          <option value="claude-sonnet-5">Claude Sonnet 5 (adaptive thinking, 1M ctx)</option>
+          <option value="claude-sonnet-5">{`Claude Sonnet 5 (adaptive thinking, 1M ctx) ${t(CLAUDE_ADVICE_KEY.recommended)}`}</option>
           <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (thinking)</option>
           <option value="claude-haiku-5-5">Claude Haiku 5.5 (adaptive thinking, 1M ctx, cheapest)</option>
           <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5</option>
         </ModelPriceSelect>
+        {/*
+          The footnote for the ＊ on the discouraged rows. It goes UNDER the
+          select on purpose: a native <option> is drawn by the OS as one plain
+          line, so nothing that needs two lines can live inside the list (see
+          ModelPriceSelect's header). The mark in the row is the short half;
+          this is the half that says what it means.
+        */}
+        <p className="mt-1.5 text-[11px] leading-snug text-amber-600 dark:text-amber-400">
+          {t('model.claude.discouragedNote')}
+        </p>
       </div>
       {!hideBilling && (
       <div className="mb-4">
