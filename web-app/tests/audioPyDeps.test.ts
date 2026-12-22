@@ -210,14 +210,29 @@ test('pip installs into the interpreter the launcher will start', () => {
   // its own docstring is green on a dead function — the ninth time this week.
   const route = stripComments(fs.readFileSync(
     path.resolve(process.cwd(), 'src', 'app', 'api', 'audio', 'py-setup', 'route.ts'), 'utf8'));
-  assert.match(route, /featurePaths\(\)\.voiceChanger/,
-    'the script asked about must come from featurePaths(), not be rebuilt here');
+  // ⚠ Updated 2026-12-22, when the ear became a SECOND target with its own
+  // requirements.txt and its own interpreter. The purpose is unchanged — pip
+  // must reach whatever the launcher will start — but there are two of them
+  // now, so "the script" became "each target's script".
+  assert.match(route, /featurePaths\(\)/,
+    'the scripts asked about must come from featurePaths(), not be rebuilt here');
+  for (const key of ['voiceChanger', 'earEngine']) {
+    assert.ok(route.includes(`fp.${key}`) || route.includes(`featurePaths().${key}`),
+      `the dependency check no longer covers ${key}`);
+  }
   assert.match(route, /resolvePythonInterpreter\(\s*p\.script/,
     'the interpreter must be resolved from that same script path');
+  // Twice: once where the status is read and once where pip is run. Both walk
+  // the target list, so both must resolve from the target's own script — one
+  // resolution shared between them is the 2026-12-20 defect (button succeeds,
+  // engine dies on import, they were never the same Python).
+  assert.equal(
+    [...route.matchAll(/resolvePythonInterpreter\(\s*\n?\s*p\.script/g)].length, 2,
+    'the status path and the install path no longer each resolve per target');
   // pip must be invoked on the resolved interpreter, never on a bare `python`.
   assert.ok(!/spawn\(\s*['"]python/.test(route) && !/run\(\s*['"]python['"]/.test(route),
     'pip must run as `<resolved>/python.exe -m pip`, never a bare `python` from PATH');
-  assert.match(route, /resolved\.cmd,\s*\[['"]-m['"],\s*['"]pip['"]/,
+  assert.match(route, /\bcmd,\s*\n?\s*\[['"]-m['"],\s*['"]pip['"]/,
     'pip must be run through the resolved interpreter');
   // And success is decided by asking again, not by pip's exit code.
   assert.match(route, /const after = await status\(\)/,
@@ -249,4 +264,36 @@ test('the Voicevox "not found" message no longer sends the reader to a cache fil
   const body = lines.slice(idx, idx + 4).join('\n');
   assert.ok(!/speakers\.json/.test(body.replace(/^\s*\/\/.*$/gm, '')),
     'the user-facing string must not name the cache file as the source');
+});
+
+// ── 2026-12-22: the ear is a second target, not the same one ─────────────────
+
+test('the dependency check asks BOTH audio folders, with each folder\'s own script', () => {
+  // ⚠ The false green this would otherwise print. tools/ears has its own
+  // requirements.txt and resolves its own interpreter — on 180W the sinks and
+  // the ear ran from different Pythons — and PyAudioWPatch is the first package
+  // only the ear needs. Asking the voice changer alone would answer "✓ 準備済み"
+  // about a feature that cannot start.
+  const src = fs.readFileSync(
+    path.join(process.cwd(), 'src', 'app', 'api', 'audio', 'py-setup', 'route.ts'), 'utf8');
+
+  // Structural, not spelling: both engine paths must reach the target list, and
+  // the resolution must be per-target.
+  const list = src.match(/function targets\(\)[\s\S]*?\n}/);
+  assert.ok(list, 'targets() has been renamed or removed');
+  assert.ok(/voiceChanger/.test(list![0]) && /earEngine/.test(list![0]),
+    'targets() no longer covers both the sinks and the ear');
+
+  // pip must be run once per target, against that target's own interpreter —
+  // a single resolution shared by both is the 2026-12-20 defect (the button
+  // succeeds, the engine dies on import, they were never the same Python).
+  assert.ok(/for \(const \{ p, r \} of resolvedAll\)/.test(src),
+    'the install no longer walks the targets one at a time');
+  // Which interpreter each target gets is pinned by the test above; this one
+  // only holds that the loop exists at all.
+
+  // And the merge has to be pessimistic: one half unmeasured cannot read as
+  // "nothing missing".
+  assert.ok(/unmeasured[\s\S]{0,120}\?\s*null/.test(src),
+    'an unmeasured half no longer wins over "nothing missing"');
 });
