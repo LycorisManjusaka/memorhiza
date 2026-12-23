@@ -1930,7 +1930,7 @@ async function streamClaudeViaAgentSDK(args: {
             nexusMcpServers = { nexus: nexusServer };
           }
 
-          // External MCP servers (GitLab, Qt Creator, …), handed to the SDK as
+          // External MCP servers (stdio; reach is measured in mcpExternal.ts), handed to the SDK as
           // stdio configs. Added OUTSIDE the derived gate above on purpose: the
           // gate asks "did we build any HOUSE tools", and a being who unticked
           // every house tool should not thereby lose GitLab. Hanging one tool
@@ -3703,7 +3703,7 @@ async function streamViaAnthropicCompat(args: {
     return { role: m.role === 'user' ? 'user' : 'assistant', content: contentArr };
   }));
 
-  // ── External MCP servers (GitLab, Qt Creator, …) ─────────────────────────
+  // ── External MCP servers (stdio; reach is measured in mcpExternal.ts) ─────────────────────────
   //
   // Opened ONCE here, above every route, because the point of this feature is
   // that it is not one route's privilege. The Agent SDK would have given the
@@ -5941,7 +5941,7 @@ export async function POST(req: Request) {
 
     let aiResponseText = '';
 
-    // ── External MCP servers (GitLab, Qt Creator, …) ───────────────────────
+    // ── External MCP servers (stdio; reach is measured in mcpExternal.ts) ───────────────────────
     //
     // Opened ONCE here, above every route in this function, because the point
     // of this feature is that it is not one route's privilege. The Agent SDK

@@ -3,7 +3,7 @@
  *
  * WHY THIS FILE EXISTS (2026-12-23): Memorhiza can already BE an MCP server to
  * the OAuth route (`mcpServers` on the Agent SDK options). What it could not do
- * is be a CLIENT — open someone else's MCP server (GitLab, Qt Creator) and hand
+ * is be a CLIENT — open someone else's MCP server and hand
  * its tools to the being. The Agent SDK accepts an external stdio server with
  * no new protocol code at all, which means the cheap version of this feature
  * works on the OAuth route and NOWHERE ELSE.
@@ -24,6 +24,18 @@
  * touches a process. That lives in mcpExternalClients.ts, which cannot be
  * tested from here. The split is so that the part a test can reach is the part
  * where the mistakes live.
+ *
+ * ⚠ REACH, measured 2026-12-23: stdio ONLY. The two servers this file's own
+ * comments used to name as examples — GitLab's (`/api/v4/mcp`) and Qt Creator
+ * 19's — are both HTTP, so NEITHER of them reaches today. Writing an example
+ * that the code cannot open is the house's "rotten signpost": the next reader
+ * sees a name and concludes it connects. Either register them through a
+ * stdio↔HTTP bridge (`npx -y mcp-remote <url>`, which GitLab's own docs name),
+ * or add the transport: @modelcontextprotocol/sdk ships
+ * `client/streamableHttp.js` and `client/sse.js` next to `client/stdio.js`.
+ * The expensive part of that is not the transport, it is that a row would then
+ * have TWO shapes (command+args, or url) that the panel and the check must both
+ * understand.
  */
 
 /**

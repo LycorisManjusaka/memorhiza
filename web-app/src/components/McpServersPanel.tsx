@@ -5,7 +5,7 @@ import { Plus, Trash2, Loader2, AlertTriangle, Check, Plug } from 'lucide-react'
 import { useT } from '@/lib/i18n';
 
 /**
- * External MCP servers — GitLab, Qt Creator, anything that speaks MCP.
+ * External MCP servers — anything that speaks MCP over stdio.
  *
  * WHY IT LOOKS LIKE THIS: the one thing a person cannot learn by reading their
  * own config is whether the command line works. A path that exists is not a

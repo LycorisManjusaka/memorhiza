@@ -335,3 +335,39 @@ test('the grant survives the trip to the wire', () => {
   assert.ok(/externalMcpEnabled:\s*boolean;/.test(body), 'not declared on the input type');
   assert.ok(/externalMcpEnabled:\s*input\.externalMcpEnabled,/.test(body), 'not copied onto the wire body');
 });
+
+// ── Granularity: what a row buys ────────────────────────────────────────────
+// トカゲくん asked the question these two pin (2026-12-23): "does Memorhiza
+// pick a server's tools up just because it is running, or does every tool have
+// to be added by hand?" Neither. One row per SERVER; the server names its own
+// tools. Both halves are now claimed in the settings panel's own text, so both
+// halves need an instrument — a promise printed on screen with nothing holding
+// it is the house's rotten signpost.
+
+test('a server names its own tools; there is no per-tool allow-list to pass', () => {
+  // The claim in settings.mcp.intro: "そのサーバーが持っている道具は全部まとめて
+  // 届きます——道具ごとの設定はありません". If someone later adds a filter (a
+  // selected[] on the config, an approval step), this is what should go red,
+  // because the sentence on screen would have become false.
+  const tools = Array.from({ length: 10 }, (_, i) => ({
+    name: `tool_${i}`,
+    description: `t${i}`,
+    inputSchema: { type: 'object', properties: { a: { type: 'string' } } },
+  }));
+  const index = buildExternalToolIndex([{ id: 'srv', tools }]);
+  assert.equal(index.size, 10, 'a tool the server offered did not reach the wire');
+  for (let i = 0; i < 10; i++) {
+    assert.ok(index.has(`mcp__srv__tool_${i}`), `tool_${i} missing`);
+  }
+});
+
+test('nothing is discovered: no row means no tools, however many servers run', () => {
+  // The other half of the same sentence: "コマンドは Memorhiza が自分で起動する
+  // ので、先に起動しておく必要もありません" — the corollary being that a server
+  // already running on this machine is NOT found. The only input is the config
+  // list, so an empty list can only produce an empty index.
+  assert.equal(buildExternalToolIndex([]).size, 0);
+  assert.equal(enabledServers([]).length, 0);
+  // And a row switched off is the same as no row, not "found anyway".
+  assert.equal(enabledServers([{ id: 'srv', command: 'x', enabled: false }]).length, 0);
+});
