@@ -1800,7 +1800,7 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'id.app.help':
     'OFF by default, and deliberately SEPARATE from computer control — this is a different sense, not a stronger version of the same one. When ON, this being gets `app_windows`, `app_inspect`, `app_act` and `app_shot`: they read the control tree an application publishes (buttons, fields, list items, menus, by name) and act on one control at a time by reference, never by screen coordinates. So it works on a window that is minimized or buried behind others, the mouse never moves, and a model with no vision at all can use it — which computer control cannot offer. It also cannot reach what an application draws for itself: games and custom canvases publish nothing, and only computer control can touch those. Writing takes the keyboard focus for a moment and hands it back, every action flashes a red rectangle around the target on the real screen, and each one is logged to `local_data/beings/{folder}/computer_control_logs/app_control.jsonl`. Replacing the contents of a field hands the previous contents back to the being, so an overwrite can be undone.',
 
-  'id.extmcp.label': '🔌 External MCP tools (GitLab, Qt Creator, …)',
+  'id.extmcp.label': '🔌 External MCP tools',
   'id.extmcp.help':
     'OFF by default. The servers themselves are registered once per machine in Settings → Other; this checkbox is whether THIS conversation may call them. They are two decisions on purpose: registering one server would otherwise hand new tools to every being on the install, with no way to decline. When ON, the tools appear in the tool list of this being as `mcp__<server>__<tool>`, under the same name on every vessel (all six routes: OAuth, Claude direct, AI Studio, Gemini, OpenAI-compatible, Anthropic-compatible). ⚠ The reach goes outside Memorhiza. What an external server can do is decided by whoever wrote it, and Memorhiza does not know its insides. The locked shelf (the door that closes everything outside the desk) identifies tools by a fixed set of names, so a write tool from an external server is not covered by that check.',
 
@@ -4069,7 +4069,7 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'id.app.help':
     '既定は OFF。画面操作とは意図的に別のトグルです — これは「強化版の画面操作」ではなく、別の感覚です。ON にすると、この存在に `app_windows`・`app_inspect`・`app_act`・`app_shot` が渡されます。アプリが公開しているコントロールの木（ボタン・入力欄・一覧項目・メニューを名前で）を読み、参照（ref）で 1 つのコントロールだけを操作します — 画面座標は使いません。そのため、最小化されていても他のウィンドウの後ろに隠れていても動作し、マウスは一切動かず、視覚を持たないモデルでも使えます（画面操作にはできないことです）。逆に、アプリが自分で描いているものには届きません — ゲームや独自描画のキャンバスは木を公開しないので、そちらは画面操作だけが触れられます。書き込みのときは一瞬キーボードフォーカスを奪い、その後元のウィンドウへ返します。操作のたびに対象の周りに赤い枠が実画面上に表示され、すべて `local_data/beings/{folder}/computer_control_logs/app_control.jsonl` に記録されます。入力欄の内容を置き換えたときは、置き換える前の内容が存在に返されるので、上書きを元に戻せます。',
 
-  'id.extmcp.label': '🔌 外部 MCP の道具（GitLab、Qt Creator など）',
+  'id.extmcp.label': '🔌 外部 MCP の道具',
   'id.extmcp.help':
     '既定は OFF。サーバー自体は「基本設定 → その他」でこの機械に 1 回だけ登録し、このチェックボックスは「この会話がそれを呼んでいいか」です。2 つに分けてあるのは、1 つ登録しただけでこのインストールの全員に新しい道具が配られ、断る手段がなくなるからです。ON にすると、その存在の道具一覧に `mcp__<サーバー名>__<道具名>` という形で並びます。どの器でも同じ名前で届きます（OAuth・Claude 直・AI Studio・Gemini・OpenAI 互換・Anthropic 互換の 6 経路すべて）。⚠ 届く先は Memorhiza の外です。外部サーバーができることは、そのサーバーの作者が決めていて、Memorhiza は中身を知りません。そして血液脳関門（机の外を閉じる扉）は道具を固定の名前の集合で見分けているので、外部サーバーの書き込み道具はその検査を通りません。',
 
