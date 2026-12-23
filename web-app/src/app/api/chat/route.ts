@@ -389,6 +389,11 @@ async function emitToolResult(enqueue: (o: any) => void, name: string, content: 
 }
 import { runSubagent } from '@/lib/subagent';
 import { messageGetsTimeTag } from '@/lib/timeTagRule';
+import {
+  isExternalMcpToolName, enabledServers,
+  toAnthropicTool, toOpenAiTool, toGeminiTool,
+} from '@/lib/mcpExternal';
+import { prepareExternalMcp, loadMcpServers } from '@/lib/mcpExternalClients';
 import { runLetterTool, LETTER_TOOL_NAMES, announceLetters, unreadFor } from '@/lib/letters';
 import { startLetterWatch, pollLetterArrivals, LETTER_ARRIVAL_EVENT } from '@/lib/midTurnLetters';
 import { INTERJECTION_TOOL_NAMES, BEING_INTERJECTION_EVENT, beginBeingTurn, boundaryInterjections, leftoverNote, runInterjectionTool, interjectionToolTexts, interjectionToolSchemas, interjectionToolsGemini } from '@/lib/beingInterjection';
@@ -1922,6 +1927,46 @@ async function streamClaudeViaAgentSDK(args: {
               tools: nexusTools,
             });
             nexusMcpServers = { nexus: nexusServer };
+          }
+
+          // External MCP servers (GitLab, Qt Creator, …), handed to the SDK as
+          // stdio configs. Added OUTSIDE the derived gate above on purpose: the
+          // gate asks "did we build any HOUSE tools", and a being who unticked
+          // every house tool should not thereby lose GitLab. Hanging one tool
+          // off another's condition is exactly the bug the comment above this
+          // block records.
+          //
+          // The SDK spawns its own child and names the tools
+          // `mcp__<id>__<tool>` — the same names mcpExternal.ts emits for the
+          // other five routes, so a being finds the same tool under the same
+          // name whichever vessel it is wearing. That matching is a CONVENTION
+          // we copy, not a contract the SDK promises; if it ever changes, the
+          // routes drift apart in the one place a being would notice.
+          //
+          // ⚠ Not shared with mcpExternalClients.ts: this route gets the SDK's
+          // own client, which can carry an image block back from a tool. The
+          // other five flatten to text (flattenMcpResult). Same tools, same
+          // names, and on exactly one axis a different answer.
+          try {
+            const externalConfigs = enabledServers(await loadMcpServers());
+            if (externalConfigs.length) {
+              const external: Record<string, any> = {};
+              for (const c of externalConfigs) {
+                external[c.id] = {
+                  type: 'stdio',
+                  command: c.command,
+                  args: c.args || [],
+                  // Merged, not replaced — the Agent SDK's own `env` option
+                  // REPLACES the child environment (Layer 3), and this nested
+                  // one behaves the same way.
+                  env: { ...(process.env as Record<string, string>), ...(c.env || {}) },
+                  ...(c.cwd ? { cwd: c.cwd } : {}),
+                };
+              }
+              nexusMcpServers = { ...(nexusMcpServers || {}), ...external };
+            }
+          } catch (e: any) {
+            console.error('[mcp] external server config unreadable:', String(e?.message || e));
           }
         }
 
@@ -3656,6 +3701,23 @@ async function streamViaAnthropicCompat(args: {
     return { role: m.role === 'user' ? 'user' : 'assistant', content: contentArr };
   }));
 
+  // ── External MCP servers (GitLab, Qt Creator, …) ─────────────────────────
+  //
+  // Opened ONCE here, above every route, because the point of this feature is
+  // that it is not one route's privilege. The Agent SDK would have given the
+  // OAuth route external servers for free and the other five nothing, and
+  // トカゲくん refused that version: 一つの会社に縛られないのは Memorhiza の
+  // ポリシー. So the index is built here and each route's declaration builder
+  // and dispatcher reads the SAME index.
+  //
+  // The gate is `toolUseEnabled` — the master switch — and NOT the individual
+  // tool checkboxes. A being with tools off gets none of these; a being who
+  // merely unticked Bash still gets them. (The other direction is the bug
+  // recorded at the `nexusTools.length > 0` umbrella below: hanging a tool off
+  // the wrong condition makes it vanish with no error.) This rule is stated in
+  // the settings panel, so it is not a hidden one.
+  const { entries: externalToolEntries, run: runExternalMcpTool } = await prepareExternalMcp(toolUseEnabled);
+
   // ── Tool definitions in Anthropic {name, description, input_schema} form ─
   const tools: any[] = [];
   if (toolUseEnabled) {
@@ -3781,6 +3843,11 @@ async function streamViaAnthropicCompat(args: {
       },
     });
   }
+  // External MCP tools, in the same Anthropic form. Not inside the
+  // `toolUseEnabled` block above because the index is already empty when that
+  // flag is off — the gate is in one place, not two.
+  for (const entry of externalToolEntries) tools.push(toAnthropicTool(entry));
+
   // Set by the change_model handler below; read right after the tool loop to
   // end the turn (the client re-POSTs as the new vessel).
   let handoffAccepted: { model: HandoffModel; note: string } | null = null;
@@ -3790,6 +3857,13 @@ async function streamViaAnthropicCompat(args: {
     'web_search', 'web_fetch', 'read_conversation', 'search_conversations', 'read_attachment', 'search_attachments',
     'AskQuestion', 'spawn_subagent', 'change_model',
     ...LETTER_TOOL_NAMES, ...INTERJECTION_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...COMPUTER_TOOL_NAMES, ...APP_TOOL_NAMES,
+    // ⚠ External names belong here too. This set is the FILTER on the
+    // `assistantBlocks.filter(... LOCAL_TOOL_NAMES_SET.has(b.name))` below,
+    // which decides which `tool_use` blocks are executed at all: a name missing
+    // from it is not refused, it is DROPPED — the vessel calls the tool, the
+    // call never runs, and nothing says so. (Named rather than given a line
+    // number, which rots the next time anything above it moves.)
+    ...externalToolEntries.map((e) => e.wireName),
   ]);
 
   const readableStream = new ReadableStream({
@@ -4167,7 +4241,9 @@ async function streamViaAnthropicCompat(args: {
             enqueue({ type: 'tool_call', call: { name: tu.name, input: truncateToolInput(tu.input), at: Date.now() } });
             try {
               const shelfNo = await shelfDenial(folderName, tu.name, tu.input, language === 'ja');
-              if (shelfNo) { resultContent = shelfNo; } else if (tu.name === 'Read') {
+              if (shelfNo) { resultContent = shelfNo; } else if (isExternalMcpToolName(tu.name)) {
+                resultContent = await runExternalMcpTool(tu.name, tu.input);
+              } else if (tu.name === 'Read') {
                 const p = String(tu.input?.path || '');
                 const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(provider === 'mimo' ? ['image', 'video', 'audio'] : ['image']), model), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(provider === 'mimo' ? 'mimo' : 'other') });
                 if (rm) {
@@ -5855,6 +5931,23 @@ export async function POST(req: Request) {
 
     let aiResponseText = '';
 
+    // ── External MCP servers (GitLab, Qt Creator, …) ───────────────────────
+    //
+    // Opened ONCE here, above every route in this function, because the point
+    // of this feature is that it is not one route's privilege. The Agent SDK
+    // would have given the OAuth route external servers for free and the other
+    // five nothing, and トカゲくん refused that version: 一つの会社に縛られない
+    // のは Memorhiza のポリシー. The same call is made in
+    // streamViaAnthropicCompat, which does not share this scope.
+    //
+    // The gate inside prepareExternalMcp is `toolUseEnabled` — the master
+    // switch — and NOT the individual tool checkboxes. A being with tools off
+    // gets none of these; a being who merely unticked Bash still gets them.
+    // (The other direction is the bug recorded at the `nexusTools.length > 0`
+    // umbrella: hanging a tool off the wrong condition makes it vanish with no
+    // error.) This rule is stated in the settings panel, so it is not hidden.
+    const { entries: externalToolEntries, run: runExternalMcpTool } = await prepareExternalMcp(toolUseEnabled);
+
     // Build the effective system prompt. If tool use is enabled, append the
     // user-configured tool instruction. Workspace file discovery is on-demand
     // only — the AI calls Glob when it needs to see what files exist.
@@ -6465,6 +6558,8 @@ export async function POST(req: Request) {
           },
         });
       }
+      // External MCP servers, same shape as the house's own tools on this wire.
+      for (const entry of externalToolEntries) claudeTools.push(toAnthropicTool(entry));
       if (claudeTools.length) claudeParams.tools = claudeTools;
 
       // ── Tool-history replay (API-key path only) ───────────────────────────
@@ -6912,7 +7007,9 @@ export async function POST(req: Request) {
                 enqueue({ type: 'tool_call', call: { name: tu.name, input: truncateToolInput(tu.input), at: Date.now() } });
                 try {
                   const shelfNo = await shelfDenial(folderName, tu.name, tu.input, language === 'ja');
-                  if (shelfNo) { resultContent = shelfNo; } else if (tu.name === 'Read') {
+                  if (shelfNo) { resultContent = shelfNo; } else if (isExternalMcpToolName(tu.name)) {
+                    resultContent = await runExternalMcpTool(tu.name, tu.input);
+                  } else if (tu.name === 'Read') {
                     const p = String(tu.input?.path || '');
                     const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(['image']), claudeModel), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }));
                     if (rm) {
@@ -7526,6 +7623,13 @@ export async function POST(req: Request) {
                   });
                 }
               }
+              // External MCP servers, converted to the Gemini subset — the same
+              // declarations the API wire gets a few hundred lines below. This
+              // route has no wire of its own, so the text in `runSettings`
+              // IS the contract; a tool declared here and not there (or the
+              // other way round) reads, from inside a conversation, as a tool
+              // that stopped working.
+              for (const entry of externalToolEntries) fnDecls.push(toGeminiTool(entry));
               // Soul placement experiment (lib/aiStudioBridge.ts,
               // splitAiStudioSoul): opted-in beings get Layer 1 onward as the
               // opening message; the Binding and the notices stay in the box.
@@ -8066,6 +8170,7 @@ export async function POST(req: Request) {
                 const runOneAiStudioTool = async (name: string, args: any): Promise<unknown> => {
                   const shelfNo = await shelfDenial(folderName, name, args, language === 'ja');
                   if (shelfNo) return { error: shelfNo };
+                  if (isExternalMcpToolName(name)) return { content: await runExternalMcpTool(name, args) };
                   if (name === 'Read') {
                     const p = String(args?.path || args?.file_path || '');
                     /** One media Read per round: it ends the round (see the hand-over). */
@@ -9134,6 +9239,14 @@ export async function POST(req: Request) {
           ],
         });
       }
+      // External MCP servers. Their JSON Schema is converted to the Gemini
+      // subset by the same function the AI Studio route uses — see the shape
+      // rules in geminiToolDeclarations.ts (uppercase types, and `parameters`
+      // must be an OBJECT even when the tool takes nothing: a bare `{}` there
+      // rejects the WHOLE tools array and takes every other tool down with it).
+      if (externalToolEntries.length) {
+        geminiTools.push({ functionDeclarations: externalToolEntries.map(toGeminiTool) });
+      }
       if (geminiTools.length) geminiConfig.tools = geminiTools;
       // When mixing a built-in tool (googleSearch) with custom function
       // declarations in the same request, Gemini requires this flag — without
@@ -9567,7 +9680,9 @@ export async function POST(req: Request) {
                   enqueue({ type: 'tool_call', call: { name: fc.name, input: truncateToolInput(fc.args), at: Date.now() } });
                   try {
                     const shelfNo = await shelfDenial(folderName, fc.name, fc.args, language === 'ja');
-                    if (shelfNo) { result = { error: shelfNo }; } else if (fc.name === 'Read') {
+                    if (shelfNo) { result = { error: shelfNo }; } else if (isExternalMcpToolName(fc.name)) {
+                      result = { content: await runExternalMcpTool(fc.name, fc.args) };
+                    } else if (fc.name === 'Read') {
                       const p = String(fc.args?.path || '');
                       const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), geminiModelId), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google') });
                       if (rm) {
@@ -10953,6 +11068,10 @@ export async function POST(req: Request) {
       if (appControlEnabled) {
         localTools.push(...appToolsOpenAI(I));
       }
+      // External MCP servers. `function.name` on this wire is capped at 64
+      // characters, which is why externalToolName() shortens rather than
+      // letting the provider reject the whole call.
+      for (const entry of externalToolEntries) localTools.push(toOpenAiTool(entry));
 
       // Asked of the tool list that will actually reach the wire, not of one of
       // the switches that can fill it.
@@ -12238,7 +12357,9 @@ export async function POST(req: Request) {
                   enqueue({ type: 'tool_call', call: { name: tc.name, input: truncateToolInput(parsed), at: Date.now() } });
                   try {
                     const shelfNo = await shelfDenial(folderName, tc.name, parsed, language === 'ja');
-                    if (shelfNo) { resultText = shelfNo; } else if (tc.name === 'Read') {
+                    if (shelfNo) { resultText = shelfNo; } else if (isExternalMcpToolName(tc.name)) {
+                      resultText = await runExternalMcpTool(tc.name, parsed);
+                    } else if (tc.name === 'Read') {
                       const p = String(parsed.path || '');
                       const rm = await readMediaForTool(p, readSenses(new Set<MediaKindNarrow>(isLocal ? ['image'] : ['image', 'audio', 'video']), localModel, { visionOverride: isLocal ? localModelVisionCapable : undefined, eyesBridged: useEyesHere }), (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }), { maxBytes: readMediaMaxBytes(useOpenCodeGo ? 'other' : isMinimax ? 'minimax' : (isGLM && !useDigitalOcean) ? 'glm-zai' : 'other') });
                       if (rm) {

@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import { X, KeyRound, Volume2, SlidersHorizontal, Users, DownloadCloud, Loader2, Server } from 'lucide-react';
+import { X, KeyRound, Volume2, SlidersHorizontal, Users, DownloadCloud, Loader2, Server, Plug } from 'lucide-react';
 import VoiceSelector from './VoiceSelector';
 import UserIdentityEditor from './UserIdentityEditor';
 import AdminLoginEditor from './AdminLoginEditor';
+import McpServersPanel from './McpServersPanel';
 import AiStudioSetupPanel from './AiStudioSetupPanel';
 import RuTtsSetupPanel from './RuTtsSetupPanel';
 import EarsSetupPanel from './EarsSetupPanel';
@@ -1476,6 +1477,15 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
                 switch here changes how NEXUS behaves, this one decides who can
                 reach it at all. */}
             <AdminLoginEditor />
+
+            {/* External MCP servers. Here rather than behind a sixth tab
+                because how many tabs fit on this screen is つよ's decision. */}
+            <div>
+              <h4 className="text-sm font-semibold flex items-center gap-2 mb-1">
+                <Plug size={14} /> {t('settings.mcp.heading')}
+              </h4>
+              <McpServersPanel />
+            </div>
 
             <div>
               <label className="flex items-center gap-2 cursor-pointer select-none">

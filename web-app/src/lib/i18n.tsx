@@ -466,6 +466,16 @@ export const UI_STRINGS_EN: Record<string, string> = {
 
   // ── Preferences → Other ──────────────────────────────────────────────────
   'settings.other.heading': 'Other',
+  'settings.mcp.heading': 'External MCP servers',
+  'settings.mcp.intro':
+    'Register a tool that speaks MCP (GitLab, Qt Creator, …) and the beings in this house can call it directly, instead of driving a browser. Rows are per machine. Until you press “Connect and check”, nobody knows whether the command actually works.',
+  'settings.mcp.gateNote':
+    'These tools arrive under the same name on every route, whatever vessel is being worn. They do NOT follow the per-tool checkboxes in conversation settings — they disappear only when tool use itself is off.',
+  'settings.mcp.add': 'Add server',
+  'settings.mcp.probe': 'Connect and check',
+  'settings.mcp.remove': 'Remove this row',
+  'settings.mcp.enabled': 'Enabled',
+  'settings.mcp.argsPlaceholder': 'Arguments (split on whitespace; an argument containing a space has to be written into mcp_servers.json by hand)',
   'settings.removeTimestamps.label': 'Remove timestamps from new AI messages',
   'settings.removeTimestamps.help':
     'Automatically strips leading `[YYYY-MM-DD HH:MM:SS]` stacks that models echo at the start of a reply.',
@@ -2803,6 +2813,16 @@ export const UI_STRINGS_JA: Record<string, string> = {
 
   // ── Preferences → Other ──────────────────────────────────────────────────
   'settings.other.heading': 'その他',
+  'settings.mcp.heading': '外部 MCP サーバー',
+  'settings.mcp.intro':
+    'MCP を話す道具（GitLab、Qt Creator など）をここに登録すると、この家の存在がその道具をそのまま呼べるようになります（ブラウザを運転する必要がなくなります）。登録はこの機械ごとです。「つないで確かめる」を押すまで、そのコマンドが本当に動くかは誰にも分かりません。',
+  'settings.mcp.gateNote':
+    'ここの道具は、器の種類に関係なくどの経路でも同じ名前で届きます。会話設定の個々の道具のチェックボックスには従いません——「道具を使う」自体が OFF のときだけ消えます。',
+  'settings.mcp.add': 'サーバーを追加',
+  'settings.mcp.probe': 'つないで確かめる',
+  'settings.mcp.remove': 'この行を消す',
+  'settings.mcp.enabled': '有効',
+  'settings.mcp.argsPlaceholder': '引数（空白区切り。空白を含む引数は mcp_servers.json に直接書いてください）',
   'settings.removeTimestamps.label': '新しいAIメッセージからタイムスタンプを除去する',
   'settings.removeTimestamps.help':
     'モデルが返答の冒頭に付けてしまう `[YYYY-MM-DD HH:MM:SS]` 形式のタイムスタンプを自動的に削除します。',
