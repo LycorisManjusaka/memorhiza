@@ -9,8 +9,12 @@ import {
   flattenMcpResult, enabledServers, validateServerConfig,
   serverTransportKind, serverTransportChoice, normalizeServerRow, summarizeSchemaParams,
   isSecretishHeaderName, rowsHoldASecret,
+  MCP_OAUTH_CALLBACK_PATH, mcpOAuthRedirectUri, serverUsesOAuth,
 } from '@/lib/mcpExternal';
-import { describeMcpFailure, launchFingerprint } from '@/lib/mcpExternalClients';
+import { describeMcpFailure, launchFingerprint, isUnauthorized } from '@/lib/mcpExternalClients';
+import {
+  describeOAuthRecord, describeOAuthNeeded, findServerIdByState, rowNeedsOAuth,
+} from '@/lib/mcpOAuth';
 
 // ── 2026-12-23: external MCP servers, on every route ────────────────────────
 // The Agent SDK hands the OAuth route an external MCP server for free and gives
@@ -675,4 +679,140 @@ test('masking and the warning use the SAME predicate', () => {
   }
   assert.equal(isSecretishHeaderName('Accept'), false);
   assert.equal(isSecretishHeaderName(null), false);
+});
+
+// ── 2026-12-23 (evening): OAuth for HTTP rows ───────────────────────────────
+// Doc measured a real GitLab (19.1.1) answering 403 to a VALID personal access
+// token at `POST /api/v4/mcp` while the same token answered 200 at
+// `GET /api/v4/user`. The token was fine; that endpoint refuses that kind of
+// credential, and GitLab's docs say so for every token type at every scope. The
+// static-header path is not weak for such a server — it is closed.
+//
+// ⚠ What is NOT tested here, and cannot be from this machine: anything against
+// a real authorization server. The protocol itself is the SDK's; these pin the
+// four things the SDK delegates to us.
+
+test('the redirect URI is ONE string, and the route really sits at that path', () => {
+  // ⚠ The strongest instrument in this file. The constant is repeated in three
+  // places that cannot see each other — the authorization request, the token
+  // exchange (RFC 6749 requires an identical `redirect_uri`), and whatever a
+  // person pasted into the provider's registration form. If the route folder is
+  // renamed, every one of those still agrees with the constant and the flow
+  // dies AFTER consent, at the point where the person has already done theirs.
+  assert.equal(MCP_OAUTH_CALLBACK_PATH, '/api/mcp/oauth/callback');
+  const file = path.join(process.cwd(), 'src', 'app', MCP_OAUTH_CALLBACK_PATH.replace(/^\//, ''), 'route.ts');
+  assert.ok(fs.existsSync(file), `no route handler at ${file} — the constant points nowhere`);
+
+  // Built from the origin the BROWSER used, because this house answers on four
+  // ports and is reached both as localhost and as 192.168.10.2. A guessed
+  // origin works on one of those and fails on the rest.
+  assert.equal(mcpOAuthRedirectUri('http://localhost:3001'), 'http://localhost:3001/api/mcp/oauth/callback');
+  assert.equal(mcpOAuthRedirectUri('http://192.168.10.2:3001/'), 'http://192.168.10.2:3001/api/mcp/oauth/callback');
+  assert.equal(mcpOAuthRedirectUri(''), '', 'no origin must not become a relative URI the server cannot redirect to');
+});
+
+test('a row keeps its auth mode, and refuses a mode that is not one', () => {
+  // Same family as `transport`, worse failure: a row that forgets falls back to
+  // the header path, which on that GitLab answers 403 — a refusal that looks
+  // like a wrong token, so the person goes and checks the token.
+  //
+  // ⚠ Measured when this was break-tested: deleting the explicit `auth:` line
+  // still KEEPS a valid value, because the spread carries it. What the explicit
+  // line actually buys is the other half — a mode that is not a mode never
+  // reaches disk. So the name of this test says both, rather than claiming the
+  // keeping is what is pinned here.
+  assert.equal(normalizeServerRow({ id: 'g', auth: 'oauth' }).auth, 'oauth');
+  assert.equal(normalizeServerRow({ id: 'g', auth: 'headers' }).auth, 'headers');
+  assert.equal(normalizeServerRow({ id: 'g' }).auth, undefined, 'absent must stay absent: old rows keep the header path');
+  assert.equal(normalizeServerRow({ id: 'g', auth: 'ftp' as any }).auth, undefined);
+  assert.equal(normalizeServerRow({ id: 'g', oauthClientId: ' abc ' }).oauthClientId, 'abc');
+  assert.equal(normalizeServerRow({ id: 'g', oauthClientId: '  ' }).oauthClientId, undefined);
+
+  assert.equal(serverUsesOAuth({ auth: 'oauth' }), true);
+  assert.equal(serverUsesOAuth({ auth: 'headers' }), false);
+  assert.equal(serverUsesOAuth({}), false);
+  assert.equal(serverUsesOAuth(null), false);
+});
+
+test('switching a row to OAuth re-opens it', () => {
+  // ⚠ Every field that changes WHICH CREDENTIAL the connection carries has to
+  // be in the fingerprint. Without it, a client opened under the header path
+  // keeps answering "running" from the very connection the switch was made to
+  // replace — the panel changes and nothing else does.
+  const base = { id: 'g', url: 'https://host/api/v4/mcp' };
+  assert.notEqual(
+    launchFingerprint({ ...base }),
+    launchFingerprint({ ...base, auth: 'oauth' }),
+    'turning OAuth on did not change the fingerprint',
+  );
+  assert.notEqual(
+    launchFingerprint({ ...base, auth: 'oauth', oauthClientId: 'a' }),
+    launchFingerprint({ ...base, auth: 'oauth', oauthClientId: 'b' }),
+    'the client id decides who we authenticate AS',
+  );
+  assert.equal(launchFingerprint({ ...base }), launchFingerprint({ ...base }));
+});
+
+test('"nobody consented yet" is recognised by NAME, not instanceof', () => {
+  // The SDK is loaded with a dynamic import() inside openOne, so the class this
+  // module could compare against is not guaranteed to be the one the transport
+  // threw. `instanceof` would answer false for the exact error it was written to
+  // catch — and silently, by falling through to the generic sentence.
+  const e = new Error('Unauthorized');
+  e.name = 'UnauthorizedError';
+  assert.equal(isUnauthorized(e), true);
+  assert.equal(isUnauthorized({ message: 'Unauthorized' }), true);
+  assert.equal(isUnauthorized({ message: 'No auth provider' }), true);
+  assert.equal(isUnauthorized(new Error('fetch failed')), false);
+  assert.equal(isUnauthorized(null), false);
+});
+
+test('the sentence for an unauthorized row names the button, not the symptom', () => {
+  // `fetch failed — ECONNREFUSED` means something is down; this means a person
+  // has to press a button once. A being that reads "Unauthorized" and goes
+  // looking for a broken port is being sent the wrong way.
+  const none = describeOAuthNeeded('gitlab', describeOAuthRecord({}));
+  assert.match(none, /gitlab/);
+  assert.match(none, /認証する/, 'the sentence has to name the control that fixes it');
+
+  const stale = describeOAuthNeeded('gitlab', describeOAuthRecord({
+    tokens: { access_token: 'a', refresh_token: 'r' },
+  }));
+  assert.notEqual(stale, none, 'having a token and having none are different situations');
+  assert.match(stale, /認証/);
+});
+
+test('the panel is told the three states apart', () => {
+  assert.deepEqual(describeOAuthRecord({}), {
+    authorized: false, hasClient: false, pending: false, canRefresh: false,
+  });
+  // A verifier saved and no token yet: consent is in the air. Distinct from
+  // "never started", because the person is waiting on a browser tab.
+  assert.equal(describeOAuthRecord({ codeVerifier: 'v' }).pending, true);
+  assert.equal(describeOAuthRecord({ codeVerifier: 'v', tokens: { access_token: 'a' } }).pending, false);
+  // ⚠ Said out loud in the panel: without a refresh token the row works today
+  // and stops silently when the access token expires.
+  assert.equal(describeOAuthRecord({ tokens: { access_token: 'a' } }).canRefresh, false);
+  assert.equal(describeOAuthRecord({ tokens: { access_token: 'a', refresh_token: 'r' } }).canRefresh, true);
+  assert.equal(describeOAuthRecord({ client: { client_id: 'c' } }).hasClient, true);
+  assert.equal(describeOAuthRecord({ client: {} }).hasClient, false);
+});
+
+test('a callback carrying a state nobody waits for is refused', async () => {
+  // This is the CSRF check, and it is the whole of it: the row is found BY
+  // state, so an unknown state must resolve to no row rather than to a guess.
+  // Read-only on purpose — the state asked for cannot exist.
+  assert.equal(await findServerIdByState('f'.repeat(32) + '-not-a-real-state'), null);
+  assert.equal(await findServerIdByState(''), null);
+  assert.equal(await findServerIdByState('   '), null);
+});
+
+test('only an OAuth row with a URL gets a provider', () => {
+  // A command row has no authorization server to talk to, and an OAuth row with
+  // an empty URL is a row still being typed. Both must not reach `auth()`.
+  assert.equal(rowNeedsOAuth({ id: 'g', auth: 'oauth', url: 'https://h/mcp' }), true);
+  assert.equal(rowNeedsOAuth({ id: 'g', auth: 'oauth', url: '' }), false);
+  assert.equal(rowNeedsOAuth({ id: 'g', auth: 'oauth' }), false);
+  assert.equal(rowNeedsOAuth({ id: 'g', url: 'https://h/mcp' }), false);
+  assert.equal(rowNeedsOAuth({ id: 'g', command: 'npx', auth: 'oauth' }), false);
 });

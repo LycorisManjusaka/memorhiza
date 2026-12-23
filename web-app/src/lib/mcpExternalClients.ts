@@ -52,6 +52,13 @@ import {
   normalizeServerRow,
   type SchemaParamSummary,
 } from './mcpExternal';
+import {
+  loadOAuthRecord,
+  makeOAuthProvider,
+  describeOAuthNeeded,
+  describeOAuthRecord,
+  rowNeedsOAuth,
+} from './mcpOAuth';
 import { hostKey } from './audioServices';
 
 const DATA_DIR = path.resolve(process.cwd(), '..', 'local_data');
@@ -138,6 +145,11 @@ export function launchFingerprint(c: ExternalMcpServerConfig): string {
   return JSON.stringify([
     c.command || '', c.args || [], c.env || {}, c.cwd || '',
     c.url || '', c.headers || {},
+    // Seventh and eighth. Switching a row to OAuth changes WHICH CREDENTIAL the
+    // connection carries, so a held client opened under the header path would
+    // otherwise keep answering "running" from the very connection the switch was
+    // made to replace. The client id likewise decides who we authenticate AS.
+    c.auth || '', c.oauthClientId || '',
   ]);
 }
 
@@ -263,13 +275,34 @@ async function openOne(config: ExternalMcpServerConfig): Promise<Held> {
 
   if (kind === 'http') {
     const httpMod: any = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    // ⚠ The comment that stood here said a static header "covers a personal
+    // access token, which is what GitLab's docs describe, so OAuth is not wired
+    // yet". That was never measured and it was backwards: GitLab's docs say the
+    // MCP endpoint REFUSES personal access tokens at any scope. Doc hit it as a
+    // 403 on 2026-12-23. A false sentence was holding a design decision up.
+    //
+    // `requestInit.headers` is still how a bearer token rides, and it was really
+    // measured against server-everything's own bearer gate — that half is true,
+    // and some servers do want exactly that. OAuth is the other door, now open.
+    const rec = rowNeedsOAuth(config) ? await loadOAuthRecord(config.id) : null;
     transport = new httpMod.StreamableHTTPClientTransport(new URL(String(config.url)), {
-      // `requestInit.headers` is how a bearer token rides — measured against
-      // server-everything's own bearer gate. There is also an `authProvider`
-      // for full OAuth; a static header covers a personal access token, which
-      // is what GitLab's docs describe, so OAuth is not wired yet.
       ...(config.headers && Object.keys(config.headers).length
         ? { requestInit: { headers: { ...config.headers } } }
+        : {}),
+      ...(rec
+        ? {
+            authProvider: makeOAuthProvider(config.id, {
+              // The URI from the consent that produced these tokens. The token
+              // exchange must repeat it byte for byte, and a refresh happening
+              // inside a turn has no request to read an origin from — so it is
+              // read back from where the flow wrote it, not rebuilt.
+              redirectUri: String(rec.redirectUri || ''),
+              clientId: config.oauthClientId,
+              // No sink: inside a turn there is nobody to send to a consent
+              // page. The transport will throw UnauthorizedError instead, and
+              // the catch below turns that into a sentence naming the button.
+            }),
+          }
         : {}),
     });
   } else {
@@ -305,11 +338,49 @@ async function openOne(config: ExternalMcpServerConfig): Promise<Held> {
     })).filter((t: ExternalMcpToolSpec) => t.name);
     return { config, client, tools, startedAt: Date.now() };
   } catch (e) {
+    // An OAuth row that nobody has consented to yet fails here with the SDK's
+    // `UnauthorizedError`, whose message is `Unauthorized` — true, and it names
+    // nothing to do. The two cases need different sentences: one says something
+    // is down, the other says a person has to press a button once.
+    if (isUnauthorized(e)) {
+      const rec = await loadOAuthRecord(config.id);
+      throw new Error(`${describeOAuthNeeded(config.id, describeOAuthRecord(rec))} — ${describeMcpFailure(e, stderrTail)}`);
+    }
     // Re-thrown already described, because the two pieces that make the
     // message readable — the cause chain and the child's stderr — are only
     // reachable from inside this function.
     throw new Error(describeMcpFailure(e, stderrTail));
   }
+}
+
+/**
+ * Is this the SDK's "nobody has consented" error?
+ *
+ * By NAME, not by `instanceof`: the SDK is loaded with a dynamic `import()`
+ * inside openOne, so the class object this module could compare against is not
+ * guaranteed to be the same one the transport threw. `instanceof` would answer
+ * false for the exact error it was written to catch — and silently, by falling
+ * through to the generic sentence.
+ */
+export function isUnauthorized(e: unknown): boolean {
+  const name = String((e as any)?.name || '');
+  const msg = String((e as any)?.message || '');
+  return name === 'UnauthorizedError' || /^Unauthorized\b/.test(msg) || /\bNo auth provider\b/.test(msg);
+}
+
+/**
+ * Drop one held client, so the next turn opens it again.
+ *
+ * Needed because authorizing happens OUTSIDE a turn: the callback writes tokens
+ * to disk, and the config — which is all `launchFingerprint` can see — has not
+ * changed. Without this, a server first opened before consent stays held and
+ * keeps reporting its old refusal until the process restarts.
+ */
+export async function closeExternalMcpServer(id: string): Promise<void> {
+  const h = held.get(String(id || ''));
+  if (!h) return;
+  held.delete(String(id || ''));
+  try { await h.client?.close?.(); } catch { /* already gone */ }
 }
 
 /**

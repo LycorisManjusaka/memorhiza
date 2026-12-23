@@ -40,6 +40,20 @@ type ServerRow = {
   enabled?: boolean;
   /** Which shape the person picked — see mcpExternal.ts. */
   transport?: 'stdio' | 'http';
+  /** How this row authenticates. Absent = the static headers above. */
+  auth?: 'headers' | 'oauth';
+  /** OAuth only: a client registered by hand, when the server offers no DCR. */
+  oauthClientId?: string;
+};
+
+/** What the server knows about one row's authorization. See mcpOAuth.ts. */
+type OAuthRow = {
+  authorized: boolean;
+  hasClient: boolean;
+  pending: boolean;
+  canRefresh: boolean;
+  authorizedAt?: number;
+  redirectUri?: string;
 };
 
 type StatusTool = {
@@ -77,6 +91,9 @@ export default function McpServersPanel() {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [reveal, setReveal] = useState(false);
   const [file, setFile] = useState<string>('');
+  const [oauth, setOauth] = useState<Record<string, OAuthRow>>({});
+  const [oauthFile, setOauthFile] = useState<string>('');
+  const [redirectUri, setRedirectUri] = useState<string>('');
 
   const load = useCallback(async () => {
     try {
@@ -85,6 +102,9 @@ export default function McpServersPanel() {
       setRows(Array.isArray(d?.servers) ? d.servers : []);
       setStatus(Array.isArray(d?.status) ? d.status : []);
       setFile(typeof d?.file === 'string' ? d.file : '');
+      setOauth((d?.oauth && typeof d.oauth === 'object') ? d.oauth : {});
+      setOauthFile(typeof d?.oauthFile === 'string' ? d.oauthFile : '');
+      setRedirectUri(typeof d?.redirectUri === 'string' ? d.redirectUri : '');
     } catch (e: any) {
       setError(String(e?.message || e));
       setRows([]);
@@ -131,6 +151,49 @@ export default function McpServersPanel() {
     }
   }, []);
 
+  /**
+   * Start the flow, then hand the travelling to the person's own browser.
+   *
+   * `window.open` rather than a redirect of this tab: the settings modal has
+   * unsaved state in it, and sending this tab away would throw it out. The new
+   * tab lands on the callback route, which says in words that it is done.
+   */
+  const startOAuth = useCallback(async (id: string) => {
+    setBusy(`oauth:${id}`);
+    setError(null);
+    try {
+      const r = await fetch('/api/mcp-servers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'oauth-start', id }),
+      });
+      const d = await r.json();
+      if (d?.error) { setError(String(d.error)); return; }
+      if (d?.authorizationUrl) window.open(String(d.authorizationUrl), '_blank', 'noopener');
+      await load();
+    } catch (e: any) {
+      setError(String(e?.message || e));
+    } finally {
+      setBusy(null);
+    }
+  }, [load]);
+
+  const forgetOAuth = useCallback(async (id: string) => {
+    setBusy(`oauth:${id}`);
+    try {
+      await fetch('/api/mcp-servers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'oauth-forget', id }),
+      });
+      await load();
+    } catch (e: any) {
+      setError(String(e?.message || e));
+    } finally {
+      setBusy(null);
+    }
+  }, [load]);
+
   if (rows === null) {
     return <div className="text-xs opacity-60 flex items-center gap-2"><Loader2 size={12} className="animate-spin" />…</div>;
   }
@@ -174,6 +237,17 @@ export default function McpServersPanel() {
       {file && rowsHoldASecret(rows) && (
         <div className="text-[11px] leading-relaxed text-[var(--warning,#d97706)]">
           {t('settings.mcp.secretFile')} <span className="font-mono">{file}</span>
+        </div>
+      )}
+      {/* A SECOND file, named separately on purpose. OAuth secrets (a refresh
+          token, and a client secret if the server issues one) are kept apart
+          from the rows so that protecting one file is not mistaken for
+          protecting both — the row file holds shapes, this one holds only
+          credentials. Shown on the same condition as the other: only when
+          something is actually in it. */}
+      {oauthFile && Object.values(oauth).some((o) => o?.authorized || o?.hasClient) && (
+        <div className="text-[11px] leading-relaxed text-[var(--warning,#d97706)]">
+          {t('settings.mcp.auth.secretFile')} <span className="font-mono">{oauthFile}</span>
         </div>
       )}
 
@@ -239,6 +313,89 @@ export default function McpServersPanel() {
               />
             ) : (
               <div className="space-y-1">
+                {/* HOW this row authenticates. A separate question from which
+                    transport it uses, and it has to be asked out loud: Doc hit
+                    a real GitLab answering 403 to a perfectly valid personal
+                    access token, because that endpoint accepts OAuth only. A
+                    panel that offers a header field and nothing else reads as
+                    "a token is what goes here", which for that server is false
+                    — and the refusal looks exactly like a wrong token, so the
+                    person goes and checks the token. */}
+                <div className="flex items-center gap-2">
+                  <select
+                    className="bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs"
+                    value={row.auth === 'oauth' ? 'oauth' : 'headers'}
+                    onChange={(e) => patch(i, { auth: e.target.value === 'oauth' ? 'oauth' : 'headers' })}
+                  >
+                    <option value="headers">{t('settings.mcp.auth.headers')}</option>
+                    <option value="oauth">{t('settings.mcp.auth.oauth')}</option>
+                  </select>
+                  <span className="text-[11px] opacity-60 leading-snug">
+                    {row.auth === 'oauth' ? t('settings.mcp.auth.oauthHint') : t('settings.mcp.auth.headersHint')}
+                  </span>
+                </div>
+
+                {row.auth === 'oauth' ? (
+                  <div className="space-y-1 pt-0.5">
+                    {(() => {
+                      const oa = oauth[row.id];
+                      const label = oa?.authorized
+                        ? t('settings.mcp.auth.stateAuthorized')
+                        : oa?.pending
+                          ? t('settings.mcp.auth.statePending')
+                          : t('settings.mcp.auth.stateNone');
+                      return (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`text-[11px] ${oa?.authorized ? 'text-emerald-500' : 'opacity-70'}`}>{label}</span>
+                          <button
+                            className="text-[11px] px-1.5 py-0.5 rounded border border-[var(--border)] disabled:opacity-40"
+                            disabled={busy === `oauth:${row.id}` || !String(row.url || '').trim() || !row.id}
+                            onClick={() => void startOAuth(row.id)}
+                          >
+                            {busy === `oauth:${row.id}`
+                              ? <Loader2 size={10} className="inline animate-spin" />
+                              : <Plug size={10} className="inline" />}{' '}
+                            {oa?.authorized ? t('settings.mcp.auth.reauthorize') : t('settings.mcp.auth.authorize')}
+                          </button>
+                          {(oa?.authorized || oa?.hasClient || oa?.pending) && (
+                            <button
+                              className="text-[11px] px-1.5 py-0.5 rounded border border-[var(--border)] opacity-70"
+                              onClick={() => void forgetOAuth(row.id)}
+                            >
+                              {t('settings.mcp.auth.forget')}
+                            </button>
+                          )}
+                          {/* Said out loud, because it is the one thing that
+                              cannot survive expiry on its own. A row with no
+                              refresh token works today and stops silently. */}
+                          {oa?.authorized && !oa.canRefresh && (
+                            <span className="text-[11px] text-amber-500">{t('settings.mcp.auth.noRefresh')}</span>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* The redirect URI, spelled out. Without dynamic client
+                        registration a person has to paste this into the
+                        provider's own form, and it has to match BYTE FOR BYTE
+                        at the token exchange — which happens after consent, so
+                        a near miss fails at the point where they have already
+                        done their part. */}
+                    {redirectUri && (
+                      <div className="text-[11px] opacity-60 leading-snug break-all">
+                        {t('settings.mcp.auth.redirectUri')} <span className="font-mono">{redirectUri}</span>
+                      </div>
+                    )}
+
+                    <input
+                      className="w-full bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs font-mono"
+                      value={row.oauthClientId || ''}
+                      placeholder={t('settings.mcp.auth.clientIdPlaceholder')}
+                      onChange={(e) => patch(i, { oauthClientId: e.target.value })}
+                    />
+                  </div>
+                ) : (
+                <div className="space-y-1">
                 {headers.map(([name, value], hi) => {
                   const masked = isSecretishHeaderName(name) && !reveal;
                   return (
@@ -287,6 +444,8 @@ export default function McpServersPanel() {
                 >
                   <Plus size={10} className="inline" /> {t('settings.mcp.addHeader')}
                 </button>
+                </div>
+                )}
               </div>
             )}
 

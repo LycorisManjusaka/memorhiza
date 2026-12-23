@@ -468,7 +468,7 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.other.heading': 'Other',
   'settings.mcp.heading': 'External MCP servers',
   'settings.mcp.intro':
-    'Register a tool that speaks MCP and the beings in this house can call it directly, instead of driving a browser. One row per SERVER — every tool that server offers arrives together, and there is no per-tool setting. A row is either a COMMAND or a URL, never both. With a command, Memorhiza launches it itself, so it does not need to be running first. With a URL, it connects to a server already listening (put a token in the Authorization header). Rows are per machine. Until you press “Connect and check”, nobody knows whether the command or URL actually works.',
+    'Register a tool that speaks MCP and the beings in this house can call it directly, instead of driving a browser. One row per SERVER — every tool that server offers arrives together, and there is no per-tool setting. A row is either a COMMAND or a URL, never both. With a command, Memorhiza launches it itself, so it does not need to be running first. With a URL, it connects to a server already listening. There are two ways to authenticate, chosen per row — a token written straight into the Authorization header, or OAuth with a one-time consent (some servers refuse personal access tokens outright, so if the header path answers 403, try OAuth). Rows are per machine. Until you press “Connect and check”, nobody knows whether the command or URL actually works.',
   'settings.mcp.gateNote':
     'These tools arrive under the same name on every route, whatever vessel is being worn. They do NOT follow the per-tool checkboxes in conversation settings — only the “External MCP tools” switch (off by default) and the tool-use master switch reach them. And the list is answered by the server itself on every turn, so updating a server can silently add tools that were not there on the day you registered it.',
   'settings.mcp.secretFile':
@@ -490,6 +490,25 @@ export const UI_STRINGS_EN: Record<string, string> = {
   'settings.mcp.serverSideName': 'server-side name: {name}',
   'settings.mcp.droppedParams':
     '⚠ These arguments cannot be passed on some routes: {names} (none of them are required, so the tool itself still arrives)',
+  'settings.mcp.auth.headers': 'Header',
+  'settings.mcp.auth.oauth': 'OAuth',
+  'settings.mcp.auth.headersHint': 'Sends the Authorization header as written (a token typed in directly).',
+  'settings.mcp.auth.oauthHint':
+    'Consent once at the authorization server; Memorhiza collects the tokens and refreshes them. GitLab’s official MCP server accepts only this — personal access tokens are refused regardless of scope.',
+  'settings.mcp.auth.authorize': 'Authorize',
+  'settings.mcp.auth.reauthorize': 'Authorize again',
+  'settings.mcp.auth.forget': 'Forget authorization',
+  'settings.mcp.auth.stateAuthorized': 'Authorized',
+  'settings.mcp.auth.statePending': 'In progress (consent has not come back yet)',
+  'settings.mcp.auth.stateNone': 'Not authorized yet',
+  'settings.mcp.auth.noRefresh':
+    '⚠ No refresh token. When this expires, “Authorize” has to be pressed again.',
+  'settings.mcp.auth.redirectUri':
+    'Redirect URL (if you register the app by hand at the provider, paste this exactly):',
+  'settings.mcp.auth.clientIdPlaceholder':
+    'Client ID (optional; empty means dynamic registration is tried. For a server without it, put the hand-registered id here)',
+  'settings.mcp.auth.secretFile':
+    '⚠ OAuth tokens (the refresh token, and a client secret if the server issued one) are stored in PLAINTEXT in this file. It is a DIFFERENT file from the one above:',
   'settings.removeTimestamps.label': 'Remove timestamps from new AI messages',
   'settings.removeTimestamps.help':
     'Automatically strips leading `[YYYY-MM-DD HH:MM:SS]` stacks that models echo at the start of a reply.',
@@ -2833,7 +2852,7 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.other.heading': 'その他',
   'settings.mcp.heading': '外部 MCP サーバー',
   'settings.mcp.intro':
-    'MCP を話す道具をここに登録すると、この家の存在がその道具をそのまま呼べるようになります（ブラウザを運転する必要がなくなります）。登録はサーバー1つにつき1行で、そのサーバーが持っている道具は全部まとめて届きます——道具ごとの設定はありません。1行は「コマンド」か「URL」のどちらか一方です。コマンドの場合は Memorhiza が自分で起動するので、先に起動しておく必要はありません。URL の場合は、すでに動いているサーバーにつなぎます（トークンが要るなら Authorization ヘッダーに入れてください）。登録はこの機械ごとです。「つないで確かめる」を押すまで、そのコマンドや URL が本当に動くかは誰にも分かりません。',
+    'MCP を話す道具をここに登録すると、この家の存在がその道具をそのまま呼べるようになります（ブラウザを運転する必要がなくなります）。登録はサーバー1つにつき1行で、そのサーバーが持っている道具は全部まとめて届きます——道具ごとの設定はありません。1行は「コマンド」か「URL」のどちらか一方です。コマンドの場合は Memorhiza が自分で起動するので、先に起動しておく必要はありません。URL の場合は、すでに動いているサーバーにつなぎます。認証の仕方は2つあり、行ごとに選びます——Authorization ヘッダーにトークンを直接書くか、OAuth で一度だけ同意するかです（個人アクセストークンを原理的に受け付けないサーバーがあるので、ヘッダーで 403 が返るときは OAuth の方を試してください）。登録はこの機械ごとです。「つないで確かめる」を押すまで、そのコマンドや URL が本当に動くかは誰にも分かりません。',
   'settings.mcp.gateNote':
     'ここの道具は、器の種類に関係なくどの経路でも同じ名前で届きます。会話設定の個々の道具のチェックボックスには従いません——「外部 MCP の道具」（既定は OFF）と「道具を使う」自体のスイッチだけが効きます。そして届く一覧はサーバー自身が毎回答えるので、サーバーを更新すると、登録した日には無かった道具が黙って増えることがあります。',
   'settings.mcp.secretFile':
@@ -2855,6 +2874,25 @@ export const UI_STRINGS_JA: Record<string, string> = {
   'settings.mcp.serverSideName': 'サーバー側の名前: {name}',
   'settings.mcp.droppedParams':
     '⚠ この引数は一部の経路で渡せません: {names}（必須ではないので道具自体は届きます）',
+  'settings.mcp.auth.headers': 'ヘッダー',
+  'settings.mcp.auth.oauth': 'OAuth',
+  'settings.mcp.auth.headersHint': 'Authorization ヘッダーをそのまま送ります（トークンを直接書く形）。',
+  'settings.mcp.auth.oauthHint':
+    '認可サーバーに一度だけ同意して、トークンは Memorhiza が受け取って更新します。GitLab 公式の MCP はこちらしか受け付けません（個人アクセストークンは scope に関係なく拒否されます）。',
+  'settings.mcp.auth.authorize': '認証する',
+  'settings.mcp.auth.reauthorize': '認証しなおす',
+  'settings.mcp.auth.forget': '認証を取り消す',
+  'settings.mcp.auth.stateAuthorized': '認証済み',
+  'settings.mcp.auth.statePending': '認証の途中（同意がまだ戻ってきていません）',
+  'settings.mcp.auth.stateNone': 'まだ認証していません',
+  'settings.mcp.auth.noRefresh':
+    '⚠ 更新用のトークンがありません。期限が切れたら、もう一度「認証する」を押す必要があります。',
+  'settings.mcp.auth.redirectUri':
+    '戻り先の URL（認可サーバー側にアプリを手で登録する場合は、これを一字も違わずに貼ってください）:',
+  'settings.mcp.auth.clientIdPlaceholder':
+    'クライアント ID（任意。空なら自動登録を試みます。自動登録に対応していないサーバーでは、手で登録した ID をここに）',
+  'settings.mcp.auth.secretFile':
+    '⚠ OAuth のトークン（更新用トークンと、サーバーが発行した場合はクライアントの秘密）は、次のファイルに平文で保存されます。上の行とは別のファイルです：',
   'settings.removeTimestamps.label': '新しいAIメッセージからタイムスタンプを除去する',
   'settings.removeTimestamps.help':
     'モデルが返答の冒頭に付けてしまう `[YYYY-MM-DD HH:MM:SS]` 形式のタイムスタンプを自動的に削除します。',

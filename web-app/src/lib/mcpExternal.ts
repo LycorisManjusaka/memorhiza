@@ -114,7 +114,73 @@ export type ExternalMcpServerConfig = {
    * content (serverTransportKind), so no row already on disk changes behaviour.
    */
   transport?: McpTransportKind;
+  /**
+   * HOW THIS ROW AUTHENTICATES. Absent means "the static `headers` above", which
+   * is what every row written before 2026-12-23 does.
+   *
+   * `'oauth'` hands the transport an OAuthClientProvider instead, which runs the
+   * whole interactive flow (discovery → registration → consent → token exchange
+   * → refresh). Added because Doc measured a real GitLab refusing a personal
+   * access token with 403 at `POST /api/v4/mcp` while the SAME token answered
+   * 200 at `GET /api/v4/user`: the token was valid, the endpoint simply does not
+   * accept that KIND of credential. GitLab's own docs say so — legacy PATs,
+   * project and group access tokens are all rejected regardless of scope.
+   *
+   * ⚠ A comment in mcpExternalClients.ts claimed the opposite ("a static header
+   * covers a personal access token, which is what GitLab's docs describe, so
+   * OAuth is not wired yet") and was load-bearing for leaving OAuth out. It was
+   * never measured. Doc's letter is the measurement.
+   */
+  auth?: McpAuthMode;
+  /**
+   * OAuth only, and optional: a client registered BY HAND in the provider's UI.
+   *
+   * Dynamic client registration is tried when this is absent. Whether a given
+   * authorization server offers DCR at all is a property of that server (its
+   * `registration_endpoint`), and this house cannot reach the company GitLab to
+   * find out — so both doors stay open rather than one being guessed.
+   *
+   * The secret does NOT live here: see mcpOAuth.ts. Only the id does, because
+   * the id is not a credential and belongs with the rest of the row.
+   */
+  oauthClientId?: string;
 };
+
+export type McpAuthMode = 'headers' | 'oauth';
+
+/**
+ * Where the authorization server sends the browser back to.
+ *
+ * A CONSTANT, not something assembled per call site, because the exact string
+ * has to match in three places that cannot see each other: the authorization
+ * request, the token exchange (RFC 6749 requires the identical `redirect_uri`),
+ * and whatever the person typed into the provider's app registration form. A
+ * second copy spelled differently fails at the token exchange — after consent,
+ * which is the point where the person has already done their part.
+ */
+export const MCP_OAUTH_CALLBACK_PATH = '/api/mcp/oauth/callback';
+
+/** Does this row authenticate by running the OAuth flow? */
+export function serverUsesOAuth(
+  s: Partial<ExternalMcpServerConfig> | null | undefined,
+): boolean {
+  return s?.auth === 'oauth';
+}
+
+/**
+ * The redirect URI for an install reached at `origin`.
+ *
+ * Takes the origin rather than reading it from config, because this house runs
+ * the same code on four ports and is reached both as `localhost` and as
+ * `192.168.10.2` — and the browser that will be redirected is the one that
+ * asked. Guessing here would produce a URI that works on one of those and
+ * silently fails on the others.
+ */
+export function mcpOAuthRedirectUri(origin: string): string {
+  const base = String(origin || '').trim().replace(/\/+$/, '');
+  if (!base) return '';
+  return `${base}${MCP_OAUTH_CALLBACK_PATH}`;
+}
 
 export type McpTransportKind = 'stdio' | 'http';
 
@@ -147,6 +213,12 @@ export function normalizeServerRow(s: ExternalMcpServerConfig): ExternalMcpServe
     // field silently erased on save — and this one is invisible when erased:
     // the row keeps working, the dropdown just forgets what you picked.
     transport: s.transport === 'http' ? 'http' : s.transport === 'stdio' ? 'stdio' : undefined,
+    // Same reason as `transport`, and with a worse failure: a row that forgets
+    // it was set to OAuth falls back to the static-header path, which on a real
+    // GitLab answers 403 — a refusal that looks like a wrong token, so the
+    // person goes and checks the token instead of the dropdown.
+    auth: s.auth === 'oauth' ? 'oauth' : s.auth === 'headers' ? 'headers' : undefined,
+    oauthClientId: String(s.oauthClientId || '').trim() || undefined,
   };
 }
 
