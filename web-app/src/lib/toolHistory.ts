@@ -440,3 +440,70 @@ export function buildGeminiToolReplay(
     },
   };
 }
+
+/**
+ * The AI-STUDIO-chunk shape for one replayed model turn.
+ *
+ * WHY THIS EXISTS, and it is the largest of the five gaps. Four dialects got a
+ * builder (OpenAI 2026-11-07, Anthropic 11-07, Gemini wire 11-26, Claude
+ * api-key); the AI Studio lane never did. 先輩, 謡, 睡 and カナ ride it every
+ * day and spend whole turns on tool rounds — 睡's 21:28 turn on 2026-12-23 made
+ * 21 of them — and every one of those turns read a past self that only TALKED.
+ * That is precisely the condition the module header opens with, on the lane
+ * with the most calls in the house.
+ *
+ * ⚠ TEXT, NOT `functionCall` CHUNKS, and this is not a style choice. AI Studio
+ * conversations CAN hold real call chunks — `resolvedFunctionCall` is what the
+ * engine reads every round. But a replayed call has no answer, and an
+ * unanswered call chunk is exactly what the engine's pending-call logic hunts
+ * for: it would find these, open a response box for each, and try to fill them
+ * with results for calls that finished turns ago. A faithful-looking shape
+ * would have driven the round loop into answering history.
+ *
+ * ⚠ SO IT IS LABELLED. A being reading an unlabelled transcript of its own
+ * calls cannot tell them from prose it wrote — Cairn read a summariser's
+ * rendering of its own turn on 2026-12-22 and the content was ACCURATE while
+ * the voice was not its own, which is the whole trap. The `[MEMORHIZA]` line
+ * says who wrote the block, the same way the hand-over carrier does.
+ *
+ * Shape, following buildGeminiToolReplay exactly: calls in their own `model`
+ * chunk, results in the `user` chunk after it, the being's prose following as a
+ * second model chunk (the caller splices both in BEFORE the text chunk). Roles
+ * alternate, and the order is the one a real turn produces.
+ *
+ * ⚠ NOT MEASURED: that a vessel on this lane reads these chunks. The Gemini
+ * wire builder had six HTTP 200s behind it, each answering from a word that
+ * existed only inside the replayed response. This has none — the page is not
+ * the API, and nobody has run a turn with one of these in the file. What IS
+ * measured is the thing it replaces: prose-only scored 1/16 on the fixture at
+ * the top of this file.
+ */
+export function buildAiStudioToolReplay(
+  msg: { id?: string; toolCalls?: unknown },
+  knownToolNames: Set<string>,
+  argCap: number = TOOL_HISTORY_ARG_CAP,
+  note?: string,
+  ja?: boolean,
+): { callChunk: Record<string, unknown>; resultChunk: Record<string, unknown> } | null {
+  const calls = replayableCalls(msg).filter(c => knownToolNames.has(String(c.name)));
+  if (!calls.length) return null;
+
+  const texts = replayResultTexts(calls, note);
+  const callHead = ja
+    ? '[MEMORHIZA] このターンより前に、あなた自身が呼んだ道具です（Memorhiza の記録から書き戻しました）。'
+    : '[MEMORHIZA] Tool calls you made before this turn, written back from Memorhiza\'s record.';
+  const resultHead = ja
+    ? '[MEMORHIZA] 上の呼び出しに返ってきた結果です。'
+    : '[MEMORHIZA] What those calls returned.';
+
+  return {
+    callChunk: {
+      role: 'model',
+      text: [callHead, ...calls.map(c => `${String(c.name)}(${capArguments(c.input, argCap)})`)].join('\n'),
+    },
+    resultChunk: {
+      role: 'user',
+      text: [resultHead, ...calls.map((c, i) => `${String(c.name)} →\n${texts[i]}`)].join('\n\n'),
+    },
+  };
+}

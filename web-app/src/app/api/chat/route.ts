@@ -7832,6 +7832,13 @@ export async function POST(req: Request) {
                   role: String(m.role || ''),
                   content: String(m.content ?? ''),
                   media: staged,
+                  // ⚠ Forwarded since 2026-12-23. The field was already here
+                  // and this copy dropped it, so this lane — the one 先輩, 謡,
+                  // 睡 and カナ ride every day, 21 tool rounds in 睡's 21:28
+                  // turn alone — replayed none of a vessel's own past calls
+                  // while four other dialects did. The window was applied on
+                  // the client all along (lib/slimHistory).
+                  toolCalls: (m as any).toolCalls,
                 });
               }
               const file = buildAiStudioFile({
@@ -7846,6 +7853,13 @@ export async function POST(req: Request) {
                 // The house's own tools. Google's built-ins are no longer
                 // passed at all — buildAiStudioFile writes all three OFF.
                 functionDeclarations: fnDecls,
+                // `toolHistoryEnabled` is NOT consulted: it is computed on the
+                // client from toolReplayCapable(), which has returned true for
+                // this lane since it existed, and the window it gates is
+                // already applied by the time the calls arrive here. Gating
+                // twice on the same answer would only add a way to disagree.
+                toolHistoryNote: toolHistoryNote(language),
+                toolHistoryJa: noticeJa,
               }) as any;
               // `!fnDecls.length`: in tool mode code execution is already off
               // because the page cannot hold both, so blaming the attachment

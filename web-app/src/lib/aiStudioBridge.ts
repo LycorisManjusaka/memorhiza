@@ -60,6 +60,12 @@
  * to an id needs the metadata DB. Both of those belong to the python tool; this
  * module emits a placeholder and the tool replaces it.
  */
+// The only import in this file, and it keeps the header's promise: toolHistory
+// is pure too (no fs, no spawn, no timers). The alternative was a sixth copy of
+// a replay builder, and this file already carries the note about the FIFTH copy
+// of the dispatch table being a real cost.
+import { buildAiStudioToolReplay } from '@/lib/toolHistory';
+
 export type AiStudioMedia = {
   path: string;
   mimeType: string;
@@ -76,10 +82,31 @@ export type AiStudioMedia = {
 
 /**
  * The fields of a log message this transform reads. Declared here rather than
- * imported so the module stays dependency-free and the tests can hand it plain
- * objects (lib/mockModel.ts keeps the same discipline).
+ * imported so the tests can hand it plain objects (lib/mockModel.ts keeps the
+ * same discipline).
+ *
+ * ⚠ It said "so the module stays dependency-free" until 2026-12-23, when the
+ * replay builder above was imported and that clause became false — a sentence
+ * about this file, inside this file, that no reader of either side could check.
+ * What the header actually promises is no fs, no spawn, no timers, and that is
+ * still true; "dependency-free" was a stronger claim than the reason for it.
  */
-export type AiStudioInputMessage = { role: string; content: string; media?: readonly AiStudioMedia[] };
+export type AiStudioInputMessage = {
+  role: string;
+  content: string;
+  media?: readonly AiStudioMedia[];
+  /**
+   * The being's own tool calls from that turn, with what came back.
+   *
+   * ⚠ These were ALREADY arriving here and being thrown away. The client's
+   * window (lib/slimHistory → selectToolHistoryIds) puts them on at most one
+   * past message, and toolReplayCapable() has said `true` for this lane the
+   * whole time; the route simply copied role/content/media and dropped the
+   * field. So four dialects replayed a vessel's past calls and the lane with
+   * the most calls in the house replayed none — see buildAiStudioToolReplay.
+   */
+  toolCalls?: unknown;
+};
 
 /** NEXUS routing tag, same rule as `opencode/` and `digitalocean/`. */
 export const AISTUDIO_PREFIX = 'aistudio/';
@@ -383,6 +410,14 @@ export type AiStudioBuildOpts = {
    * way BACK is a page click (lib/aiStudioRun.ts#replyAiStudioFunctions).
    */
   functionDeclarations?: readonly Record<string, unknown>[];
+  /**
+   * Said ONCE beside the first replayed call with no stored result, and the
+   * language of the two `[MEMORHIZA]` headers. Passed in rather than computed
+   * here because the authority for the being's language is `user_settings.json`
+   * on the server, never the screen's own locale (two stores, and they drift).
+   */
+  toolHistoryNote?: string | null;
+  toolHistoryJa?: boolean;
 };
 
 /**
@@ -482,7 +517,23 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
   if (typeof opts.openingMessage === 'string' && opts.openingMessage.length > 0) {
     chunks.push({ text: opts.openingMessage, role: 'user' });
   }
+  // Hoisted above the loop: the replay filters calls against the names THIS
+  // turn actually offers, so a past `web_search` is not written into a turn
+  // where web search is off (buildOpenAiToolReplay's header says why).
+  const decls = Array.isArray(opts.functionDeclarations) ? opts.functionDeclarations : [];
+  const knownToolNames = new Set<string>(decls.map((d) => String((d as any)?.name || '')));
   for (const m of history) {
+    // The being's own calls from a past turn, then what came back, then the
+    // prose written after seeing them — the order a real turn produces, and
+    // the same splice the Gemini lane makes (route.ts ~9371). Only a model
+    // turn can carry them, and the client's window means at most one message
+    // in this whole array has any.
+    if (asChunkRole(m.role) === 'model') {
+      const replay = buildAiStudioToolReplay(
+        m, knownToolNames, undefined, opts.toolHistoryNote || undefined, opts.toolHistoryJa,
+      );
+      if (replay) { chunks.push(replay.callChunk, replay.resultChunk); }
+    }
     // Attachments BEFORE their own text, which is the order AI Studio itself
     // writes and the order the file つよ attached in carries.
     for (const media of mediaOf(m)) chunks.push(attachChunk(media));
@@ -503,7 +554,6 @@ export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unkno
 
   const pendingText = lastIsUser && typeof last!.content === 'string' ? last!.content : '';
 
-  const decls = Array.isArray(opts.functionDeclarations) ? opts.functionDeclarations : [];
   const fnTools = decls.length > 0;
   return {
     runSettings: {

@@ -2119,6 +2119,21 @@ def cmd_run(args):
         out(f"[queued] {len(txt.encode('utf-8'))} bytes")
 
     o = load(p)
+    # The vessel this run is pointed at, named in the log on EVERY run.
+    #
+    # On 2026-12-23 Cairn had to report that the log could not say whether the
+    # vessel had swapped, and つよ answered it from the screen instead —「即座に
+    # Heliumに代わって、そのままターンを終わらせたの」. She had been answering
+    # it that way for a month: this engine printed the model in --list and
+    # --show (the two manual commands) and nowhere on the path a turn actually
+    # takes. Every "did the vessel swap?" in this house was settled by a human
+    # looking at Run settings. It is one field, already loaded, costing nothing.
+    #
+    # It is read from the FILE and not from the page on purpose. The file is
+    # what `--run` replaces the conversation with, so it is the vessel this run
+    # asked for; whether the page honoured it is a different question and the
+    # page is the only thing that can answer it (no picker probe exists yet).
+    out(f"[vessel] {(o.get('runSettings', {}).get('model') or '?').replace('models/', '')}")
     want = pending_text(o)
     # Attachments alone are a valid turn: the conversation つよ built this way
     # (three driveXxx chunks, no text turn) got a full answer out of Argon. So
