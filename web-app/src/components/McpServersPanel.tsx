@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2, Loader2, AlertTriangle, Check, Plug, ChevronRight, ChevronDown, Eye, EyeOff } from 'lucide-react';
 import { useT } from '@/lib/i18n';
+import { serverTransportChoice } from '@/lib/mcpExternal';
 
 /**
  * External MCP servers — stdio (a local program) or streamable HTTP (a server
@@ -37,6 +38,8 @@ type ServerRow = {
   url?: string;
   headers?: Record<string, string>;
   enabled?: boolean;
+  /** Which shape the person picked — see mcpExternal.ts. */
+  transport?: 'stdio' | 'http';
 };
 
 type StatusTool = {
@@ -140,11 +143,18 @@ export default function McpServersPanel() {
    * structurally instead of being caught by the validator afterwards. Otherwise
    * a person who pastes a URL into a row that already had a command gets a
    * saved row that still launches the old program.
+   *
+   * It also RECORDS the choice. Before 2026-12-23 it only cleared, and the
+   * dropdown read the shape back off the fields — so choosing "URL" on a fresh
+   * row wrote `url: ''`, which read back as "command", and the select snapped
+   * back before the person could type anything. Doc measured the end of that
+   * path on a real GitLab: the URL went into `command` and Windows was asked to
+   * launch it as a program.
    */
   const setTransport = (i: number, kind: 'stdio' | 'http') => {
     patch(i, kind === 'http'
-      ? { command: '', args: [], url: rows[i].url || '' }
-      : { url: '', headers: {}, command: rows[i].command || '' });
+      ? { transport: 'http', command: '', args: [], url: rows[i].url || '' }
+      : { transport: 'stdio', url: '', headers: {}, command: rows[i].command || '' });
   };
 
   return (
@@ -155,7 +165,13 @@ export default function McpServersPanel() {
 
       {rows.map((row, i) => {
         const st = statusOf(row.id);
-        const kind: 'stdio' | 'http' = row.url ? 'http' : 'stdio';
+        /* The SHARED function, not a copy. mcpExternal.ts says of its sibling
+           "ONE function, so the panel, the validator, the fingerprint and the
+           opener cannot disagree about what a row means" — and this panel had
+           its own derivation anyway, which disagreed in exactly the empty case.
+           A rule stated in the file and not followed by its own caller is how
+           `Glob` ended up implemented five times. */
+        const kind = serverTransportChoice(row);
         const headers = Object.entries(row.headers || {});
         const isOpen = Boolean(open[row.id]);
         return (

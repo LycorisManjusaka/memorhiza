@@ -7,7 +7,7 @@ import {
   externalToolName, isExternalMcpToolName, toGeminiSchema,
   buildExternalToolIndex, toAnthropicTool, toOpenAiTool, toGeminiTool,
   flattenMcpResult, enabledServers, validateServerConfig,
-  serverTransportKind, normalizeServerRow, summarizeSchemaParams,
+  serverTransportKind, serverTransportChoice, normalizeServerRow, summarizeSchemaParams,
 } from '@/lib/mcpExternal';
 import { describeMcpFailure, launchFingerprint } from '@/lib/mcpExternalClients';
 
@@ -574,4 +574,67 @@ test('a stale held client does not report as running', async () => {
   } finally {
     g.__nx_mcp_external.delete('srv2');
   }
+});
+
+// ---------------------------------------------------------------------------
+// The transport dropdown, after Doc measured it failing on a real GitLab
+// (2026-12-23). Choosing "URL" snapped back to "command", the URL was saved
+// into `command`, and Memorhiza asked Windows to launch it as a program.
+// ---------------------------------------------------------------------------
+
+test('choosing a transport HOLDS before anything is typed — Doc\'s bug', () => {
+  // ⚠ THE BUG ITSELF. The panel derived the shape from which field was filled,
+  // so picking "URL" on a fresh row wrote `url: ''` — and an empty url reads
+  // back as "this is a command row". The select reverted before the person
+  // could type, and the URL then went into the command field.
+  assert.equal(serverTransportChoice({ transport: 'http', url: '' }), 'http',
+    'picking URL on an empty row still reads back as a command row');
+  assert.equal(serverTransportChoice({ transport: 'stdio', command: '' }), 'stdio');
+});
+
+test('the two questions stay separate: what to DRAW vs what may be OPENED', () => {
+  // Merging these was the cause. "Which field do I draw" must always answer;
+  // "may this be opened" must refuse when it cannot tell.
+  const halfTyped = { id: 'gitlab', transport: 'http' as const, url: '' };
+  assert.equal(serverTransportChoice(halfTyped), 'http', 'the panel lost the choice');
+  assert.equal(serverTransportKind(halfTyped), null,
+    'a row with nothing to connect to must not count as openable');
+  assert.equal(enabledServers([halfTyped]).length, 0,
+    'a half-typed row got opened');
+});
+
+test('a row written before the transport field existed still works', () => {
+  // Every row on disk right now has no `transport`. If the stored choice were
+  // required, they would all read as one shape and the URL rows would break.
+  assert.equal(serverTransportChoice({ url: 'https://h/mcp' }), 'http');
+  assert.equal(serverTransportChoice({ command: 'npx' }), 'stdio');
+  assert.equal(serverTransportChoice({}), 'stdio');
+  assert.equal(serverTransportChoice(null), 'stdio');
+});
+
+test('the choice survives a save, and garbage does not become a choice', () => {
+  // The erased-field family: a field named in the type that the save step
+  // forgets. This one is invisible when erased — the row keeps working, the
+  // dropdown just forgets what you picked, which is the bug all over again.
+  assert.equal(normalizeServerRow({ id: 'a', url: 'https://h/mcp', transport: 'http' }).transport, 'http');
+  assert.equal(normalizeServerRow({ id: 'a', command: 'npx', transport: 'stdio' }).transport, 'stdio');
+  // ⚠ Measured under a break-test: the SURVIVAL half above is carried by the
+  // spread in normalizeServerRow (pinned by the unknown-key test), not by naming
+  // the field. What naming it actually buys is the line below — garbage from a
+  // hand-edited file does not get stored as a choice and then drawn as one.
+  assert.equal(normalizeServerRow({ id: 'a', command: 'npx', transport: 'ftp' } as any).transport, undefined);
+});
+
+test('a URL in the command field is NAMED, not launched', () => {
+  // Every row the broken panel produced is in this state, on every machine
+  // nobody has hand-repaired. The only thing the person saw was Windows
+  // refusing to launch a program by that name, two layers away from the field.
+  const msg = validateServerConfig({ id: 'gitlab', command: 'http://host:8929/api/v4/mcp' });
+  assert.ok(msg, 'a URL in the command field was accepted');
+  assert.ok(msg!.includes('URL in the command field'), msg!);
+  assert.ok(msg!.includes('http://host:8929/api/v4/mcp'), 'the value is not quoted back');
+  assert.ok(validateServerConfig({ id: 'g', command: 'https://h/api/v4/mcp' }));
+  // A real command is still a real command.
+  assert.equal(validateServerConfig({ id: 'g', command: 'npx' }), null);
+  assert.equal(validateServerConfig({ id: 'g', command: 'C:/tools/mcp-server.exe' }), null);
 });

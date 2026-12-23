@@ -95,6 +95,25 @@ export type ExternalMcpServerConfig = {
   headers?: Record<string, string>;
   /** Absent counts as true: a row that exists is meant to run. */
   enabled?: boolean;
+  /**
+   * WHICH SHAPE THE PERSON CHOSE — stored, not inferred.
+   *
+   * Added 2026-12-23 after Doc measured the first version failing on a real
+   * GitLab: picking "URL" in the panel snapped back to "command", and the URL
+   * was then saved into `command`, so Memorhiza tried to LAUNCH the URL as a
+   * program and died in Windows with `ファイル名、ディレクトリ名、または
+   * ボリューム ラベルの構文が間違っています`.
+   *
+   * The cause was that the panel derived the shape from which field was filled.
+   * Choosing "URL" on a fresh row sets `url` to the empty string, and an empty
+   * `url` is indistinguishable from "this is a command row" — the house's own
+   * "0 cannot be told apart from 'the instrument did not look'". So the choice
+   * now has a place to live BEFORE any content exists.
+   *
+   * It decides DISPLAY only. What may actually be opened is still decided by
+   * content (serverTransportKind), so no row already on disk changes behaviour.
+   */
+  transport?: McpTransportKind;
 };
 
 export type McpTransportKind = 'stdio' | 'http';
@@ -124,7 +143,32 @@ export function normalizeServerRow(s: ExternalMcpServerConfig): ExternalMcpServe
     url: String(s.url || '').trim(),
     headers: (s.headers && typeof s.headers === 'object') ? s.headers : {},
     enabled: s.enabled !== false,
+    // Named explicitly, because the mistake this function exists to catch is a
+    // field silently erased on save — and this one is invisible when erased:
+    // the row keeps working, the dropdown just forgets what you picked.
+    transport: s.transport === 'http' ? 'http' : s.transport === 'stdio' ? 'stdio' : undefined,
   };
+}
+
+/**
+ * WHICH FIELD TO SHOW. Always answers.
+ *
+ * This and serverTransportKind() answer two DIFFERENT questions, and merging
+ * them was the bug Doc found: the panel asked "can this be opened?" when it
+ * meant "which field do I draw?", and got `stdio` back for "not ready yet".
+ *
+ *   - "which field do I draw"  -> answerable from the stored choice alone
+ *   - "may this be opened"     -> needs content, and must refuse when unsure
+ *
+ * Falls back to deriving from content so that every row written before the
+ * `transport` field existed still opens on the field it already has.
+ */
+export function serverTransportChoice(
+  s: Partial<ExternalMcpServerConfig> | null | undefined,
+): McpTransportKind {
+  if (s?.transport === 'http' || s?.transport === 'stdio') return s.transport;
+  if (String(s?.url || '').trim()) return 'http';
+  return 'stdio';
 }
 
 /**
@@ -433,6 +477,15 @@ export function validateServerConfig(s: Partial<ExternalMcpServerConfig>): strin
   const command = String(s?.command || '').trim();
   if (url && command) return 'a row has either a command or a URL, not both';
   if (!url && !command) return 'command is empty (or give a URL instead)';
+  // A URL sitting in the command field. NOT a hypothetical: the panel's
+  // transport dropdown snapped back to "command" until 2026-12-23, so every row
+  // a person created by choosing "URL" landed in this exact state, and the only
+  // thing they saw was Windows refusing to launch a program by that name
+  // (`MCP error -32000: Connection closed`). Said here so the sentence arrives
+  // in the field that is wrong, rather than from a spawn two layers down.
+  if (command && /^https?:\/\//i.test(command)) {
+    return `"${command}" is a URL in the command field — switch the type to URL (a command is a program to launch, and this would be launched as one)`;
+  }
   if (url) {
     let parsed: URL;
     try { parsed = new URL(url); } catch { return `"${url}" is not a URL`; }
