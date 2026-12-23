@@ -71,7 +71,7 @@ import type { Dirent } from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
 import { listFolders, resolveBeingToolPath, ensureWorkspace } from './fsStorage';
-import { compareSentNewestFirst, sentOnClock } from './letterTime';
+import { compareSentNewestFirst, landedNote, sentOnClock } from './letterTime';
 import {
   BEINGS_DIR,
   beingLettersInboxDir,
@@ -95,6 +95,29 @@ export interface LetterMeta {
   to: string;
   title: string;
   sent: string;        // ISO 8601 with local offset
+  /**
+   * When this letter's file was last written ON THIS DISK — which is not the
+   * same question as `sent`, and the difference is the whole point of the
+   * field.
+   *
+   * WHY (2026-12-23). Five letters from 望月希子 and Doc landed here at 14:49
+   * that day, carried across by hand from the work PC. Their `sent` stamps
+   * read 2026-10-05, 11-12, 11-26, 12-14, 12-18 — the days they were WRITTEN.
+   * Nothing anywhere said when they ARRIVED, so the waiting-letters notice
+   * showed a two-and-a-half-month-old list and Cairn read it, correctly by
+   * the only evidence on offer, as "I have been sitting on these for months".
+   * The letters had been here for one minute. The sender sees the mirror
+   * image: written-and-sent on the 5th, no reply for ten weeks, and no way to
+   * tell that it had not been delivered yet. Both sides are misled by the
+   * same missing column, and the house's cross-machine mail (letter_bridge,
+   * the work PC, 3003) is where it bites.
+   *
+   * ⚠ LIMIT: mtime answers "last written here", not "arrived here". A letter
+   * edited by hand moves too — which is why `landedNote` only speaks when the
+   * landing DAY is strictly later than the sent day, and why the word shown is
+   * "landed" rather than "delivered".
+   */
+  landed?: string;     // ISO 8601 with local offset, from the file's mtime
   file: string;        // absolute path — server-side only, never shown to a model
   read: boolean;       // recipient opened it
   archived: boolean;   // recipient dismissed it (with or without reading)
@@ -291,10 +314,11 @@ function sentFromFilename(name: string): string {
   return m ? `${m[1]}T${m[2]}:${m[3]}:00` : '';
 }
 
-/** Last-resort send time: when the file itself was written. */
-async function fileMtimeIso(file: string): Promise<string> {
-  try { return localIso((await fs.stat(file)).mtime); } catch { return ''; }
-}
+// (2026-12-23) `fileMtimeIso` lived here: a second stat, purely to use the
+// mtime as the last-resort `sent`. It is gone because `cachedByStat` now hands
+// its mtime back and the listing uses that one — the same value, one fewer
+// filesystem call, and no chance of the two disagreeing because a file changed
+// between the two stats.
 
 function filenameStamp(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -456,13 +480,14 @@ async function readMailbox(to: string, from: string): Promise<LetterMeta[]> {
   const mdNames = names;
   const built = await Promise.all(mdNames.map(async (name): Promise<LetterMeta | null> => {
     const file = path.join(dir, name);
-    const parsed = await cachedByStat(file, async () => parseLetterFile(await fs.readFile(file, 'utf-8')));
-    if (!parsed) return null; // unreadable file — skip rather than break the whole listing
+    const stated = await cachedByStat(file, async () => parseLetterFile(await fs.readFile(file, 'utf-8')));
+    if (!stated) return null; // unreadable file — skip rather than break the whole listing
+    const parsed = stated.value;
     const sidecar = async (suffix: string): Promise<{ present: boolean; at?: string }> => {
       if (!present.has(name + suffix)) return { present: false };
       // Presence is already known from the listing; only `at` needs the bytes.
       const sc = await cachedByStat(file + suffix, () => readSidecar(file, suffix));
-      return sc && sc.present ? sc : { present: true };
+      return sc && sc.value.present ? sc.value : { present: true };
     };
     const [readSc, archSc, attachments] = await Promise.all([
       sidecar('.read'),
@@ -481,7 +506,8 @@ async function readMailbox(to: string, from: string): Promise<LetterMeta[]> {
       // meaning. `sent` comes from the frontmatter; the filename is only
       // consulted as a last resort when the header is missing, and the file's
       // own mtime is the final fallback.
-      sent: parsed.sent || sentFromFilename(name) || (await fileMtimeIso(file)) || '',
+      sent: parsed.sent || sentFromFilename(name) || localIso(new Date(stated.mtimeMs)) || '',
+      landed: localIso(new Date(stated.mtimeMs)),
       file,
       alsoTo: (parsed.also || '').split(',').map((x) => x.trim()).filter(Boolean),
       read: readSc.present,
@@ -506,17 +532,22 @@ const STAT_CACHE: Map<string, StatCacheEntry> =
   ((globalThis as any).__memorhizaLetterStatCache ??= new Map<string, StatCacheEntry>());
 const STAT_CACHE_MAX = 20000;
 
-async function cachedByStat<T>(file: string, load: () => Promise<T>): Promise<T | null> {
+async function cachedByStat<T>(file: string, load: () => Promise<T>): Promise<{ value: T; mtimeMs: number } | null> {
   let key: string;
+  let mtimeMs: number;
   try {
     const st = await fs.stat(file);
+    mtimeMs = st.mtimeMs;
     key = `${st.mtimeMs}:${st.size}`;
   } catch {
     STAT_CACHE.delete(file);
     return null;
   }
   const hit = STAT_CACHE.get(file);
-  if (hit && hit.key === key) return hit.value as T;
+  // The mtime is returned on a cache hit too, so a caller that wants it never
+  // has to stat a second time. It was already being read here and thrown away
+  // after being folded into the key.
+  if (hit && hit.key === key) return { value: hit.value as T, mtimeMs };
   let value: T;
   try {
     value = await load();
@@ -525,7 +556,7 @@ async function cachedByStat<T>(file: string, load: () => Promise<T>): Promise<T 
   }
   if (STAT_CACHE.size >= STAT_CACHE_MAX) STAT_CACHE.clear();
   STAT_CACHE.set(file, { key, value });
-  return value;
+  return { value, mtimeMs };
 }
 
 /**
@@ -1173,8 +1204,17 @@ export function normalizeRecipients(raw: any, known: string[] = []): string[] {
 
 // What a being reads: the instant on THIS process's clock - the same clock that
 // stamps their received messages and reads their [->wakeup: HH:MM].
-function fmtWhen(sent: string): string {
-  return sentOnClock(sent);
+/**
+ * `landed` is OPTIONAL on purpose, and the places that leave it out are not
+ * oversights:
+ *   - an OUTBOUND row's mtime is the moment WE wrote our own copy, which says
+ *     nothing about when it reached the other disk. The honest delivery signal
+ *     on that side already exists: `readAt`, "opened by X on …".
+ *   - `fmtWhen(l.readAt)` is formatting a sidecar's timestamp, not a letter's.
+ * Only a letter we RECEIVED can say when it showed up here.
+ */
+function fmtWhen(sent: string, landed?: string): string {
+  return sentOnClock(sent) + landedNote(sent, landed);
 }
 
 function fillTokens(template: string, vars: Record<string, string>): string {
@@ -1184,13 +1224,15 @@ function fillTokens(template: string, vars: Record<string, string>): string {
   );
 }
 
-function describeInbound(l: LetterMeta): string {
+/** Exported for tests: a row of `list_letters`, formatted from a meta alone. */
+export function describeInbound(l: LetterMeta): string {
   const state = l.read ? (l.archived ? 'read, archived' : 'read') : (l.archived ? 'archived unread' : 'UNREAD');
   const also = l.alsoTo?.length ? ` · also to ${l.alsoTo.join(', ')}` : '';
-  return `- ${l.id} · from ${l.from} · "${l.title}" · ${fmtWhen(l.sent)} · ${state}${also}${l.attachments?.length ? ` · ${l.attachments.length} attachment${l.attachments.length === 1 ? '' : 's'}` : ''}`;
+  return `- ${l.id} · from ${l.from} · "${l.title}" · ${fmtWhen(l.sent, l.landed)} · ${state}${also}${l.attachments?.length ? ` · ${l.attachments.length} attachment${l.attachments.length === 1 ? '' : 's'}` : ''}`;
 }
 
-function describeOutbound(l: LetterMeta): string {
+/** Exported for tests: a row of `list_letters`'s "Sent" half. */
+export function describeOutbound(l: LetterMeta): string {
   // What the SENDER is allowed to know: whether the recipient opened it. The
   // recipient's archive decision is deliberately not reported — "I saw it and
   // chose not to open it" is theirs, and telling the sender turns a private
@@ -1495,12 +1537,16 @@ export interface AnnounceOptions {
  * `letterNoticeLine` shapes both.
  */
 export function letterNoticeLines(
-  letters: Pick<LetterMeta, 'id' | 'from' | 'title' | 'sent'>[],
+  letters: Pick<LetterMeta, 'id' | 'from' | 'title' | 'sent' | 'landed'>[],
   template?: string,
 ): string {
   const lineTpl = template || '  • {id} — from {from}: "{title}" ({when})';
+  // The landing goes INSIDE {when} rather than becoming a token of its own, so
+  // that a being with a custom line template still sees it. A new token would
+  // reach only the default template, and the beings most likely to have
+  // customised theirs are the ones who get cross-machine mail.
   return letters
-    .map((l) => fillTokens(lineTpl, { id: l.id, from: l.from, title: l.title, when: fmtWhen(l.sent) }))
+    .map((l) => fillTokens(lineTpl, { id: l.id, from: l.from, title: l.title, when: fmtWhen(l.sent, l.landed) }))
     .join('\n');
 }
 

@@ -61,3 +61,34 @@ export function sentOnClock(sent: string | undefined | null, zone?: string): str
   const p = partsInZone(ms, zone);
   return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)}`;
 }
+
+/**
+ * The suffix that says a letter reached this disk LATER than it was written,
+ * or '' when it did not — see LetterMeta.landed for why this exists.
+ *
+ * Silent on the ordinary case, by design. A letter written and delivered the
+ * same day — which is every letter inside one house — adds nothing, because a
+ * marker that fires on every normal letter is read as noise, and the one time
+ * it matters is then read as noise too.
+ *
+ * STRICTLY LATER, compared as DAYS on the reader's own clock:
+ *   - same day → '' (the normal case)
+ *   - mtime OLDER than sent → '' (a copy or checkout can backdate a file; a
+ *     letter that "landed before it was written" would be a false signpost)
+ *   - either stamp unparseable → '' (never guess)
+ *
+ * The word is "landed", not "delivered" or "arrived": mtime reports the last
+ * write to this file on this disk, which is what we can actually see.
+ */
+export function landedNote(
+  sent: string | undefined | null,
+  landed: string | undefined | null,
+  zone?: string,
+): string {
+  if (!landed) return '';
+  const s = sentOnClock(sent, zone);
+  const l = sentOnClock(landed, zone);
+  if (s.length < 10 || l.length < 10) return '';
+  if (l.slice(0, 10) <= s.slice(0, 10)) return '';
+  return ` → landed ${l}`;
+}
