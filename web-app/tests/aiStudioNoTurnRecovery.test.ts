@@ -66,8 +66,19 @@ test('recovery there reads ONLY bodies that arrived after the click', () => {
   );
   // The snapshot itself has to be taken BEFORE the click, or the slice is empty
   // by construction and the recovery can never fire.
+  //
+  // ⚠ 2026-12-23: this guard failed on code that was already correct, because
+  // it pinned the SPELLING of the submit. 謡's 19:00 turn died on a click a
+  // modal ate for the full 45 s, so the submit became
+  // `_click_through_overlay(page, btn, ...)` — same statement, same position,
+  // different name. The question here ("is the snapshot before the submit?")
+  // is unchanged, so it accepts either name. Same family as this week's
+  // "watch behaviour, not spelling": the version below still fails if anyone
+  // moves the snapshot, which is the thing worth catching.
   const snap = src.indexOf('bodies_at_send = len(wire["bodies"])');
-  const click = src.indexOf('btn.click(', snap > 0 ? snap : 0);
+  const SUBMIT = /btn\.click\(|_click_through_overlay\(page, btn/;
+  const rel = src.slice(snap > 0 ? snap : 0).search(SUBMIT);
+  const click = rel < 0 ? -1 : (snap > 0 ? snap : 0) + rel;
   assert.ok(snap > 0, 'the bodies snapshot should exist');
   assert.ok(click > snap, 'the snapshot must be taken before the click, not after');
 });

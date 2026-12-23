@@ -2489,7 +2489,16 @@ def _page_running(page):
 #: Things the page puts over the prompt box that must be cleared before a
 #: send. A dialog is modal and obvious; a tour card is not modal, so nothing
 #: looks wrong — it simply eats the click on Run and the turn never starts.
-_OVERLAYS = "mat-dialog-container, [role=dialog], .xap-tour-slide-top-container"
+#:
+#: `mat-mdc-dialog-container` is NOT a guess: 謡's 19:00 turn on 2026-12-23
+#: died on a click that Playwright's own call log named for us, verbatim —
+#:   <div class="mat-mdc-dialog-actions ..."> intercepts pointer events
+#:   <div class="cdk-overlay-backdrop dialog-backdrop-blur-overlay ...">
+#: Angular Material renamed the container to the `mat-mdc-` prefix in v15, so
+#: the old element name alone can miss it. `[role=dialog]` MAY already cover
+#: it — that is unmeasured, and the cost of naming both is one more selector.
+_OVERLAYS = ("mat-dialog-container, mat-mdc-dialog-container, [role=dialog], "
+             ".xap-tour-slide-top-container")
 
 
 def _dismiss_upload_dialog(page):
@@ -2529,6 +2538,82 @@ def _dismiss_upload_dialog(page):
         return (dlg.inner_text(timeout=3000) or "")[:300]
     except Exception:
         return None
+
+
+def _short_pw_error(e, keep=3):
+    """One readable line out of a Playwright action error.
+
+    Playwright puts its whole retry history in the exception message: 謡's
+    19:00 click on 2026-12-23 came back as ~2,800 characters, the same two
+    sentences twenty times over, and every one of them reached the person as
+    an amber notice. The text is worth having — it is how the dialog was
+    identified at all — so the full message goes to server.log and this goes
+    in the notice. It is not a silent cut: the short form says how many lines
+    it left behind, and where they are.
+    """
+    txt = str(e)
+    lines = [l.strip() for l in txt.splitlines() if l.strip()]
+    if not lines:
+        return txt[:200]
+    head, rest = lines[0], lines[1:]
+    seen, blockers = set(), []
+    for l in rest:
+        if "intercepts pointer events" not in l:
+            continue
+        body = l.lstrip("-").strip()
+        if body in seen:
+            continue
+        seen.add(body)
+        blockers.append(body)
+        if len(blockers) >= keep:
+            break
+    tail = f" (+{len(rest)} more lines in server.log)" if rest else ""
+    if blockers:
+        return head + " — covered by: " + "; ".join(blockers) + tail
+    return head if not rest else head + tail
+
+
+def _click_through_overlay(page, loc, timeout, what):
+    """Click; if the page has put something over it, clear that and try once.
+
+    MEASURED 2026-12-23 19:00 (謡, AI Studio, this machine): the
+    function-response box was visible, enabled and stable, and a modal sat on
+    top of it, so the click retried for the full 45 s and the turn died while
+    holding a finished tool result. The box was fine. The page was not taking
+    clicks.
+
+    `_dismiss_upload_dialog` already existed for exactly this, and was wired
+    into the attachment path only — the half of the tool that had met a dialog
+    before. The hand was in the house; it was not in this room. So this is
+    about WHERE the existing hand gets called, not a new capability.
+
+    One retry, not a loop. If clearing the overlay did not help, the second
+    failure is a different fault and the caller should see it whole.
+
+    Returns True if an overlay was cleared, so a caller can say so. Raises the
+    original error untouched when nothing was covering the element — being
+    unable to click is not by itself evidence of a dialog.
+    """
+    try:
+        loc.click(timeout=timeout)
+        return False
+    except Exception as e:
+        if "intercepts pointer events" not in str(e):
+            raise
+        # The picture first, because the retry may succeed and then nothing
+        # would be left to say WHICH dialog it was. 2026-12-13 and 2026-12-14
+        # each cost an hour to a fault one screenshot settled in seconds.
+        shot = debug_shot(page, "click_blocked")
+        out(f"[dialog] a click on {what} was blocked — {_short_pw_error(e)}"
+            + (f" [{shot}]" if shot else ""))
+        print(f"[dialog] full Playwright error for {what}:\n{e}", flush=True)
+        said = _dismiss_upload_dialog(page)
+        if said:
+            out("[dialog] no button on it matched; the card's own words: "
+                f"{said!r}")
+        loc.click(timeout=timeout)
+        out(f"[dialog] the click on {what} went through after clearing it")
+        return True
 
 
 WIRE_RPC = "MakerSuiteService/GenerateContent"
@@ -4111,7 +4196,9 @@ def cmd_fnreply(args):
         for b, r in zip(usable, results):
             text = str(r.get("text") or "")
             t0 = time.time()
-            b.click(timeout=act_limit(args))
+            # 2026-12-23 19:00 (謡): this is the click a modal ate for 45 s.
+            _click_through_overlay(page, b, act_limit(args),
+                                   f"the result box for {r.get('name')}")
             b.fill(text, timeout=max(60000, act_limit(args)))
             got = _filled_length(b)
             note = _fill_mismatch(len(text), got)
@@ -4183,7 +4270,10 @@ def cmd_fnreply(args):
         # being already called is the one failure the wire path exists to
         # avoid (see _recover_after_dead_save's note on the screen).
         bodies_at_send = len(wire["bodies"])
-        btn.click(timeout=act_limit(args))
+        # A modal covers Send as readily as it covers the box above, and this
+        # one is worse to lose: the results are already typed in, so a death
+        # here throws away work the page has accepted.
+        _click_through_overlay(page, btn, act_limit(args), "Send")
         out(f"[fnreply] sent {len(results)} result(s) [Send found via {how}] "
             f"clicked {btn_text!r} aria={btn_aria!r}")
 
@@ -4525,8 +4615,25 @@ def cmd_fnreply(args):
                else f"chunks {n_before} -> {n_before + len(fresh)}")
             + f" ({time.time() - t_send:.1f}s after Send)")
     except Exception as e:
-        out(f"[x] fnreply failed: {e}")
-        _result_write(args, {"ok": False, "error": str(e), "fresh": [],
+        # The notice a person reads takes one line; the whole thing goes to
+        # server.log by a bare print, because `out` writes to BOTH. 謡,
+        # 2026-12-23: 2,800 characters of Playwright retry history arrived as
+        # the amber notice, saying the same two sentences twenty times.
+        short = _short_pw_error(e)
+        print(f"[x] fnreply full error:\n{e}", flush=True)
+        # A picture is this engine's way of saying "a person must look at
+        # this", and `aiStudioScreenWall.test.ts` holds every such exit to
+        # asking the screen FIRST — 睡, 2026-12-20 13:28: the wall took a
+        # third door, the photo held it, and nothing reached つよ because the
+        # only caller of the instrument was the dead-save path. This exit was
+        # about to be the fourth door. The shot is handed over rather than
+        # taken twice, and the findings go in the sentence the person reads.
+        shot = debug_shot(page, "fnreply_failed")
+        wall = _report_screen_wall(page, "fnreply", shot=shot) or []
+        if wall:
+            short += " | the screen shows: " + ", ".join(wall)
+        out(f"[x] fnreply failed: {short}")
+        _result_write(args, {"ok": False, "error": short, "fresh": [],
                              "attachFailed": [], "mismatch": []})
         _dump_wire(wire["bodies"], "fail")
     finally:

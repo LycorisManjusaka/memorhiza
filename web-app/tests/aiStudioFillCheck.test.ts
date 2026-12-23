@@ -140,7 +140,12 @@ test('every fill is verified, and both idle-cap exits carry the finding', () => 
 
   // The snapshot has to be taken BEFORE the click, or the difference counts
   // this round's own request and always reads as "the page sent".
-  const click = loop.indexOf('btn.click(');
+  // ⚠ 2026-12-23: accepts either name for the submit. 謡's 19:00 turn died on
+  // a click a modal held for 45 s, so the submit became
+  // `_click_through_overlay(page, btn, ...)`; the statement and its position
+  // did not move, only the word did. Pinning the word made this guard fail
+  // against correct code — it was measuring the spelling, not the order.
+  const click = loop.search(/btn\.click\(|_click_through_overlay\(page, btn/);
   const snap = loop.indexOf('wire_at_send = wire["n"]');
   assert.ok(snap > 0 && click > 0, 'sanity: both still exist');
   assert.ok(snap < click,
