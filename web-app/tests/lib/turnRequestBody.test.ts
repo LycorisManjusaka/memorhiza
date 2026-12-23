@@ -57,6 +57,7 @@ function fullInput(over: Partial<TurnRequestInput> = {}): TurnRequestInput {
     browserAllowAnyHost: false,
     computerControlEnabled: false,
     appControlEnabled: true,
+    externalMcpEnabled: true,
     instructionOverrides: { a: 'b' },
     toolInstruction: 'ti',
     toolImageInstruction: 'tii',
@@ -105,7 +106,7 @@ const WIRE_KEYS = [
   // screen, for notices). See lib/noticeLanguage.ts for why one cannot do
   // both — flipping `language` to 'ja' would switch 85 instruction strings
   // for every being in the house at once.
-  'appControlEnabled', 'instructionOverrides', 'language', 'uiLang', 'toolInstruction',
+  'appControlEnabled', 'externalMcpEnabled', 'instructionOverrides', 'language', 'uiLang', 'toolInstruction',
   'toolImageInstruction', 'modelParams', 'specificModel', 'dateTimeVisibility',
   'seedEnabled', 'seedValue', 'modelHandoffEnabled', 'modelHandoffAllowedModels',
   'classifierNoticeVaccine',

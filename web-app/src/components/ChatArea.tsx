@@ -599,6 +599,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // surface (an application's published control tree, not the screen) and it is
   // usable by a vessel with no vision, so the two are granted independently.
   const [appControlEnabled, setAppControlEnabled] = useState(TURN_INPUT_DEFAULTS.appControlEnabled);
+  // Same `=== true` / default-OFF discipline as the capabilities above: the
+  // servers live in local_data/mcp_servers.json (per machine), this grants
+  // THIS conversation permission to call them.
+  const [externalMcpEnabled, setExternalMcpEnabled] = useState(TURN_INPUT_DEFAULTS.externalMcpEnabled);
   // Being-camera / OBS push (see CameraPanel.tsx). OFF by default. Gates BOTH
   // the OBS push AND the in-app mirror panel — one checkbox, not two, per spec.
   const [cameraEnabled, setCameraEnabled] = useState(false);
@@ -1782,6 +1786,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     // Same `=== true` discipline as browserEnabled above.
     setComputerControlEnabled(data.computerControlEnabled === true);
     setAppControlEnabled(data.appControlEnabled === true);
+    setExternalMcpEnabled(data.externalMcpEnabled === true);
     setCameraEnabled(data.cameraEnabled === true);
     setAutoTriggers(parseAutoTriggers(data.autoTriggers));
     setAnchorSettings(parseAnchorSettings(data.anchorSettings));
@@ -2067,6 +2072,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
         setBrowserAllowAnyHost(pick('browserAllowAnyHost', false));
         setComputerControlEnabled(pick('computerControlEnabled', false));
         setAppControlEnabled(pick('appControlEnabled', false));
+        setExternalMcpEnabled(pick('externalMcpEnabled', false));
         setCameraEnabled(pick('cameraEnabled', false));
         setAutoTriggers(parseAutoTriggers(pick('autoTriggers', {})));
         setAnchorSettings(parseAnchorSettings(pick('anchorSettings', {})));
@@ -2165,8 +2171,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // is what keeps the dependency list complete — it caught claudeAuthMode,
   // which the old inline save-effect dep array had silently dropped.
   const buildLogData = useCallback((msgs: unknown[]) => ({
-    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
-  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
+    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, externalMcpEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
+  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, externalMcpEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
 
   useEffect(() => {
     // Skip the disk-save POST WHILE a reply is streaming (loading === true).
@@ -8944,6 +8950,30 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                 </p>
               </div>
 
+              {/* ── External MCP tools (lib/mcpExternalClients.ts)
+                  OFF by default. The servers themselves are configured once
+                  per machine in 基本設定 → その他; this checkbox is whether THIS
+                  conversation may call them. Two separate decisions on purpose:
+                  without the second one, configuring one server would hand new
+                  tools to every being on the install, with no way to decline.
+                  Also: the locked shelf checks tools by a fixed set of names,
+                  so an external write tool is not covered by it. That is why
+                  the help text says where the reach goes. */}
+              <div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={externalMcpEnabled}
+                    onChange={(e) => setExternalMcpEnabled(e.target.checked)}
+                    className="accent-red-500"
+                  />
+                  <span className="text-sm font-semibold text-foreground">{t('id.extmcp.label')}</span>
+                </label>
+                <p className="text-xs text-muted-foreground mt-1 ml-6 leading-relaxed">
+                  <Tx k="id.extmcp.help" />
+                </p>
+              </div>
+
               {/* ── Subagent (context-firewall helper) — OAuth Claude only ───── */}
               <div>
                 <label className="flex items-center gap-2 cursor-pointer">
@@ -10051,6 +10081,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       browserAllowAnyHost,
                       computerControlEnabled,
                       appControlEnabled,
+                      externalMcpEnabled,
                       cameraEnabled,
                       autoTriggers,
                       anchorSettings,

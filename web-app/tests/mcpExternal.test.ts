@@ -294,12 +294,44 @@ test('external names are in the set that decides which tool_use blocks run', () 
   );
 });
 
-test('the gate is the master switch, and it is in ONE place', () => {
-  // `prepareExternalMcp(toolUseEnabled)` — not the per-tool checkboxes, and not
-  // written out twice. The two call sites are in two functions that do not
-  // share a scope (streamViaAnthropicCompat and POST); duplicating the body
-  // would make it the sixth copy of `Glob`.
-  const calls = ROUTE.match(/prepareExternalMcp\(toolUseEnabled\)/g) || [];
+test('BOTH gates are required, and the pair is written the same way twice', () => {
+  // The master switch AND this conversation's own grant. The two call sites are
+  // in two functions that do not share a scope (streamViaAnthropicCompat and
+  // POST); duplicating the body would make it the sixth copy of `Glob`, so the
+  // gate expression is the only thing allowed to repeat.
+  const calls = ROUTE.match(/prepareExternalMcp\(toolUseEnabled && externalMcpEnabled\)/g) || [];
   assert.equal(calls.length, 2, `expected both tool-bearing functions to call it, found ${calls.length}`);
-  assert.ok(!/prepareExternalMcp\((?!toolUseEnabled\))/.test(ROUTE), 'something passes a different gate');
+  // Anything else passed to it is a different gate: a narrower one silently
+  // removes the tools, a wider one silently grants them to every conversation.
+  assert.ok(
+    !/prepareExternalMcp\((?!toolUseEnabled && externalMcpEnabled\))/.test(ROUTE),
+    'something passes a different gate to prepareExternalMcp',
+  );
+});
+
+test('the per-conversation grant defaults to OFF everywhere it is read', () => {
+  // Three readers, three files, one answer. A default of ON in any single one
+  // of them is a grant nobody asked for, and the other two cannot see it.
+  const defaults = fs.readFileSync(path.join(process.cwd(), 'src/lib/turnInputDefaults.ts'), 'utf-8');
+  assert.ok(/externalMcpEnabled:\s*false/.test(defaults), 'turn-input default is not false');
+
+  // The request body: `= false` in the destructuring, so a body that never
+  // mentions the field cannot turn it on.
+  assert.ok(/externalMcpEnabled\s*=\s*false,/.test(ROUTE), 'route body default is not false');
+
+  // Reading a saved conversation: `bool()` is the shared reader that treats
+  // anything but an explicit true as false, which is what makes an old log
+  // (written before this flag existed) read as OFF rather than undefined.
+  const fromLog = fs.readFileSync(path.join(process.cwd(), 'src/lib/turnInputFromLog.ts'), 'utf-8');
+  assert.ok(/externalMcpEnabled:\s*bool\(log, 'externalMcpEnabled'\)/.test(fromLog), 'log reader is not the bool() one');
+});
+
+test('the grant survives the trip to the wire', () => {
+  // A capability that the panel stores but the body builder drops is the worst
+  // shape: the checkbox is ticked, the conversation is saved with it on, and
+  // the tools never arrive. Measured by presence in the builder, both as a
+  // declared field and as a copied one.
+  const body = fs.readFileSync(path.join(process.cwd(), 'src/lib/turnRequestBody.ts'), 'utf-8');
+  assert.ok(/externalMcpEnabled:\s*boolean;/.test(body), 'not declared on the input type');
+  assert.ok(/externalMcpEnabled:\s*input\.externalMcpEnabled,/.test(body), 'not copied onto the wire body');
 });

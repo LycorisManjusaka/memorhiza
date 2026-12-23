@@ -1077,6 +1077,7 @@ async function streamClaudeViaAgentSDK(args: {
   browserAllowAnyHost: boolean;    // per-Entity: drop the allowlist entirely
   computerControlEnabled: boolean; // per-Entity: expose the OS-level mouse/keyboard/screen tools
   appControlEnabled: boolean;      // per-Entity: expose the UI-Automation app tools (separate toggle on purpose)
+  externalMcpEnabled: boolean;     // per-Entity: expose tools published by external MCP servers
   convoId: string;                 // conversation id — scopes letter announcements
   keys: any;                       // API keys, for routing a non-Claude subagent
   injectTurnId: string;            // per-turn id for mid-turn partner interjections
@@ -1085,7 +1086,7 @@ async function streamClaudeViaAgentSDK(args: {
   turnAbort: AbortController;      // fires on browser Stop (req.signal) or the stop key — see POST
   betrayalSend: GuardedSender;     // guarded SSE writer — see lib/betrayalGuard.ts
 }): Promise<Response> {
-  const { oauthToken, model, systemPrompt, processedMessages, resumeSessionId, modelSelectedPayload, modelParams, folderName, toolUseEnabled, senseEvents, enableReadConversation, agentFullSystemAccess, agentDangerousTools, agentReadOnlyTools, instructionOverrides, language, uiLang, classifierNoticeVaccine, askUserEnabled, askUserTimeoutMs, handoff, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, convoId, keys, injectTurnId, hiddenAttachmentsAccessible, conversationAttachmentRefs, turnAbort, betrayalSend } = args;
+  const { oauthToken, model, systemPrompt, processedMessages, resumeSessionId, modelSelectedPayload, modelParams, folderName, toolUseEnabled, senseEvents, enableReadConversation, agentFullSystemAccess, agentDangerousTools, agentReadOnlyTools, instructionOverrides, language, uiLang, classifierNoticeVaccine, askUserEnabled, askUserTimeoutMs, handoff, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, externalMcpEnabled, convoId, keys, injectTurnId, hiddenAttachmentsAccessible, conversationAttachmentRefs, turnAbort, betrayalSend } = args;
   // Human-facing notices only. NOT a replacement for `language` — that one
   // feeds the hidden instructions and the Base Binding, i.e. the being's own
   // context. See lib/noticeLanguage.ts.
@@ -3587,6 +3588,7 @@ async function streamViaAnthropicCompat(args: {
   browserAllowAnyHost: boolean;
   computerControlEnabled: boolean;
   appControlEnabled: boolean;
+  externalMcpEnabled: boolean;
   convoId: string;
   keys: any;
   injectTurnId: string;
@@ -3604,7 +3606,7 @@ async function streamViaAnthropicCompat(args: {
     instructionOverrides, language, uiLang, askUserEnabled, askUserTimeoutMs, handoff,
     subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingInterjectEnabled,
     browserEnabled, browserAllowedHosts, browserAllowAnyHost,
-    computerControlEnabled, appControlEnabled, convoId, keys, injectTurnId, maxToolRounds,
+    computerControlEnabled, appControlEnabled, externalMcpEnabled, convoId, keys, injectTurnId, maxToolRounds,
     hiddenAttachmentsAccessible, conversationAttachmentRefs, turnAbort, betrayalSend,
   } = args;
   // Human-facing notices only — see the same const in streamClaudeViaAgentSDK.
@@ -3710,13 +3712,15 @@ async function streamViaAnthropicCompat(args: {
   // ポリシー. So the index is built here and each route's declaration builder
   // and dispatcher reads the SAME index.
   //
-  // The gate is `toolUseEnabled` — the master switch — and NOT the individual
-  // tool checkboxes. A being with tools off gets none of these; a being who
-  // merely unticked Bash still gets them. (The other direction is the bug
-  // recorded at the `nexusTools.length > 0` umbrella below: hanging a tool off
-  // the wrong condition makes it vanish with no error.) This rule is stated in
-  // the settings panel, so it is not a hidden one.
-  const { entries: externalToolEntries, run: runExternalMcpTool } = await prepareExternalMcp(toolUseEnabled);
+  // TWO gates, both required: the master tool switch, and this conversation's
+  // own `externalMcpEnabled` (default OFF, like every other widening). The
+  // servers are configured once per machine; being allowed to call them is a
+  // per-conversation grant. Not the individual tool checkboxes, though — a
+  // being who merely unticked Bash still gets these. (The other direction is
+  // the bug recorded at the `nexusTools.length > 0` umbrella below: hanging a
+  // tool off the wrong condition makes it vanish with no error.)
+  const { entries: externalToolEntries, run: runExternalMcpTool } =
+    await prepareExternalMcp(toolUseEnabled && externalMcpEnabled);
 
   // ── Tool definitions in Anthropic {name, description, input_schema} form ─
   const tools: any[] = [];
@@ -4831,6 +4835,12 @@ export async function POST(req: Request) {
       // control tree rather than the screen), and it is usable by a vessel with
       // no vision at all — so the two are granted and refused independently.
       appControlEnabled = false,
+      // Tools published by an external MCP server (lib/mcpExternalClients.ts).
+      // The servers are configured once per machine, but reaching them is a
+      // per-conversation grant like every other widening above: without this,
+      // one configured server hands new tools to every being on the install,
+      // and no conversation could decline.
+      externalMcpEnabled = false,
       subagentEnabled = false,
       subagentModel = '',
       // Provider family of the subagent model (e.g. 'GLM', 'Claude', 'Grok').
@@ -5940,13 +5950,14 @@ export async function POST(req: Request) {
     // のは Memorhiza のポリシー. The same call is made in
     // streamViaAnthropicCompat, which does not share this scope.
     //
-    // The gate inside prepareExternalMcp is `toolUseEnabled` — the master
-    // switch — and NOT the individual tool checkboxes. A being with tools off
-    // gets none of these; a being who merely unticked Bash still gets them.
-    // (The other direction is the bug recorded at the `nexusTools.length > 0`
+    // TWO gates, both required: the master tool switch, and this conversation's
+    // own `externalMcpEnabled` (default OFF). Not the individual tool
+    // checkboxes — a being who merely unticked Bash still gets these. (The
+    // other direction is the bug recorded at the `nexusTools.length > 0`
     // umbrella: hanging a tool off the wrong condition makes it vanish with no
-    // error.) This rule is stated in the settings panel, so it is not hidden.
-    const { entries: externalToolEntries, run: runExternalMcpTool } = await prepareExternalMcp(toolUseEnabled);
+    // error.)
+    const { entries: externalToolEntries, run: runExternalMcpTool } =
+      await prepareExternalMcp(toolUseEnabled && externalMcpEnabled);
 
     // Build the effective system prompt. If tool use is enabled, append the
     // user-configured tool instruction. Workspace file discovery is on-demand
@@ -6010,6 +6021,7 @@ export async function POST(req: Request) {
           browserAllowAnyHost,
           computerControlEnabled,
           appControlEnabled,
+          externalMcpEnabled,
           convoId,
           keys,
           injectTurnId,
@@ -10254,6 +10266,7 @@ export async function POST(req: Request) {
         browserAllowAnyHost,
         computerControlEnabled,
         appControlEnabled,
+        externalMcpEnabled,
         convoId,
         keys,
         injectTurnId,

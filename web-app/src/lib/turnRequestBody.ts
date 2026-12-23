@@ -118,6 +118,7 @@ export interface TurnRequestInput {
   browserAllowAnyHost: boolean;
   computerControlEnabled: boolean;
   appControlEnabled: boolean;
+  externalMcpEnabled: boolean;
 
   instructionOverrides: Record<string, string>;
   /**
@@ -239,6 +240,7 @@ export function buildTurnRequestBody(
     browserAllowAnyHost: input.browserAllowAnyHost,
     computerControlEnabled: input.computerControlEnabled,
     appControlEnabled: input.appControlEnabled,
+    externalMcpEnabled: input.externalMcpEnabled,
     instructionOverrides: input.instructionOverrides,
     // BEING-FACING. Picks which built-in language the hidden instructions
     // default to (85 keys in DEFAULT_AGENT_INSTRUCTIONS_JA, the Base Binding

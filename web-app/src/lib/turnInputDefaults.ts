@@ -60,6 +60,7 @@ export type TurnInputDefaultKeys =
   | 'browserAllowAnyHost'
   | 'computerControlEnabled'
   | 'appControlEnabled'
+  | 'externalMcpEnabled'
   | 'subagentModel'
   | 'subagentFamily'
   | 'instructionOverrides'
@@ -157,6 +158,11 @@ export const TURN_INPUT_DEFAULTS: TurnInputDefaults = {
   browserAllowAnyHost: false,
   computerControlEnabled: false,
   appControlEnabled: false,
+  // Default OFF, like every other reach-widening capability. The servers are
+  // configured per machine, but whether a given conversation may call them is
+  // a per-conversation decision — otherwise one configured server silently
+  // hands new tools to every being on the install.
+  externalMcpEnabled: false,
   subagentModel: '',
   subagentFamily: '',
   instructionOverrides: {},
