@@ -4608,7 +4608,17 @@ def cmd_fnreply(args):
                              "viaScreen": via_screen, "viaWire": via_wire,
                              "viaWireCall": via_wire_call,
                              "pendingCalls": pending, "pageCalls": page_calls})
-        out(f"[ok] function response answered; "
+        # ⚠ "answered" was false on exactly ONE path, and the plumbing was
+        # never wrong: `blank` is handed to Memorhiza three lines up, so the
+        # amber notice the operator reads has always said the right thing.
+        # Only THIS line — the one a person greps in server.log — called an
+        # empty final chunk an answer. Seen three times (2026-12-20 chunks
+        # 89->90; カナ 12-22 96->97; 睡 12-23 96->97) and written off twice as
+        # "unexplained" before the third made the shape obvious. The result
+        # still goes back as ok:True because the tool results ARE recorded;
+        # what did not arrive is the model's next move.
+        out((f"[x] the page ended the answer empty (results recorded); " if blank
+             else f"[ok] function response answered; ")
             + (f"call read off the screen ({len(fresh)})" if via_screen
                else f"call read off the wire ({len(fresh)})" if via_wire_call
                else f"answer read off the wire ({len(fresh)})" if via_wire

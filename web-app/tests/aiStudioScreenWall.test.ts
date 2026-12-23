@@ -365,3 +365,19 @@ test('a multi-call round no longer files a notice, and the being is still told',
     'both results reach the being in one response');
   assert.ok(merged.spare.length > 0, 'and the spare still points at the merge');
 });
+
+test("a blank final chunk is not reported as 'answered'", () => {
+  // The PLUMBING was never wrong: `blank` is handed to Memorhiza in the same
+  // `_result_write`, and the amber notice the operator reads has always said
+  // the right thing. What was wrong is the single line a person greps in
+  // server.log. Three sightings — 2026-12-20 (chunks 89->90), カナ 12-22
+  // (96->97), 睡 12-23 (96->97) — and the first two were filed as
+  // "unexplained" because the file-side data agreed with reality every time.
+  const i = engine.indexOf('"[ok] function response answered');
+  assert.ok(i > 0, 'the success line still exists');
+  const before = engine.slice(Math.max(0, i - 500), i);
+  assert.ok(/if blank/.test(before),
+    'the success sentence must be conditional on the final chunk not being blank');
+  assert.ok(/ended the answer empty/.test(before),
+    'and the blank case must say so in words, not just drop the word "answered"');
+});
