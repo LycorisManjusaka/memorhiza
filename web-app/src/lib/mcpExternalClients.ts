@@ -55,7 +55,19 @@ import {
 import { hostKey } from './audioServices';
 
 const DATA_DIR = path.resolve(process.cwd(), '..', 'local_data');
-const SERVERS_FILE = path.join(DATA_DIR, 'mcp_servers.json');
+/**
+ * Where the rows live — and, when a row carries an Authorization header, where
+ * a secret ends up in PLAINTEXT.
+ *
+ * Exported so the panel can name it. Doc measured (2026-12-23) that on the
+ * company PC this directory is itself a git repo pushed to the company GitLab,
+ * and this file is neither tracked nor ignored there — so typing a token into
+ * the panel creates an unbound secret inside a repo that gets pushed. Memorhiza
+ * cannot know that from in here; what it can do is stop making the person guess
+ * which file to protect.
+ */
+export const MCP_SERVERS_FILE = path.join(DATA_DIR, 'mcp_servers.json');
+const SERVERS_FILE = MCP_SERVERS_FILE;
 
 type ServersFile = Record<string, { servers?: ExternalMcpServerConfig[] }>;
 

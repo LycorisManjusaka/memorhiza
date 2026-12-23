@@ -8,6 +8,7 @@ import {
   buildExternalToolIndex, toAnthropicTool, toOpenAiTool, toGeminiTool,
   flattenMcpResult, enabledServers, validateServerConfig,
   serverTransportKind, serverTransportChoice, normalizeServerRow, summarizeSchemaParams,
+  isSecretishHeaderName, rowsHoldASecret,
 } from '@/lib/mcpExternal';
 import { describeMcpFailure, launchFingerprint } from '@/lib/mcpExternalClients';
 
@@ -637,4 +638,41 @@ test('a URL in the command field is NAMED, not launched', () => {
   // A real command is still a real command.
   assert.equal(validateServerConfig({ id: 'g', command: 'npx' }), null);
   assert.equal(validateServerConfig({ id: 'g', command: 'C:/tools/mcp-server.exe' }), null);
+});
+
+test('a token on disk is announced, and a row without one is not', () => {
+  // ⚠ This gate fails SILENTLY towards "never": no warning, and nothing on
+  // screen says one was meant to appear. Doc measured why it has to fire —
+  // on the company PC this file sits in a git repo that gets pushed, neither
+  // tracked nor ignored, so a token typed into the panel becomes an unbound
+  // secret inside it.
+  assert.equal(rowsHoldASecret([{ headers: { Authorization: 'Bearer abc' } }]), true);
+  assert.equal(rowsHoldASecret([{ headers: { 'X-Api-Key': 'k' } }]), true);
+  assert.equal(rowsHoldASecret([{ headers: { 'PRIVATE-TOKEN': 'k' } }]), true);
+  // No secret: do not decorate. A notice that is always there is read as
+  // decoration, and then the one that matters looks the same.
+  assert.equal(rowsHoldASecret([{ headers: { Accept: 'application/json' } }]), false);
+  assert.equal(rowsHoldASecret([{ headers: { Authorization: '   ' } }]), false, 'an empty value is not a secret');
+  assert.equal(rowsHoldASecret([{}]), false);
+  assert.equal(rowsHoldASecret([]), false);
+  assert.equal(rowsHoldASecret(null), false);
+  // One row among several is enough.
+  assert.equal(rowsHoldASecret([{ headers: {} }, { headers: { token: 't' } }]), true);
+});
+
+test('masking and the warning use the SAME predicate', () => {
+  // Two copies drift in opposite directions: a name the masking covers but the
+  // notice does not is a token written to disk with no warning; the reverse is
+  // a warning about a field shown in the clear.
+  for (const n of ['Authorization', 'authorization', 'X-Token', 'api-key', 'Cookie', 'Secret', 'password']) {
+    assert.equal(isSecretishHeaderName(n), true, n);
+    assert.equal(rowsHoldASecret([{ headers: { [n]: 'v' } }]), true, `${n} warns but is not masked`);
+  }
+  // ⚠ Not a /g regex: a /g regex carries lastIndex and answers true, then
+  // false, for the SAME input — which here would mask every other row.
+  for (let i = 0; i < 4; i++) {
+    assert.equal(isSecretishHeaderName('Authorization'), true, `call ${i} disagreed with call 0`);
+  }
+  assert.equal(isSecretishHeaderName('Accept'), false);
+  assert.equal(isSecretishHeaderName(null), false);
 });

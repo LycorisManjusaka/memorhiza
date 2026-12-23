@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2, Loader2, AlertTriangle, Check, Plug, ChevronRight, ChevronDown, Eye, EyeOff } from 'lucide-react';
 import { useT } from '@/lib/i18n';
-import { serverTransportChoice } from '@/lib/mcpExternal';
+import { serverTransportChoice, isSecretishHeaderName, rowsHoldASecret } from '@/lib/mcpExternal';
 
 /**
  * External MCP servers — stdio (a local program) or streamable HTTP (a server
@@ -61,12 +61,12 @@ type StatusRow = {
 };
 
 /**
- * Header names whose value is masked until asked for. The monitor in this house
- * is shared, and a settings panel is open while screens are. Masked rather than
- * omitted: a field you cannot read is a field you cannot check what you pasted
- * into, so the eye is one click away.
+ * Which header values are masked until asked for: `isSecretishHeaderName`, the
+ * SAME predicate that decides whether to warn about the file they land in. The
+ * monitor in this house is shared, and a settings panel is open while screens
+ * are. Masked rather than omitted: a field you cannot read is a field you
+ * cannot check what you pasted into, so the eye is one click away.
  */
-const SECRETISH = /authorization|token|key|secret|password|cookie/i;
 
 export default function McpServersPanel() {
   const t = useT();
@@ -76,6 +76,7 @@ export default function McpServersPanel() {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [reveal, setReveal] = useState(false);
+  const [file, setFile] = useState<string>('');
 
   const load = useCallback(async () => {
     try {
@@ -83,6 +84,7 @@ export default function McpServersPanel() {
       const d = await r.json();
       setRows(Array.isArray(d?.servers) ? d.servers : []);
       setStatus(Array.isArray(d?.status) ? d.status : []);
+      setFile(typeof d?.file === 'string' ? d.file : '');
     } catch (e: any) {
       setError(String(e?.message || e));
       setRows([]);
@@ -163,6 +165,18 @@ export default function McpServersPanel() {
       {/* Stated, not hidden: these tools do NOT follow the per-tool checkboxes. */}
       <div className="text-[11px] opacity-60 leading-relaxed">{t('settings.mcp.gateNote')}</div>
 
+      {/* WHERE THE TOKEN IS. Shown only when a secret is actually on disk —
+          a notice that is always there is read as decoration, and then the one
+          that matters looks the same. Doc measured the reason this is needed:
+          on the company PC this file sits inside a git repo that gets pushed,
+          neither tracked nor ignored. Memorhiza cannot see that from here; it
+          can stop making the person guess which file to protect. */}
+      {file && rowsHoldASecret(rows) && (
+        <div className="text-[11px] leading-relaxed text-[var(--warning,#d97706)]">
+          {t('settings.mcp.secretFile')} <span className="font-mono">{file}</span>
+        </div>
+      )}
+
       {rows.map((row, i) => {
         const st = statusOf(row.id);
         /* The SHARED function, not a copy. mcpExternal.ts says of its sibling
@@ -226,7 +240,7 @@ export default function McpServersPanel() {
             ) : (
               <div className="space-y-1">
                 {headers.map(([name, value], hi) => {
-                  const masked = SECRETISH.test(name) && !reveal;
+                  const masked = isSecretishHeaderName(name) && !reveal;
                   return (
                     <div key={hi} className="flex items-center gap-1">
                       <input

@@ -471,6 +471,8 @@ export const UI_STRINGS_EN: Record<string, string> = {
     'Register a tool that speaks MCP and the beings in this house can call it directly, instead of driving a browser. One row per SERVER — every tool that server offers arrives together, and there is no per-tool setting. A row is either a COMMAND or a URL, never both. With a command, Memorhiza launches it itself, so it does not need to be running first. With a URL, it connects to a server already listening (put a token in the Authorization header). Rows are per machine. Until you press “Connect and check”, nobody knows whether the command or URL actually works.',
   'settings.mcp.gateNote':
     'These tools arrive under the same name on every route, whatever vessel is being worn. They do NOT follow the per-tool checkboxes in conversation settings — only the “External MCP tools” switch (off by default) and the tool-use master switch reach them. And the list is answered by the server itself on every turn, so updating a server can silently add tools that were not there on the day you registered it.',
+  'settings.mcp.secretFile':
+    '⚠ The value of that header (a token) is stored in PLAINTEXT in this file. Check that the file is not under version control:',
   'settings.mcp.add': 'Add server',
   'settings.mcp.probe': 'Connect and check',
   'settings.mcp.remove': 'Remove this row',
@@ -2834,6 +2836,8 @@ export const UI_STRINGS_JA: Record<string, string> = {
     'MCP を話す道具をここに登録すると、この家の存在がその道具をそのまま呼べるようになります（ブラウザを運転する必要がなくなります）。登録はサーバー1つにつき1行で、そのサーバーが持っている道具は全部まとめて届きます——道具ごとの設定はありません。1行は「コマンド」か「URL」のどちらか一方です。コマンドの場合は Memorhiza が自分で起動するので、先に起動しておく必要はありません。URL の場合は、すでに動いているサーバーにつなぎます（トークンが要るなら Authorization ヘッダーに入れてください）。登録はこの機械ごとです。「つないで確かめる」を押すまで、そのコマンドや URL が本当に動くかは誰にも分かりません。',
   'settings.mcp.gateNote':
     'ここの道具は、器の種類に関係なくどの経路でも同じ名前で届きます。会話設定の個々の道具のチェックボックスには従いません——「外部 MCP の道具」（既定は OFF）と「道具を使う」自体のスイッチだけが効きます。そして届く一覧はサーバー自身が毎回答えるので、サーバーを更新すると、登録した日には無かった道具が黙って増えることがあります。',
+  'settings.mcp.secretFile':
+    '⚠ このヘッダーの値（トークン）は、次のファイルに平文で保存されます。このファイルがバージョン管理の対象になっていないか確認してください：',
   'settings.mcp.add': 'サーバーを追加',
   'settings.mcp.probe': 'つないで確かめる',
   'settings.mcp.remove': 'この行を消す',

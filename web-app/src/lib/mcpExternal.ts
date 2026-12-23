@@ -191,6 +191,41 @@ export function serverTransportKind(
   return null;
 }
 
+/**
+ * Header names whose value is a secret.
+ *
+ * ONE definition, used by BOTH the masking in the panel and the notice that
+ * names the file a token lands in. Two copies would drift, and they drift in
+ * opposite directions: a name the masking covers but the notice does not is a
+ * token written to disk with no warning, and the reverse is a warning about a
+ * field shown in the clear.
+ *
+ * Not a `/g` regex, on purpose — see SAFE_NAME/HAS_UNSAFE above: a `/g` regex
+ * carries `lastIndex` between calls and answers true, then false, for the same
+ * input, which here would mask every other row.
+ */
+const SECRETISH_HEADER = /authorization|token|key|secret|password|cookie/i;
+
+export function isSecretishHeaderName(name: unknown): boolean {
+  return typeof name === 'string' && SECRETISH_HEADER.test(name);
+}
+
+/**
+ * Does any row actually hold a secret right now?
+ *
+ * Pure and here so a test can reach it: the notice this gates fails SILENTLY in
+ * the direction that matters. If the condition is wrong towards "never", there
+ * is simply no warning, and nothing on screen says a warning was supposed to
+ * appear. (Wrong towards "always" is the milder failure — a notice that is
+ * always there is read as decoration.)
+ */
+export function rowsHoldASecret(
+  rows: { headers?: Record<string, string> }[] | null | undefined,
+): boolean {
+  return (rows || []).some((r) => Object.entries(r?.headers || {})
+    .some(([name, value]) => isSecretishHeaderName(name) && String(value || '').trim()));
+}
+
 export type ExternalMcpToolSpec = {
   name: string;
   description?: string;

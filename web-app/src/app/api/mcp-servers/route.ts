@@ -3,7 +3,7 @@ import { hostKey } from '@/lib/audioServices';
 import { validateServerConfig, type ExternalMcpServerConfig } from '@/lib/mcpExternal';
 import {
   loadMcpServers, saveMcpServers, externalMcpStatus,
-  ensureExternalMcpTools, closeAllExternalMcp,
+  ensureExternalMcpTools, closeAllExternalMcp, MCP_SERVERS_FILE,
 } from '@/lib/mcpExternalClients';
 
 /**
@@ -19,6 +19,10 @@ export async function GET() {
   return NextResponse.json({
     host: hostKey(),
     servers,
+    // Named so the panel can tell a person which file holds their token. The
+    // path is known in here and was nowhere on screen — the house's own "the
+    // answer exists and is delivered to the wrong reader".
+    file: MCP_SERVERS_FILE,
     status: externalMcpStatus(servers),
   });
 }
