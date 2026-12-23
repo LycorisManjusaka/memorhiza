@@ -566,6 +566,55 @@ export function flattenMcpResult(result: unknown): string {
   return head + text;
 }
 
+/**
+ * One row, in the shape the Claude Agent SDK's `mcpServers` option wants.
+ *
+ * ⚠ Here because the OAuth route is the ONE route that does not open its own
+ * connection — it hands a config to the SDK, which spawns or fetches on its
+ * own. The first version of that config said `type: 'stdio'` for every row,
+ * inline in route.ts. A URL row became a stdio config with `command:
+ * undefined`, the SDK had nothing to spawn, and because MCP startup is
+ * non-blocking there nobody was told. Doc hit it on 2026-12-23 with a green
+ * 確認済み on screen and zero GitLab tools in the turn.
+ *
+ * Pure, and out here, so the mapping can be checked by RUNNING it. Inline it
+ * could only be checked by grepping route.ts for the word 'stdio' — and a test
+ * that reads source text goes green on a comment, which has happened nine times
+ * this week.
+ *
+ * `bearer` is passed in rather than read: the token lives behind an async
+ * refresh in mcpOAuth.ts, and a function that reaches for it could not be
+ * tested without a token on disk.
+ */
+export function toAgentSdkServerConfig(
+  config: ExternalMcpServerConfig,
+  bearer?: string | null,
+): Record<string, unknown> | null {
+  const kind = serverTransportKind(config);
+  if (!kind) return null;
+  if (kind === 'http') {
+    const headers: Record<string, string> = { ...(config.headers || {}) };
+    // Last word to the live token: a row can carry BOTH a hand-typed header and
+    // an OAuth grant (a leftover from before the row was switched over), and the
+    // refreshed one is the credential the server will actually accept.
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    return {
+      type: 'http',
+      url: String(config.url),
+      ...(Object.keys(headers).length ? { headers } : {}),
+    };
+  }
+  return {
+    type: 'stdio',
+    command: String(config.command),
+    args: config.args || [],
+    // Merged, not replaced — the Agent SDK's own `env` option REPLACES the
+    // child environment (Layer 3), and this nested one behaves the same way.
+    env: { ...(process.env as Record<string, string>), ...(config.env || {}) },
+    ...(config.cwd ? { cwd: config.cwd } : {}),
+  };
+}
+
 /** The rows that should actually be opened. */
 export function enabledServers(servers: ExternalMcpServerConfig[] | null | undefined): ExternalMcpServerConfig[] {
   return (servers || []).filter((s) => s && s.id && serverTransportKind(s) && s.enabled !== false);

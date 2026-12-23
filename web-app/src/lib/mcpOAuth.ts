@@ -283,3 +283,73 @@ export function makeOAuthProvider(
 export function rowNeedsOAuth(c: ExternalMcpServerConfig | null | undefined): boolean {
   return serverUsesOAuth(c) && Boolean(String(c?.url || '').trim());
 }
+
+/**
+ * How much life an access token must still have to be handed to the OAuth route.
+ *
+ * ⚠ This number exists because of an ASYMMETRY that cannot be removed from here.
+ * The five non-OAuth routes hold their own transport, so the SDK's provider
+ * refreshes an expiring token mid-turn and nothing is noticed. The OAuth route
+ * does not get a transport: the Agent SDK opens the connection itself, from a
+ * config whose `headers` are fixed at startup. A token that dies at minute six
+ * of a ten-minute turn cannot be replaced while that turn runs.
+ *
+ * So the check is not "is it valid now" but "will it outlive a long turn".
+ * Ten minutes is the house's observed long turn, not a value from any spec.
+ */
+const OAUTH_BEARER_MIN_REMAINING_MS = 10 * 60 * 1000;
+
+/**
+ * A usable access token for a row, refreshing first if it is nearly out.
+ *
+ * For the OAuth route only. Returns null when there is nothing to hand over —
+ * never a stale token, because a stale one produces a 401 deep inside a turn,
+ * while null lets the caller say the sentence that names the button.
+ *
+ * ⚠ `expiresIn` is what the server REPORTED, and some report nothing. With no
+ * expiry the token is passed through: a token that may be dead beats no token,
+ * since the failure then carries the server's own words. Guessing a lifetime
+ * would mean refreshing on a schedule nobody published.
+ */
+export async function bearerForOAuthRow(
+  config: ExternalMcpServerConfig,
+): Promise<{ token: string } | { token: null; why: string }> {
+  const rec = await loadOAuthRecord(config.id);
+  const status = describeOAuthRecord(rec);
+  if (!status.authorized) return { token: null, why: describeOAuthNeeded(config.id, status) };
+
+  const tokens = rec.tokens as Record<string, unknown>;
+  const access = String(tokens.access_token || '');
+  const expiresAt = (rec.authorizedAt && rec.expiresIn)
+    ? rec.authorizedAt + rec.expiresIn * 1000
+    : null;
+  if (expiresAt === null || expiresAt - Date.now() > OAUTH_BEARER_MIN_REMAINING_MS) {
+    return { token: access };
+  }
+
+  // Nearly out. `auth()` refreshes when a refresh token exists; when consent is
+  // needed instead it calls `redirectToAuthorization`, and the sink below is
+  // deliberately empty, so it returns without throwing and without a new token.
+  try {
+    const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js');
+    await auth(
+      makeOAuthProvider(config.id, {
+        redirectUri: String(rec.redirectUri || ''),
+        clientId: config.oauthClientId,
+      }) as any,
+      { serverUrl: String(config.url) },
+    );
+  } catch (e: any) {
+    // Not fatal on its own: the old token may still have minutes left, and a
+    // 401 carrying the server's words is more use than a refusal carrying mine.
+    console.error(`[mcp] refresh failed for "${config.id}":`, String(e?.message || e));
+  }
+
+  const after = await loadOAuthRecord(config.id);
+  const fresh = String((after.tokens as any)?.access_token || '');
+  if (fresh && fresh !== access) return { token: fresh };
+  // Same token back. Hand it over anyway if it has not actually expired yet —
+  // the refresh may have been declined for a reason the server will restate.
+  if (expiresAt > Date.now()) return { token: access };
+  return { token: null, why: describeOAuthNeeded(config.id, describeOAuthRecord(after)) };
+}

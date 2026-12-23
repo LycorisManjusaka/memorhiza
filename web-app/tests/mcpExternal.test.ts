@@ -8,7 +8,7 @@ import {
   buildExternalToolIndex, toAnthropicTool, toOpenAiTool, toGeminiTool,
   flattenMcpResult, enabledServers, validateServerConfig,
   serverTransportKind, serverTransportChoice, normalizeServerRow, summarizeSchemaParams,
-  isSecretishHeaderName, rowsHoldASecret,
+  isSecretishHeaderName, rowsHoldASecret, toAgentSdkServerConfig,
   MCP_OAUTH_CALLBACK_PATH, mcpOAuthRedirectUri, serverUsesOAuth,
 } from '@/lib/mcpExternal';
 import { describeMcpFailure, launchFingerprint, isUnauthorized } from '@/lib/mcpExternalClients';
@@ -815,4 +815,74 @@ test('only an OAuth row with a URL gets a provider', () => {
   assert.equal(rowNeedsOAuth({ id: 'g', auth: 'oauth' }), false);
   assert.equal(rowNeedsOAuth({ id: 'g', url: 'https://h/mcp' }), false);
   assert.equal(rowNeedsOAuth({ id: 'g', command: 'npx', auth: 'oauth' }), false);
+});
+
+// ── 2026-12-23 evening: Doc's "green, and no tools" ─────────────────────────
+// OAuth showed 確認済み, the checkbox was on, and not one GitLab tool existed in
+// his turn. Two separate causes, and the tests below pin both. The first is the
+// mapping; the second is that the OAuth route never read what the SDK reports.
+
+test('a URL row is handed to the Agent SDK as http, never as stdio', () => {
+  // THE BUG. `type` was hardcoded to 'stdio' for every row, so a URL row became
+  // a stdio config with `command: undefined` — the SDK had nothing to spawn.
+  const http = toAgentSdkServerConfig({ id: 'gitlab', url: 'https://h/api/v4/mcp', auth: 'oauth' })!;
+  assert.equal(http.type, 'http');
+  assert.equal(http.url, 'https://h/api/v4/mcp');
+  // The two keys that only belong to the other shape must be absent, not empty:
+  // `command: undefined` is what made the failure look like a working config.
+  assert.ok(!('command' in http), 'an http config must carry no command key at all');
+  assert.ok(!('args' in http));
+
+  const stdio = toAgentSdkServerConfig({ id: 'local', command: 'npx', args: ['-y', 's'] })!;
+  assert.equal(stdio.type, 'stdio');
+  assert.equal(stdio.command, 'npx');
+  assert.ok(!('url' in stdio), 'a stdio config must carry no url key at all');
+});
+
+test('a row that is neither shape is dropped rather than half-built', () => {
+  // A row still being typed. Returning a config with two undefined fields is
+  // how the original bug reached the SDK in the first place.
+  assert.equal(toAgentSdkServerConfig({ id: 'half' }), null);
+  assert.equal(toAgentSdkServerConfig({ id: 'half', url: '   ' }), null);
+});
+
+test('the OAuth bearer wins over a hand-typed Authorization header', () => {
+  // A row can hold both: a token typed in before the row was switched to OAuth,
+  // and a grant. GitLab refuses the typed one (Doc measured 403), so the live
+  // token has to be the credential that ships — not merged, not appended.
+  const both = toAgentSdkServerConfig(
+    { id: 'g', url: 'https://h/mcp', auth: 'oauth', headers: { Authorization: 'Bearer OLD', 'X-Keep': 'yes' } },
+    'FRESH',
+  )!;
+  assert.equal((both.headers as any).Authorization, 'Bearer FRESH');
+  assert.equal((both.headers as any)['X-Keep'], 'yes', 'other headers must survive');
+
+  // And with no bearer the typed header is left exactly as it was: some servers
+  // really do want a static token, and that half was measured against one.
+  const typed = toAgentSdkServerConfig(
+    { id: 'g', url: 'https://h/mcp', headers: { Authorization: 'Bearer OLD' } },
+  )!;
+  assert.equal((typed.headers as any).Authorization, 'Bearer OLD');
+});
+
+test('a server with no headers at all gets no headers key', () => {
+  // `headers: {}` is not the same as no headers: it is a claim about the
+  // request that nothing checked.
+  const bare = toAgentSdkServerConfig({ id: 'g', url: 'https://h/mcp' })!;
+  assert.ok(!('headers' in bare));
+});
+
+test('the OAuth route reads the per-server status the SDK reports', () => {
+  // The instrument that was missing. MCP startup is non-blocking on this route,
+  // so a server that never connects produces no error anywhere — the panel only
+  // knows about clients THIS process opens. The init message has carried
+  // `mcp_servers: [{name, status}]` all along and nothing read it.
+  const src = fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/route.ts'), 'utf-8')
+    .split('\n').filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*')).join('\n');
+  assert.match(src, /sub === 'init'/, 'the init subtype must be handled');
+  assert.match(src, /mcp_servers/, 'the init message\'s server list must be read');
+  assert.match(src, /!== 'connected'/, 'the report must be compared against connected');
+  // Only user-configured servers: a line every turn about the in-process
+  // `nexus` server would be a warning that fires when everything is fine.
+  assert.match(src, /externalMcpIds/, 'the comparison must be scoped to configured servers');
 });

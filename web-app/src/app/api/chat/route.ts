@@ -390,9 +390,10 @@ async function emitToolResult(enqueue: (o: any) => void, name: string, content: 
 import { runSubagent } from '@/lib/subagent';
 import { messageGetsTimeTag } from '@/lib/timeTagRule';
 import {
-  isExternalMcpToolName, enabledServers,
+  isExternalMcpToolName, enabledServers, toAgentSdkServerConfig,
   toAnthropicTool, toOpenAiTool, toGeminiTool,
 } from '@/lib/mcpExternal';
+import { rowNeedsOAuth, bearerForOAuthRow } from '@/lib/mcpOAuth';
 import { prepareExternalMcp, loadMcpServers } from '@/lib/mcpExternalClients';
 import { runLetterTool, LETTER_TOOL_NAMES, announceLetters, unreadFor } from '@/lib/letters';
 import { startLetterWatch, pollLetterArrivals, LETTER_ARRIVAL_EVENT } from '@/lib/midTurnLetters';
@@ -1391,6 +1392,12 @@ async function streamClaudeViaAgentSDK(args: {
         // per-conversation toggles. Tool names as seen by the model:
         // `mcp__nexus__read_conversation`, `mcp__nexus__AskQuestion`.
         let nexusMcpServers: Record<string, any> | undefined;
+        // Which of those keys came from a user-configured external server, so
+        // the init message's per-server status can be reported for those and
+        // only those. The in-process `nexus` server is excluded on purpose: it
+        // cannot fail to start, and a line about it every turn would be a
+        // warning that fires when everything is fine.
+        let externalMcpIds: string[] = [];
         // NO umbrella condition here, deliberately. There used to be one — a
         // hand-maintained `A || B || C || ...` listing every toggle whose tool
         // is built below — and `handoff.enabled` was missing from it. The effect
@@ -1953,18 +1960,42 @@ async function streamClaudeViaAgentSDK(args: {
             if (externalConfigs.length) {
               const external: Record<string, any> = {};
               for (const c of externalConfigs) {
-                external[c.id] = {
-                  type: 'stdio',
-                  command: c.command,
-                  args: c.args || [],
-                  // Merged, not replaced — the Agent SDK's own `env` option
-                  // REPLACES the child environment (Layer 3), and this nested
-                  // one behaves the same way.
-                  env: { ...(process.env as Record<string, string>), ...(c.env || {}) },
-                  ...(c.cwd ? { cwd: c.cwd } : {}),
-                };
+                // ⚠ `type` was HARDCODED to 'stdio' here, for every row. A URL
+                // row therefore arrived as a stdio config with `command:
+                // undefined`, so the SDK had nothing to spawn — and because MCP
+                // startup is non-blocking on this route, the failure reached
+                // nobody. Doc hit exactly this on 2026-12-23: OAuth showed a
+                // green 確認済み, the checkbox was on, and not one GitLab tool
+                // existed. The green was true (a token IS on disk) and answered
+                // a different question than the one he was asking.
+                //
+                // There is deliberately NO transport logic in this loop:
+                // `toAgentSdkServerConfig` owns the whole mapping. Deriving it
+                // locally is the bug the panel shipped this morning
+                // (`row.url ? 'http' : 'stdio'`), where an empty URL read back
+                // as "this is a command row".
+                // OAuth tokens ride as a header because this route gets no
+                // transport to hand a provider to. See
+                // OAUTH_BEARER_MIN_REMAINING_MS: these headers are frozen at
+                // startup, so a token is refreshed BEFORE the turn or not at all.
+                let bearer: string | null = null;
+                if (rowNeedsOAuth(c)) {
+                  const got = await bearerForOAuthRow(c);
+                  bearer = got.token;
+                  // No token: the row is still registered, WITHOUT the header.
+                  // Dropping it would make the server vanish silently, which is
+                  // the failure being fixed here. Registered and refused yields
+                  // the server's own 401 and a `needs-auth` in the init status.
+                  if (got.token === null) console.error(`[mcp] ${got.why}`);
+                }
+                const built = toAgentSdkServerConfig(c, bearer);
+                if (!built) continue;
+                external[c.id] = built;
               }
-              nexusMcpServers = { ...(nexusMcpServers || {}), ...external };
+              if (Object.keys(external).length) {
+                nexusMcpServers = { ...(nexusMcpServers || {}), ...external };
+                externalMcpIds = Object.keys(external);
+              }
             }
           } catch (e: any) {
             console.error('[mcp] external server config unreadable:', String(e?.message || e));
@@ -2695,6 +2726,38 @@ async function streamClaudeViaAgentSDK(args: {
             // them to the console always and to the user when they matter.
             if ((msg as any).type === 'system') {
               const sub = (msg as any).subtype;
+              // The SDK has reported every MCP server's connection status in
+              // the init message all along, and nothing here read it. That is
+              // the whole reason Doc's GitLab failed in silence: on this route
+              // MCP startup is non-blocking, so a server that never connects
+              // produces no error anywhere — not in the panel, which only knows
+              // about the clients THIS process opens, and not in the turn.
+              //
+              // Only user-configured servers, and only when something is wrong.
+              // A line per turn saying "connected" is a warning that fires when
+              // everything is fine, and then the real one reads the same.
+              if (sub === 'init' && externalMcpIds.length) {
+                const reported: any[] = Array.isArray((msg as any).mcp_servers) ? (msg as any).mcp_servers : [];
+                const bad = reported.filter((s) => externalMcpIds.includes(String(s?.name)) && String(s?.status) !== 'connected');
+                // A server registered but absent from the report is its own
+                // finding: the SDK was handed a config it did not act on.
+                const missing = externalMcpIds.filter((id) => !reported.some((s) => String(s?.name) === id));
+                if (bad.length || missing.length) {
+                  const lines = [
+                    ...bad.map((s) => `${s.name}: ${s.status}`),
+                    ...missing.map((id) => `${id}: ${noticeJa ? '報告なし' : 'not reported'}`),
+                  ];
+                  console.error(`${oauthTag} external MCP not connected — ${lines.join(', ')}`);
+                  enqueue({
+                    type: 'notice',
+                    content: noticeJa
+                      ? `外部 MCP サーバーがつながっていません（${lines.join(' / ')}）。道具はこのターンには出ません。`
+                        + `「needs-auth」は 基本設定 → その他 で 認証する を押してください。`
+                      : `External MCP server(s) did not connect (${lines.join(' / ')}). Their tools are absent from this turn. `
+                        + `"needs-auth" means pressing 認証する for that row in 基本設定 → その他.`,
+                  });
+                }
+              }
               if (sub === 'status') {
                 const st = (msg as any).status;
                 if (st) console.log(`${oauthTag} status=${st} @ t+${((Date.now() - turnT0) / 1000).toFixed(1)}s`);
