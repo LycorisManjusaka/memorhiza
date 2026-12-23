@@ -25,17 +25,17 @@
  * tested from here. The split is so that the part a test can reach is the part
  * where the mistakes live.
  *
- * ⚠ REACH, measured 2026-12-23: stdio ONLY. The two servers this file's own
- * comments used to name as examples — GitLab's (`/api/v4/mcp`) and Qt Creator
- * 19's — are both HTTP, so NEITHER of them reaches today. Writing an example
- * that the code cannot open is the house's "rotten signpost": the next reader
- * sees a name and concludes it connects. Either register them through a
- * stdio↔HTTP bridge (`npx -y mcp-remote <url>`, which GitLab's own docs name),
- * or add the transport: @modelcontextprotocol/sdk ships
- * `client/streamableHttp.js` and `client/sse.js` next to `client/stdio.js`.
- * The expensive part of that is not the transport, it is that a row would then
- * have TWO shapes (command+args, or url) that the panel and the check must both
- * understand.
+ * REACH, measured 2026-12-23: stdio AND streamable HTTP. The first version was
+ * stdio only, which meant its own examples (GitLab's `/api/v4/mcp`, Qt Creator
+ * 19's) named servers the code could not open — the house's "rotten signpost".
+ * HTTP was measured against @modelcontextprotocol/server-everything 2.5.0, a
+ * server that is NOT mine, on purpose: when both ends are mine the measurement
+ * only proves my code does not contradict itself. 67ms, 16 tools, all 16
+ * schemas converted, bearer token carried through `requestInit.headers`.
+ *
+ * ⚠ SSE and WebSocket also ship in the SDK and are NOT wired. SSE is the
+ * deprecated predecessor of streamable HTTP; a server that only speaks it would
+ * need a third branch. Not measured, so not claimed.
  */
 
 /**
@@ -71,16 +71,81 @@ export const MCP_TOOL_NAME_MAX = 64;
 const SAFE_NAME = /[^a-zA-Z0-9_-]/g;
 const HAS_UNSAFE = /[^a-zA-Z0-9_-]/;
 
+/**
+ * One row. TWO shapes, and exactly one of them per row.
+ *
+ * `command` is a local program Memorhiza spawns; `url` is a server already
+ * listening somewhere. They are separate fields rather than one `target` string
+ * because the difference is not cosmetic — one of them takes `env` and `cwd`
+ * and produces a child process this machine has to reap, the other takes
+ * `headers` and a token. A single field would have to be guessed at by shape,
+ * and a guess that is wrong half the time is worse than two fields.
+ */
 export type ExternalMcpServerConfig = {
   /** Short key, used in the tool name. Lower-case, [a-z0-9_-]. */
   id: string;
-  command: string;
+  /** stdio: the program to launch. */
+  command?: string;
   args?: string[];
   env?: Record<string, string>;
   cwd?: string;
+  /** http: the endpoint, e.g. `https://gitlab.example.com/api/v4/mcp`. */
+  url?: string;
+  /** http: sent on every request. This is where a bearer token goes. */
+  headers?: Record<string, string>;
   /** Absent counts as true: a row that exists is meant to run. */
   enabled?: boolean;
 };
+
+export type McpTransportKind = 'stdio' | 'http';
+
+/**
+ * One row, normalised for storage.
+ *
+ * Pure and HERE rather than inline in the save handler, so a test can reach it:
+ * the mistake this guards against is a field that exists in the type and is
+ * silently erased on save. That is not hypothetical — `audio_services.json`
+ * rebuilds each row field by field, and a hand-written `interpreter` field is
+ * wiped the next time the panel saves. When `url` and `headers` were added to
+ * the type, a save handler that still named only `command/args/env/cwd` would
+ * have let a person type a URL, press save, and watch the field empty itself.
+ *
+ * Unknown keys are KEPT (the spread), so a field added by hand survives a save
+ * by someone who has not heard of it.
+ */
+export function normalizeServerRow(s: ExternalMcpServerConfig): ExternalMcpServerConfig {
+  return {
+    ...s,
+    id: String(s.id || '').trim(),
+    command: String(s.command || '').trim(),
+    args: Array.isArray(s.args) ? s.args.map(String) : [],
+    env: (s.env && typeof s.env === 'object') ? s.env : {},
+    cwd: String(s.cwd || ''),
+    url: String(s.url || '').trim(),
+    headers: (s.headers && typeof s.headers === 'object') ? s.headers : {},
+    enabled: s.enabled !== false,
+  };
+}
+
+/**
+ * Which shape is this row? ONE function, so the panel, the validator, the
+ * fingerprint and the opener cannot disagree about what a row means.
+ *
+ * Returns null for a row that is neither (empty, or still being typed) and for
+ * a row that is BOTH — ambiguous is not resolved by preferring one, because
+ * then a person who pasted a url into a row that already had a command would
+ * silently keep launching the old program.
+ */
+export function serverTransportKind(
+  s: Partial<ExternalMcpServerConfig> | null | undefined,
+): McpTransportKind | null {
+  const hasUrl = Boolean(String(s?.url || '').trim());
+  const hasCommand = Boolean(String(s?.command || '').trim());
+  if (hasUrl && hasCommand) return null;
+  if (hasUrl) return 'http';
+  if (hasCommand) return 'stdio';
+  return null;
+}
 
 export type ExternalMcpToolSpec = {
   name: string;
@@ -262,6 +327,32 @@ export function buildExternalToolIndex(
   return index;
 }
 
+export type SchemaParamSummary = { name: string; type: string; required: boolean };
+
+/**
+ * The top-level arguments of a schema, for a human reading a list of tools.
+ *
+ * Top level ONLY, on purpose: this answers "what do I pass", not "what is the
+ * full shape". A nested dump in a settings panel is the kind of wall of text
+ * that gets scrolled past, and then the one line that mattered is below the
+ * fold — the shape of the house's own "silent truncation".
+ */
+export function summarizeSchemaParams(schema: unknown): SchemaParamSummary[] {
+  if (!schema || typeof schema !== 'object') return [];
+  const src = schema as Record<string, unknown>;
+  const props = (src.properties && typeof src.properties === 'object')
+    ? src.properties as Record<string, unknown>
+    : {};
+  const required = new Set(Array.isArray(src.required) ? src.required.map(String) : []);
+  return Object.entries(props).map(([name, sub]) => {
+    const s = (sub && typeof sub === 'object') ? sub as Record<string, unknown> : {};
+    const rawType = Array.isArray(s.type)
+      ? s.type.filter((t) => t !== 'null').map(String).join('|')
+      : String(s.type || '');
+    return { name, type: rawType || '?', required: required.has(name) };
+  });
+}
+
 /** Anthropic form: `{name, description, input_schema}` — raw JSON Schema. */
 export function toAnthropicTool(entry: ExternalMcpToolEntry): Record<string, unknown> {
   return { name: entry.wireName, description: entry.description, input_schema: entry.inputSchema };
@@ -326,7 +417,7 @@ export function flattenMcpResult(result: unknown): string {
 
 /** The rows that should actually be opened. */
 export function enabledServers(servers: ExternalMcpServerConfig[] | null | undefined): ExternalMcpServerConfig[] {
-  return (servers || []).filter((s) => s && s.id && s.command && s.enabled !== false);
+  return (servers || []).filter((s) => s && s.id && serverTransportKind(s) && s.enabled !== false);
 }
 
 /**
@@ -338,6 +429,18 @@ export function validateServerConfig(s: Partial<ExternalMcpServerConfig>): strin
   const id = String(s?.id || '').trim();
   if (!id) return 'id is empty';
   if (HAS_UNSAFE.test(id)) return `id "${id}" has characters a function name cannot hold (use a-z, 0-9, _ or -)`;
-  if (!String(s?.command || '').trim()) return 'command is empty';
+  const url = String(s?.url || '').trim();
+  const command = String(s?.command || '').trim();
+  if (url && command) return 'a row has either a command or a URL, not both';
+  if (!url && !command) return 'command is empty (or give a URL instead)';
+  if (url) {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { return `"${url}" is not a URL`; }
+    // http/https only. `file:` and `ws:` parse fine and would then fail far
+    // away, inside fetch, with a sentence nobody can trace back to this field.
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return `"${parsed.protocol}" is not a transport this supports (use http:// or https://)`;
+    }
+  }
   return null;
 }

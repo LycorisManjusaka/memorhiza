@@ -7,7 +7,9 @@ import {
   externalToolName, isExternalMcpToolName, toGeminiSchema,
   buildExternalToolIndex, toAnthropicTool, toOpenAiTool, toGeminiTool,
   flattenMcpResult, enabledServers, validateServerConfig,
+  serverTransportKind, normalizeServerRow, summarizeSchemaParams,
 } from '@/lib/mcpExternal';
+import { describeMcpFailure, launchFingerprint } from '@/lib/mcpExternalClients';
 
 // ── 2026-12-23: external MCP servers, on every route ────────────────────────
 // The Agent SDK hands the OAuth route an external MCP server for free and gives
@@ -370,4 +372,206 @@ test('nothing is discovered: no row means no tools, however many servers run', (
   assert.equal(enabledServers([]).length, 0);
   // And a row switched off is the same as no row, not "found anyway".
   assert.equal(enabledServers([{ id: 'srv', command: 'x', enabled: false }]).length, 0);
+});
+
+// ── The second transport (2026-12-23) ───────────────────────────────────────
+// The first version was stdio only, which made its own examples false: GitLab's
+// `/api/v4/mcp` and Qt Creator 19's are both HTTP, so a panel naming them named
+// servers the code could not open. HTTP was then measured against
+// @modelcontextprotocol/server-everything 2.5.0 — a server that is NOT mine, on
+// purpose, because when both ends are mine the measurement only proves my code
+// does not contradict itself.
+
+test('a row has ONE shape, and both-at-once is not resolved by preferring one', () => {
+  assert.equal(serverTransportKind({ command: 'npx' }), 'stdio');
+  assert.equal(serverTransportKind({ url: 'https://h/mcp' }), 'http');
+  assert.equal(serverTransportKind({}), null);
+  // ⚠ The one that matters: a row with BOTH is ambiguous, and answering 'stdio'
+  // would mean someone who pasted a URL into a row that already had a command
+  // keeps launching the old program, with the panel showing the URL.
+  assert.equal(serverTransportKind({ command: 'npx', url: 'https://h/mcp' }), null);
+  // Whitespace is not a shape.
+  assert.equal(serverTransportKind({ command: '   ' }), null);
+});
+
+test('a url-only row is openable — the gate used to require a command', () => {
+  // enabledServers() filtered on `s.command`, so before this a URL row was
+  // dropped on the floor: saved, shown in the panel, never opened, no error.
+  const rows = [
+    { id: 'http-row', url: 'https://h/mcp' },
+    { id: 'stdio-row', command: 'npx' },
+    { id: 'empty-row' },
+  ];
+  const ids = enabledServers(rows).map((s) => s.id);
+  assert.deepEqual(ids, ['http-row', 'stdio-row']);
+});
+
+test('validation rejects the two shapes a URL field invites', () => {
+  assert.equal(validateServerConfig({ id: 'a', url: 'https://h/mcp' }), null);
+  assert.ok(validateServerConfig({ id: 'a', command: 'npx', url: 'https://h/mcp' })?.includes('not both'));
+  assert.ok(validateServerConfig({ id: 'a', url: 'not a url' })?.includes('not a URL'));
+  // ⚠ `file:` and `ws:` PARSE. Without this they would fail much later, inside
+  // fetch, with a sentence nobody can trace back to this field.
+  assert.ok(validateServerConfig({ id: 'a', url: 'file:///c/x' })?.includes('file:'));
+  assert.ok(validateServerConfig({ id: 'a', url: 'ws://h/mcp' })?.includes('ws:'));
+  assert.equal(validateServerConfig({ id: 'a' }), 'command is empty (or give a URL instead)');
+});
+
+test('saving keeps url and headers — the field-erasing trap, pinned', () => {
+  // audio_services.json rebuilds each row field by field and silently erases a
+  // hand-written `interpreter`. Same file shape here, so: type a URL, press
+  // save, and the field must still hold it.
+  const saved = normalizeServerRow({
+    id: ' gitlab ',
+    url: ' https://h/api/v4/mcp ',
+    headers: { Authorization: 'Bearer abc' },
+  } as any);
+  assert.equal(saved.url, 'https://h/api/v4/mcp', 'the URL did not survive a save');
+  assert.deepEqual(saved.headers, { Authorization: 'Bearer abc' }, 'the headers did not survive a save');
+  assert.equal(saved.id, 'gitlab');
+  assert.equal(saved.enabled, true);
+  // An unknown key added by hand survives a save by someone who has not heard
+  // of it. This is the half audio_services.json gets wrong.
+  const odd = normalizeServerRow({ id: 'x', command: 'y', somethingHandWritten: 1 } as any);
+  assert.equal((odd as any).somethingHandWritten, 1);
+});
+
+test('the launch fingerprint moves when the URL or a header moves', () => {
+  // ⚠ Every field that changes where the connection goes has to be in here.
+  // Leaving `headers` out would mean fixing a mistyped token changed the panel
+  // and nothing else: the old client stays held and keeps answering "running".
+  const base = { id: 'a', url: 'https://h/mcp', headers: { Authorization: 'Bearer one' } };
+  assert.equal(launchFingerprint(base), launchFingerprint({ ...base }));
+  assert.notEqual(launchFingerprint(base), launchFingerprint({ ...base, url: 'https://h2/mcp' }));
+  assert.notEqual(
+    launchFingerprint(base),
+    launchFingerprint({ ...base, headers: { Authorization: 'Bearer two' } }),
+    'a changed token did not re-open the connection',
+  );
+  // And the stdio half still counts.
+  const s = { id: 'b', command: 'npx', args: ['-y', 'x'] };
+  assert.notEqual(launchFingerprint(s), launchFingerprint({ ...s, args: ['-y', 'z'] }));
+});
+
+// ── The sentence a reader needs (measured 2026-12-23) ───────────────────────
+// The panel promises it prints the server's OWN words. For the two most likely
+// failures it printed neither, and each transport hid them somewhere different.
+
+test('the HTTP reason is one level down, not in the message', () => {
+  // Measured: a port that is not listening gives `e.message === 'fetch failed'`
+  // — no host, no port, no reason. `connect ECONNREFUSED 127.0.0.1:3998` is in
+  // `e.cause`. Printing only the message is a report that says nothing.
+  const inner = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3998'), { code: 'ECONNREFUSED' });
+  const outer = Object.assign(new Error('fetch failed'), { cause: inner });
+  const text = describeMcpFailure(outer);
+  assert.ok(text.includes('fetch failed'));
+  assert.ok(text.includes('ECONNREFUSED'), 'the only informative half was dropped');
+  assert.ok(text.includes('3998'), 'the port a reader needs was dropped');
+});
+
+test('the stdio reason is on the child stderr, not in the exception at all', () => {
+  // Measured: a command that does not exist gives `MCP error -32000: Connection
+  // closed`. The real sentence went to the child's stderr, which defaults to
+  // `inherit` and reaches a console nobody is reading.
+  const e = new Error('MCP error -32000: Connection closed');
+  const tail = "'nope-xyz' は、内部コマンドまたは外部コマンド、\n操作可能なプログラムまたはバッチ ファイルとして認識されていません。";
+  const text = describeMcpFailure(e, tail);
+  assert.ok(text.includes('Connection closed'));
+  assert.ok(text.includes('nope-xyz'), 'the child never got to say what was wrong');
+  assert.ok(text.includes('認識されていません'));
+});
+
+test('describing a failure never throws, whatever it is handed', () => {
+  // It runs while something is already broken, so it is the worst place for a
+  // second exception. A cycle in the cause chain is the realistic one.
+  const a: any = new Error('a');
+  const b: any = new Error('b');
+  a.cause = b; b.cause = a;
+  assert.ok(describeMcpFailure(a).includes('a'));
+  assert.equal(typeof describeMcpFailure(null), 'string');
+  assert.equal(typeof describeMcpFailure('plain string'), 'string');
+  assert.equal(typeof describeMcpFailure({ message: 42 }), 'string');
+  // A cause that only repeats its parent is not printed twice.
+  const dup = Object.assign(new Error('same words'), { cause: new Error('same words') });
+  assert.equal(describeMcpFailure(dup), 'same words');
+});
+
+// ── What the panel shows (the 🍰) ───────────────────────────────────────────
+
+test('the tool summary answers "what do I pass", top level only', () => {
+  const params = summarizeSchemaParams({
+    type: 'object',
+    properties: {
+      message: { type: 'string' },
+      count: { type: 'integer' },
+      flag: { type: ['boolean', 'null'] },
+      nested: { type: 'object', properties: { deep: { type: 'string' } } },
+    },
+    required: ['message'],
+  });
+  assert.deepEqual(params.map((p) => p.name), ['message', 'count', 'flag', 'nested']);
+  assert.equal(params.find((p) => p.name === 'message')?.required, true);
+  assert.equal(params.find((p) => p.name === 'count')?.required, false);
+  assert.equal(params.find((p) => p.name === 'flag')?.type, 'boolean');
+  // Top level only: `deep` must NOT appear. A nested dump in a settings panel
+  // is a wall of text, and then the line that mattered is below the fold.
+  assert.ok(!params.some((p) => p.name === 'deep'));
+  assert.deepEqual(summarizeSchemaParams(null), []);
+  assert.deepEqual(summarizeSchemaParams({ type: 'object' }), []);
+});
+
+test('the panel counts what the BEING gets, not what the server offered', async () => {
+  // ⚠ The first version printed the server's raw `tools/list` under a comment
+  // calling them "the tool names the vessel will actually see". Both halves
+  // were wrong: those are the SERVER's names (the wire name is longer, and is
+  // shortened past 64 characters), and the list includes tools the index drops
+  // for a schema the Gemini routes cannot express. So the panel said 16 while
+  // the being had 14 — a wrong count under a sentence promising it was right.
+  const mod = await import('@/lib/mcpExternalClients');
+  const g = globalThis as any;
+  const config = { id: 'srv', url: 'http://127.0.0.1:1/mcp' };
+  g.__nx_mcp_external.set('srv', {
+    config,
+    client: {},
+    startedAt: Date.now(),
+    tools: [
+      { name: 'fine', description: 'ok', inputSchema: { type: 'object', properties: { a: { type: 'string' } }, required: ['a'] } },
+      // Unconvertible: a REQUIRED argument whose schema the Gemini subset
+      // cannot carry. buildExternalToolIndex skips the whole tool.
+      { name: 'unconvertible', description: 'x', inputSchema: { type: 'object', properties: { weird: { anyOf: [{ type: 'string' }] } }, required: ['weird'] } },
+    ],
+  });
+  try {
+    const [st] = mod.externalMcpStatus([config]);
+    assert.equal(st.transport, 'http');
+    assert.equal(st.running, true);
+    assert.equal(st.toolCount, 1, 'the count included a tool the being never sees');
+    assert.deepEqual(st.tools.map((t: any) => t.wireName), ['mcp__srv__fine']);
+    assert.deepEqual(st.tools[0].params.map((p) => p.name), ['a']);
+    assert.equal(st.tools[0].params[0].required, true);
+    // Named, not silently absent: a being that gets 1 tool where the panel
+    // showed 2 cannot tell which one is missing or why.
+    assert.deepEqual(st.unavailable, ['unconvertible']);
+  } finally {
+    g.__nx_mcp_external.delete('srv');
+  }
+});
+
+test('a stale held client does not report as running', async () => {
+  // The freshness check is what makes "running" honest after a config edit.
+  const mod = await import('@/lib/mcpExternalClients');
+  const g = globalThis as any;
+  g.__nx_mcp_external.set('srv2', {
+    config: { id: 'srv2', url: 'http://a/mcp', headers: { Authorization: 'Bearer old' } },
+    client: {}, startedAt: Date.now(),
+    tools: [{ name: 'x', description: '', inputSchema: { type: 'object', properties: {} } }],
+  });
+  try {
+    const edited = { id: 'srv2', url: 'http://a/mcp', headers: { Authorization: 'Bearer new' } };
+    const [st] = mod.externalMcpStatus([edited]);
+    assert.equal(st.running, false, 'the panel reported a connection using the OLD token as running');
+    assert.equal(st.toolCount, 0);
+  } finally {
+    g.__nx_mcp_external.delete('srv2');
+  }
 });

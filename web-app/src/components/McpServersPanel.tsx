@@ -1,17 +1,27 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Trash2, Loader2, AlertTriangle, Check, Plug } from 'lucide-react';
+import { Plus, Trash2, Loader2, AlertTriangle, Check, Plug, ChevronRight, ChevronDown, Eye, EyeOff } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 
 /**
- * External MCP servers — anything that speaks MCP over stdio.
+ * External MCP servers — stdio (a local program) or streamable HTTP (a server
+ * already listening).
  *
  * WHY IT LOOKS LIKE THIS: the one thing a person cannot learn by reading their
- * own config is whether the command line works. A path that exists is not a
- * server that speaks MCP, and the difference only appears on connect. So the
- * panel's main control is not "save" — it is 「つないで確かめる」, and what it
- * prints is the server's OWN error text, not a summary of it.
+ * own config is whether the connection works. A path that exists is not a
+ * server that speaks MCP, and a URL that resolves is not an MCP endpoint; the
+ * difference only appears on connect. So the panel's main control is not "save"
+ * — it is 「つないで確かめる」, and what it prints is the server's OWN error
+ * text, assembled from wherever it hid (see describeMcpFailure).
+ *
+ * THE TOOL LIST IS THE POINT, not a decoration. トカゲくん asked for a view of
+ * "which server's which tools are available now", and the answer has to come
+ * from the INDEX rather than the server's raw `tools/list`: the wire name is
+ * not always `mcp__<id>__<tool>` (it is shortened past 64 characters), and a
+ * tool whose schema cannot be expressed on the Gemini routes is dropped. The
+ * first version of this panel printed the raw names under a comment calling
+ * them "the names the vessel will actually see", which was wrong twice.
  *
  * It lives in the "other" tab rather than behind a sixth tab of its own: how
  * many tabs fit on this screen is つよ's call, not mine ("それ以上入れたら見え
@@ -20,20 +30,40 @@ import { useT } from '@/lib/i18n';
 
 type ServerRow = {
   id: string;
-  command: string;
+  command?: string;
   args?: string[];
   env?: Record<string, string>;
   cwd?: string;
+  url?: string;
+  headers?: Record<string, string>;
   enabled?: boolean;
+};
+
+type StatusTool = {
+  wireName: string;
+  toolName: string;
+  description: string;
+  params: { name: string; type: string; required: boolean }[];
+  droppedProperties?: string[];
 };
 
 type StatusRow = {
   id: string;
+  transport: 'stdio' | 'http' | null;
   running: boolean;
   toolCount: number;
-  tools: string[];
+  tools: StatusTool[];
+  unavailable: string[];
   error?: string;
 };
+
+/**
+ * Header names whose value is masked until asked for. The monitor in this house
+ * is shared, and a settings panel is open while screens are. Masked rather than
+ * omitted: a field you cannot read is a field you cannot check what you pasted
+ * into, so the eye is one click away.
+ */
+const SECRETISH = /authorization|token|key|secret|password|cookie/i;
 
 export default function McpServersPanel() {
   const t = useT();
@@ -41,6 +71,8 @@ export default function McpServersPanel() {
   const [status, setStatus] = useState<StatusRow[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [reveal, setReveal] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -103,6 +135,17 @@ export default function McpServersPanel() {
     const next = rows.map((r, j) => (j === i ? { ...r, ...p } : r));
     void save(next);
   };
+  /**
+   * Switching transport CLEARS the other field, so "a row has one shape" holds
+   * structurally instead of being caught by the validator afterwards. Otherwise
+   * a person who pastes a URL into a row that already had a command gets a
+   * saved row that still launches the old program.
+   */
+  const setTransport = (i: number, kind: 'stdio' | 'http') => {
+    patch(i, kind === 'http'
+      ? { command: '', args: [], url: rows[i].url || '' }
+      : { url: '', headers: {}, command: rows[i].command || '' });
+  };
 
   return (
     <div className="space-y-3">
@@ -112,6 +155,9 @@ export default function McpServersPanel() {
 
       {rows.map((row, i) => {
         const st = statusOf(row.id);
+        const kind: 'stdio' | 'http' = row.url ? 'http' : 'stdio';
+        const headers = Object.entries(row.headers || {});
+        const isOpen = Boolean(open[row.id]);
         return (
           <div key={i} className="rounded border border-[var(--border)] p-2 space-y-2">
             <div className="flex items-center gap-2">
@@ -122,16 +168,24 @@ export default function McpServersPanel() {
                 title={t('settings.mcp.enabled')}
               />
               <input
-                className="w-32 bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs font-mono"
+                className="w-28 bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs font-mono"
                 value={row.id}
-                placeholder="gitlab"
+                placeholder="server-id"
                 onChange={(e) => patch(i, { id: e.target.value })}
               />
+              <select
+                className="bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs"
+                value={kind}
+                onChange={(e) => setTransport(i, e.target.value as 'stdio' | 'http')}
+              >
+                <option value="stdio">{t('settings.mcp.transport.stdio')}</option>
+                <option value="http">{t('settings.mcp.transport.http')}</option>
+              </select>
               <input
                 className="flex-1 bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs font-mono"
-                value={row.command}
-                placeholder="npx"
-                onChange={(e) => patch(i, { command: e.target.value })}
+                value={kind === 'http' ? (row.url || '') : (row.command || '')}
+                placeholder={kind === 'http' ? 'https://host/api/v4/mcp' : 'npx'}
+                onChange={(e) => patch(i, kind === 'http' ? { url: e.target.value } : { command: e.target.value })}
               />
               <button
                 className="opacity-60 hover:opacity-100"
@@ -141,25 +195,123 @@ export default function McpServersPanel() {
                 <Trash2 size={13} />
               </button>
             </div>
-            <input
-              className="w-full bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs font-mono"
-              value={(row.args || []).join(' ')}
-              placeholder={t('settings.mcp.argsPlaceholder')}
-              /* Split on whitespace: an argument that contains a space has to
-                 be written into mcp_servers.json by hand. Said here rather than
-                 silently mangled — a quoting language invented in a text box is
-                 a thing nobody can predict from the outside. */
-              onChange={(e) => patch(i, { args: e.target.value.split(/\s+/).filter(Boolean) })}
-            />
-            {/* The tool names the vessel will actually see. Printed because the
-                name is not always `mcp__<id>__<tool>`: a name over 64 characters
-                is shortened, and then the printed one is the only true one. */}
-            {st?.running && (
-              <div className="text-[11px] opacity-70 flex items-start gap-1">
-                <Check size={11} className="mt-0.5 shrink-0 text-emerald-500" />
-                <span className="font-mono break-all">{st.tools.join(', ') || '(0)'}</span>
+
+            {kind === 'stdio' ? (
+              <input
+                className="w-full bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs font-mono"
+                value={(row.args || []).join(' ')}
+                placeholder={t('settings.mcp.argsPlaceholder')}
+                /* Split on whitespace: an argument that contains a space has to
+                   be written into mcp_servers.json by hand. Said here rather than
+                   silently mangled — a quoting language invented in a text box is
+                   a thing nobody can predict from the outside. */
+                onChange={(e) => patch(i, { args: e.target.value.split(/\s+/).filter(Boolean) })}
+              />
+            ) : (
+              <div className="space-y-1">
+                {headers.map(([name, value], hi) => {
+                  const masked = SECRETISH.test(name) && !reveal;
+                  return (
+                    <div key={hi} className="flex items-center gap-1">
+                      <input
+                        className="w-40 bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs font-mono"
+                        value={name}
+                        placeholder="Authorization"
+                        onChange={(e) => {
+                          const next = Object.fromEntries(
+                            headers.map(([n, v], j) => (j === hi ? [e.target.value, v] : [n, v])),
+                          );
+                          patch(i, { headers: next });
+                        }}
+                      />
+                      <input
+                        className="flex-1 bg-transparent border border-[var(--border)] rounded px-1 py-0.5 text-xs font-mono"
+                        type={masked ? 'password' : 'text'}
+                        value={value}
+                        placeholder="Bearer …"
+                        onChange={(e) => patch(i, { headers: { ...(row.headers || {}), [name]: e.target.value } })}
+                      />
+                      <button
+                        className="opacity-60 hover:opacity-100"
+                        title={reveal ? t('settings.mcp.hideValues') : t('settings.mcp.showValues')}
+                        onClick={() => setReveal(!reveal)}
+                      >
+                        {reveal ? <EyeOff size={12} /> : <Eye size={12} />}
+                      </button>
+                      <button
+                        className="opacity-60 hover:opacity-100"
+                        title={t('settings.mcp.remove')}
+                        onClick={() => {
+                          const next = Object.fromEntries(headers.filter((_, j) => j !== hi));
+                          patch(i, { headers: next });
+                        }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+                <button
+                  className="text-[11px] px-1.5 py-0.5 rounded border border-[var(--border)] opacity-80"
+                  onClick={() => patch(i, { headers: { ...(row.headers || {}), '': '' } })}
+                >
+                  <Plus size={10} className="inline" /> {t('settings.mcp.addHeader')}
+                </button>
               </div>
             )}
+
+            {/* ── The 🍰: which tools this server is actually handing over ── */}
+            {st?.running && (
+              <div className="space-y-1">
+                <button
+                  className="text-[11px] flex items-center gap-1 opacity-80 hover:opacity-100"
+                  onClick={() => setOpen({ ...open, [row.id]: !isOpen })}
+                >
+                  {isOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                  <Check size={11} className="text-emerald-500" />
+                  <span>{t('settings.mcp.toolCount').replace('{n}', String(st.toolCount))}</span>
+                  {st.unavailable.length > 0 && (
+                    <span className="text-amber-500">
+                      {t('settings.mcp.unavailableCount').replace('{n}', String(st.unavailable.length))}
+                    </span>
+                  )}
+                </button>
+                {isOpen && (
+                  <div className="pl-4 space-y-1.5">
+                    {st.tools.map((tool) => (
+                      <div key={tool.wireName} className="text-[11px] leading-snug">
+                        <div className="font-mono break-all">{tool.wireName}</div>
+                        {/* Printed only when it differs — past 64 characters the
+                            wire name is shortened, and then the server's own
+                            name is the only way to recognise the tool. */}
+                        {tool.wireName !== `mcp__${row.id}__${tool.toolName}` && (
+                          <div className="opacity-50 font-mono break-all">
+                            {t('settings.mcp.serverSideName').replace('{name}', tool.toolName)}
+                          </div>
+                        )}
+                        {tool.description && <div className="opacity-70">{tool.description}</div>}
+                        {tool.params.length > 0 && (
+                          <div className="opacity-60 font-mono break-all">
+                            {tool.params.map((p) => `${p.name}${p.required ? '*' : ''}: ${p.type}`).join(', ')}
+                          </div>
+                        )}
+                        {tool.droppedProperties?.length ? (
+                          <div className="text-amber-500">
+                            {t('settings.mcp.droppedParams').replace('{names}', tool.droppedProperties.join(', '))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                    {st.unavailable.length > 0 && (
+                      <div className="text-[11px] text-amber-500 leading-snug">
+                        {t('settings.mcp.unavailableList').replace('{names}', st.unavailable.join(', '))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {st?.error && (
               <div className="text-[11px] flex items-start gap-1 text-amber-500">
                 <AlertTriangle size={11} className="mt-0.5 shrink-0" />

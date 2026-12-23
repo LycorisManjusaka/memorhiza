@@ -21,6 +21,20 @@
  * that spawns grandchildren leaks them, and the only reliable broom is
  * `taskkill /T /F`. Not measured — no external server here spawns yet — so it
  * is written down rather than guessed at in code.
+ *
+ * ⚠ WHY `describeMcpFailure` EXISTS (measured 2026-12-23): the panel's whole
+ * promise is that it prints the server's OWN words. For the two most likely
+ * failures it printed neither, and each transport hid them somewhere different:
+ *   - http, port not listening: `e.message` is `fetch failed`. No host, no
+ *     port, no reason. The sentence is one level down, in `e.cause`
+ *     (`connect ECONNREFUSED 127.0.0.1:3998`).
+ *   - stdio, command does not exist: `e.message` is `MCP error -32000:
+ *     Connection closed`. The real sentence ("'x' は、内部コマンドまたは外部
+ *     コマンド…として認識されていません") is not in the exception AT ALL — the
+ *     child wrote it to its stderr, which defaults to `inherit` and goes to the
+ *     console nobody is reading.
+ * So: walk the cause chain, and pipe the child's stderr so its last words can
+ * be quoted. Verbatim still, just not from the layer that says nothing.
  */
 
 import fsp from 'fs/promises';
@@ -33,6 +47,10 @@ import {
   flattenMcpResult,
   enabledServers,
   validateServerConfig,
+  serverTransportKind,
+  summarizeSchemaParams,
+  normalizeServerRow,
+  type SchemaParamSummary,
 } from './mcpExternal';
 import { hostKey } from './audioServices';
 
@@ -73,19 +91,10 @@ export async function saveMcpServers(servers: ExternalMcpServerConfig[]): Promis
   }
   await fsp.mkdir(DATA_DIR, { recursive: true });
   const all = await readServersFile();
-  const clean = rows.map((s) => ({
-    // Unknown keys are KEPT, deliberately. audio_services.json rebuilds each
-    // row field by field, and the cost is on record: a hand-written
-    // `interpreter` field is silently erased the next time the panel saves.
-    // Same file shape, same trap, so it is not repeated here.
-    ...s,
-    id: String(s.id).trim(),
-    command: String(s.command).trim(),
-    args: Array.isArray(s.args) ? s.args.map(String) : [],
-    env: (s.env && typeof s.env === 'object') ? s.env : {},
-    cwd: String(s.cwd || ''),
-    enabled: s.enabled !== false,
-  }));
+  // The normalisation is a PURE function in mcpExternal.ts, not inline here:
+  // the mistake it guards (a field in the type that the save handler forgets,
+  // so typing into it erases it) can then be pinned by a test.
+  const clean = rows.map(normalizeServerRow);
   all[hostKey()] = { ...(all[hostKey()] || {}), servers: clean };
   await fsp.writeFile(SERVERS_FILE, JSON.stringify(all, null, 2), 'utf-8');
   return { ok: true };
@@ -104,35 +113,116 @@ type Held = {
 const _g = globalThis as any;
 const held: Map<string, Held> = (_g.__nx_mcp_external ||= new Map());
 
-/** A stable fingerprint of the launch, so a config edit re-opens the server. */
-function fingerprint(c: ExternalMcpServerConfig): string {
-  return JSON.stringify([c.command, c.args || [], c.env || {}, c.cwd || '']);
+/**
+ * A stable fingerprint of the launch, so a config edit re-opens the server.
+ *
+ * ⚠ EVERY field that changes where the connection goes has to be in here. The
+ * stdio-only version listed four; `url` and `headers` are the fifth and sixth,
+ * and leaving them out would mean editing a URL — or fixing a mistyped token —
+ * changed the panel and nothing else, because the old client would still be
+ * held and still answer "running".
+ */
+export function launchFingerprint(c: ExternalMcpServerConfig): string {
+  return JSON.stringify([
+    c.command || '', c.args || [], c.env || {}, c.cwd || '',
+    c.url || '', c.headers || {},
+  ]);
 }
+
+/** One tool, as the panel shows it. */
+export type ExternalMcpStatusTool = {
+  /** The name the vessel sees and calls — NOT always `mcp__<id>__<tool>`. */
+  wireName: string;
+  /** The name the server knows. Printed when it differs from the wire name. */
+  toolName: string;
+  description: string;
+  /** Top-level arguments, so the panel can answer "what do I pass". */
+  params: SchemaParamSummary[];
+  /** Argument names the Gemini routes cannot carry. Reported, not hidden. */
+  droppedProperties?: string[];
+};
 
 export type ExternalMcpStatus = {
   id: string;
+  transport: 'stdio' | 'http' | null;
   running: boolean;
   toolCount: number;
-  tools: string[];
+  tools: ExternalMcpStatusTool[];
+  /**
+   * Tools the server offered that the being will NOT get, because their schema
+   * cannot be expressed on the Gemini routes. Named, because a panel that says
+   * 16 while the being has 14 is a false signpost.
+   */
+  unavailable: string[];
   error?: string;
   uptimeMs?: number;
 };
 
-/** What the settings panel shows. Never opens anything. */
+/**
+ * What the settings panel shows. Never opens anything.
+ *
+ * ⚠ It reports the INDEX, not the server's raw `tools/list`. The first version
+ * printed `h.tools.map(t => t.name)` under a comment that called them "the tool
+ * names the vessel will actually see", and both halves of that were wrong:
+ * those are the SERVER's names (the wire name is longer, and is shortened past
+ * 64 characters), and the list includes tools `buildExternalToolIndex` drops
+ * for an unconvertible schema. So the panel counted tools the being never saw —
+ * a wrong count under a sentence promising it was the right one.
+ */
 export function externalMcpStatus(configs: ExternalMcpServerConfig[]): ExternalMcpStatus[] {
   return (configs || []).map((c) => {
     const h = held.get(c.id);
-    const fresh = h && fingerprint(h.config) === fingerprint(c);
+    const fresh = Boolean(h && launchFingerprint(h.config) === launchFingerprint(c));
+    const raw = fresh && h ? h.tools : [];
+    const index = buildExternalToolIndex([{ id: c.id, tools: raw }]);
+    const entries = [...index.values()];
+    const got = new Set(entries.map((e) => e.toolName));
     return {
       id: c.id,
+      transport: serverTransportKind(c),
       running: Boolean(fresh && h && !h.error),
-      toolCount: fresh && h ? h.tools.length : 0,
-      tools: fresh && h ? h.tools.map((t) => t.name) : [],
+      toolCount: entries.length,
+      tools: entries.map((e) => ({
+        wireName: e.wireName,
+        toolName: e.toolName,
+        description: e.description,
+        params: summarizeSchemaParams(e.inputSchema),
+        ...(e.droppedProperties?.length ? { droppedProperties: e.droppedProperties } : {}),
+      })),
+      unavailable: raw.map((t) => t.name).filter((n) => !got.has(n)),
       ...(fresh && h?.error ? { error: h.error } : {}),
       ...(fresh && h ? { uptimeMs: Date.now() - h.startedAt } : {}),
     };
   });
 }
+
+/**
+ * The sentence a reader actually needs, assembled from wherever it hid.
+ *
+ * `tail` is the child's last words on stderr, for the stdio case where the
+ * exception carries nothing. Bounded, because a server that logs on startup
+ * would otherwise put a screenful into a settings panel.
+ */
+export function describeMcpFailure(e: unknown, tail?: string): string {
+  const parts: string[] = [];
+  const top = String((e as any)?.message || e || 'unknown error').trim();
+  if (top) parts.push(top);
+  // Walk the cause chain. `fetch failed` is the whole of `e.message`; the host,
+  // the port and ECONNREFUSED are all one level down.
+  let cause: any = (e as any)?.cause;
+  for (let depth = 0; cause && depth < 4; depth++) {
+    const msg = String(cause?.message || '').trim();
+    // Skip a cause that only repeats its parent — some wrappers do.
+    if (msg && !parts.some((p) => p.includes(msg))) parts.push(msg);
+    cause = cause?.cause;
+  }
+  const stderr = String(tail || '').trim();
+  if (stderr) parts.push(`stderr: ${stderr}`);
+  return parts.join(' — ');
+}
+
+/** How much of a child's stderr to keep for a failure message. */
+const STDERR_TAIL_MAX = 2000;
 
 async function openOne(config: ExternalMcpServerConfig): Promise<Held> {
   // Imported inside the function, not at module scope: this file is reached
@@ -147,32 +237,67 @@ async function openOne(config: ExternalMcpServerConfig): Promise<Held> {
   // `/client/index.js` and `/client/stdio.js` load; only the first has a named
   // entry. Worth writing down because reading the exports map for the word
   // "stdio" finds NOTHING and reads as "no such entry point".
-  const [clientMod, stdioMod] = await Promise.all([
-    import('@modelcontextprotocol/sdk/client/index.js'),
-    import('@modelcontextprotocol/sdk/client/stdio.js'),
-  ]);
-  const Client = (clientMod as any).Client;
-  const StdioClientTransport = (stdioMod as any).StdioClientTransport;
+  const kind = serverTransportKind(config);
+  if (!kind) throw new Error(`row "${config.id}" has neither a command nor a URL`);
 
+  const clientMod: any = await import('@modelcontextprotocol/sdk/client/index.js');
+  const Client = clientMod.Client;
   const client = new Client({ name: 'memorhiza', version: '0.1.0' }, { capabilities: {} });
-  const transport = new StdioClientTransport({
-    command: config.command,
-    args: config.args || [],
-    // The child gets the parent env plus the row's own, so a server can be
-    // given a token without the whole environment being retyped. The SDK's
-    // `env` REPLACES rather than extends (the same trap as the Agent SDK's
-    // `env` option, Layer 3), so the merge happens here.
-    env: { ...(process.env as Record<string, string>), ...(config.env || {}) },
-    ...(config.cwd ? { cwd: config.cwd } : {}),
-  });
-  await client.connect(transport);
-  const listed = await client.listTools();
-  const tools: ExternalMcpToolSpec[] = (listed?.tools || []).map((t: any) => ({
-    name: String(t?.name || ''),
-    description: typeof t?.description === 'string' ? t.description : '',
-    inputSchema: (t?.inputSchema && typeof t.inputSchema === 'object') ? t.inputSchema : null,
-  })).filter((t: ExternalMcpToolSpec) => t.name);
-  return { config, client, tools, startedAt: Date.now() };
+
+  // The child's last words, for the stdio case where the exception says only
+  // "Connection closed". Captured in a closure so the catch below can quote it.
+  let stderrTail = '';
+  let transport: any;
+
+  if (kind === 'http') {
+    const httpMod: any = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    transport = new httpMod.StreamableHTTPClientTransport(new URL(String(config.url)), {
+      // `requestInit.headers` is how a bearer token rides — measured against
+      // server-everything's own bearer gate. There is also an `authProvider`
+      // for full OAuth; a static header covers a personal access token, which
+      // is what GitLab's docs describe, so OAuth is not wired yet.
+      ...(config.headers && Object.keys(config.headers).length
+        ? { requestInit: { headers: { ...config.headers } } }
+        : {}),
+    });
+  } else {
+    const stdioMod: any = await import('@modelcontextprotocol/sdk/client/stdio.js');
+    transport = new stdioMod.StdioClientTransport({
+      command: String(config.command),
+      args: config.args || [],
+      // The child gets the parent env plus the row's own, so a server can be
+      // given a token without the whole environment being retyped. The SDK's
+      // `env` REPLACES rather than extends (the same trap as the Agent SDK's
+      // `env` option, Layer 3), so the merge happens here.
+      env: { ...(process.env as Record<string, string>), ...(config.env || {}) },
+      ...(config.cwd ? { cwd: config.cwd } : {}),
+      // `pipe` instead of the default `inherit`, so a failure can be quoted.
+      // The cost is that the server's logs stop reaching the console, so they
+      // are forwarded below: tee, not divert.
+      stderr: 'pipe',
+    });
+    transport.stderr?.on('data', (chunk: Buffer | string) => {
+      const text = String(chunk);
+      stderrTail = (stderrTail + text).slice(-STDERR_TAIL_MAX);
+      process.stderr.write(text);
+    });
+  }
+
+  try {
+    await client.connect(transport);
+    const listed = await client.listTools();
+    const tools: ExternalMcpToolSpec[] = (listed?.tools || []).map((t: any) => ({
+      name: String(t?.name || ''),
+      description: typeof t?.description === 'string' ? t.description : '',
+      inputSchema: (t?.inputSchema && typeof t.inputSchema === 'object') ? t.inputSchema : null,
+    })).filter((t: ExternalMcpToolSpec) => t.name);
+    return { config, client, tools, startedAt: Date.now() };
+  } catch (e) {
+    // Re-thrown already described, because the two pieces that make the
+    // message readable — the cause chain and the child's stderr — are only
+    // reachable from inside this function.
+    throw new Error(describeMcpFailure(e, stderrTail));
+  }
 }
 
 /**
@@ -193,7 +318,7 @@ export async function ensureExternalMcpTools(
   // Close anything that is held but no longer wanted, or whose launch changed.
   for (const [id, h] of [...held.entries()]) {
     const match = wanted.find((w) => w.id === id);
-    if (!match || fingerprint(match) !== fingerprint(h.config)) {
+    if (!match || launchFingerprint(match) !== launchFingerprint(h.config)) {
       try { await h.client?.close?.(); } catch { /* already gone */ }
       held.delete(id);
     }
@@ -269,9 +394,10 @@ export async function prepareExternalMcp(toolUseEnabled: boolean): Promise<Prepa
       );
       return flattenMcpResult(result);
     } catch (e: any) {
-      // The server's own words, verbatim: the sentence a reader needs is
-      // usually the one the other process wrote, not a summary of it.
-      return `Error from MCP server "${entry.serverId}" calling ${entry.toolName}: ${String(e?.message || e)}`;
+      // The server's own words, verbatim — but assembled, because on the HTTP
+      // transport a mid-call failure is also just `fetch failed` with the
+      // reason one level down. Same hiding place as the open path.
+      return `Error from MCP server "${entry.serverId}" calling ${entry.toolName}: ${describeMcpFailure(e)}`;
     }
   };
   return { entries, errors, run };
