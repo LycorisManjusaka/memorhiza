@@ -61,7 +61,9 @@ import { placeAnnouncedUser } from '@/lib/announcedUser';
 import { retiredModelLabel } from '@/lib/retiredModels';
 import { parseSnapshot, viewWindow, weekPace, WEEK_MS, type ClaudeUsageSnapshot, type WindowView } from '@/lib/claudeUsage';
 import { isOpenCodeModel, parseGoUsage, windowPace, monthWindowStart, type GoUsageSnapshot, openCodeGoHandoffRows } from '@/lib/opencodeGo';
-import { isCodexModel, codexGaugeWindow } from '@/lib/codexAppServer';
+import {
+  isCodexModel, codexGaugeWindow, codexHandoffRows, codexHandoffNote, parseCodexStatusResponse,
+} from '@/lib/codexAppServer';
 import { useCodexStatus } from '@/lib/useCodexStatus';
 import { aiStudioHandoffRows, isAiStudioModel, aiStudioSoulPlacementOf, type AiStudioSoulPlacement } from '@/lib/aiStudioBridge';
 import { buildSoulExport, soulExportFilename } from '@/lib/soulExport';
@@ -357,7 +359,16 @@ function localModelImpliesThinking(id: string): boolean {
 // currently-loaded LM Studio model. If LM Studio isn't reachable the section
 // gets a single explanatory comment line so the user knows why nothing local
 // showed up (and the click still produced the cloud list).
-function buildAllModelsFill(localModels: string[], localError: string | null): string {
+//
+// `codex` is the same arrangement as `localModels`, for the same reason: both
+// lists are answered live by something outside this file, so neither can sit in
+// a table here. Passed in rather than fetched here so this stays a pure
+// function the tests can hold still.
+function buildAllModelsFill(
+  localModels: string[],
+  localError: string | null,
+  codex?: { rows: string[]; note: string | null },
+): string {
   let out = CLOUD_MODELS_FILL;
   // Same models, other road: the provider is the id's `opencode/` prefix.
   out += `\n# ── OpenCode Go (monthly allowance, not per token) ─────────────────\n`;
@@ -383,6 +394,25 @@ function buildAllModelsFill(localModels: string[], localError: string | null): s
   out += `# web search/subagent/change_model), as far as the capability tabs allow.\n`;
   out += `# [->Name] / [->wakeup] work from response text, as everywhere.\n`;
   out += aiStudioHandoffRows().join('\n') + '\n';
+  // Third road into ChatGPT, and the second in this house that needs no API
+  // key: the Codex command-line program signed in to a ChatGPT subscription.
+  // Asked live on the click, like LM Studio below and for the same reason — the
+  // other side owns the list (lib/codexAppServer.ts codexHandoffRows).
+  //
+  // ⚠ `codex` is undefined for any caller that did not ask, and then the whole
+  // section is skipped rather than drawn empty. A header with nothing under it
+  // reads as "this route has no models", which is a different statement from
+  // "nobody asked".
+  if (codex) {
+    out += `\n# ── Codex (ChatGPT subscription, no API key) ───────────────────────\n`;
+    out += `# Needs the Codex program installed and signed in (codex login). The id's\n`;
+    out += `# prefix is the road: gpt-6.3-astra is the paid OpenAI API,\n`;
+    out += `# codex/gpt-6.3-astra is the subscription. Same weights, same spelling,\n`;
+    out += `# two different bills — which is why the label names the road.\n`;
+    out += `# Memorhiza's own tools DO run here. Thinking does NOT come back on this\n`;
+    out += `# route (the vessel reasons; the text of it is not handed over).\n`;
+    out += codex.note ? `${codex.note}\n` : codex.rows.join('\n') + '\n';
+  }
   out += `\n# ── Local (LM Studio) — currently loaded models ────────────────────\n`;
   if (localError) {
     out += `# LM Studio unreachable: ${localError.replace(/\s+/g, ' ').slice(0, 200)}\n`;
@@ -9177,6 +9207,30 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                               liveErr = e?.message || 'Failed to reach LM Studio';
                               setLocalModelsError(liveErr);
                             }
+                            // Codex's list is answered by the program, not by a
+                            // table in this file, so it is asked here for the
+                            // same reason LM Studio is — on the CLICK, never on
+                            // mount. The hook this file already holds
+                            // (useCodexStatus) cannot serve: it is enabled only
+                            // while the current vessel IS Codex, and this window
+                            // exists mainly for beings that are not.
+                            //
+                            // ⚠ One path, not two: /api/codex/status answers
+                            // "not usable here" from disk alone when the program
+                            // is missing, so there is nothing to save by asking
+                            // keyPresence first — and a second path would be a
+                            // second answer to the same question.
+                            let codexRows: string[] = [];
+                            let codexNote: string | null = null;
+                            try {
+                              const r = await fetch('/api/codex/status', { cache: 'no-store' });
+                              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                              const st = parseCodexStatusResponse(await r.json());
+                              codexNote = codexHandoffNote(st, null);
+                              codexRows = st && !codexNote ? codexHandoffRows(st.models) : [];
+                            } catch (e: any) {
+                              codexNote = codexHandoffNote(null, e?.message || 'request failed');
+                            }
                             // CLOUD_MODELS_FILL's first line used to explain
                             // itself as auto-filled by a "Fill all" button —
                             // true in the old auto-select box (deleted
@@ -9193,7 +9247,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                             // opencode/gemini-4-argon and not bare
                             // gemini-4-neon, and both rows say "Gemini".
                             setModelListText(
-                              filterModelFill(buildAllModelsFill(liveLocal, liveErr), keyPresence)
+                              filterModelFill(
+                                buildAllModelsFill(liveLocal, liveErr, { rows: codexRows, note: codexNote }),
+                                keyPresence,
+                              )
                                 .replace(/^#[^\n]*\n/, `# ${t('model.handoff.listHeader')}\n`),
                             );
                             setModelListOpen(true);

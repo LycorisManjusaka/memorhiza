@@ -182,9 +182,21 @@ export function visibleFamilies(
 /**
  * Model-id PREFIXES that name a route. A bare id means one of the family's
  * other routes (its direct API, or Claude's two billing modes).
+ *
+ * ⚠ `codex` was missing here from 2026-12-24 (Stage 2, when FAMILY_ROUTES got
+ * the route) until 2026-12-25, and the consequence ran in BOTH directions:
+ * with the prefix unknown, `modelRowReachable` fell through to the "no prefix"
+ * branch, where ChatGPT's DIRECT routes are computed as "every route that is
+ * not reached by a prefix" — which silently included `codex`. So the answer for
+ * every ChatGPT row became "openai OR codex": a bare `gpt-6.2-sol` row showed
+ * up in a house that holds no OpenAI key but has Codex installed (and 401s when
+ * used), and a `codex/` row would have shown up in a house with the key and no
+ * Codex. That is precisely what the comment on modelRowReachable says this
+ * table exists to prevent. The third table in one day that a new road had to be
+ * registered in (capability's bareRouteId, buildModelLabel's road names, this).
  */
 const PREFIX_ROUTE: Record<string, string> = {
-  opencode: 'opencode', digitalocean: 'digitalocean', aistudio: 'aistudio',
+  opencode: 'opencode', digitalocean: 'digitalocean', aistudio: 'aistudio', codex: 'codex',
 };
 
 /**

@@ -851,3 +851,70 @@ export function parseCodexLoginStart(raw: unknown): CodexLoginStart | null {
   }
   return { authUrl, loginId };
 }
+
+/**
+ * Rows for the change_model reference window (`family | specificModel | on|off
+ * | label`), to be copied by hand into a being's allow-list.
+ *
+ * ⚠ Every OTHER route builds these from a hand-written catalogue
+ * (AISTUDIO_CATALOG, OPENCODE_GO_CATALOG). This one CANNOT: the model list is
+ * answered by the program at run time, and Stage 2 deliberately took no
+ * catalogue for exactly that reason ("the list comes from the other side; a
+ * table here would be a second answer to the same question, and the stale one
+ * would win because it is the one in git"). So the shape here follows LM
+ * Studio's instead — the window fetches live when it is opened, and these rows
+ * are built from whatever came back.
+ *
+ * The consequence worth stating: a model OpenAI removes stops appearing here
+ * the next time the window is opened, and nobody has to remember to edit a
+ * file. The cost is that the window now costs one network round trip when
+ * clicked (0.55s warm) — paid only on the click, never on mount.
+ *
+ * ⚠ The on/off column is ADVISORY on this route, like Meta's and Claude's
+ * ".5"/".6" rows but for a different reason: codexTurn sends no effort field at
+ * all, so the vessel's own default applies (luna: medium, astra: low, measured
+ * 2026-12-24) whatever this column says. What it DOES change is the word
+ * "Thinking" in the label, which is true for all nine — every Codex model
+ * reasons. Hence `on` for every row rather than a guess per id.
+ */
+export function codexHandoffRows(models: readonly CodexModel[]): string[] {
+  return (models ?? []).map(
+    (m) => `${'ChatGPT'.padEnd(8)} | ${(CODEX_PREFIX + m.id).padEnd(28)} | on  | ${m.displayName || m.id} (Codex)`,
+  );
+}
+
+/**
+ * The one comment line that stands in for the rows when there are none — the
+ * answer to "why is nothing here", in the Local section's tradition (a section
+ * that never had data rows is KEPT by filterModelFill, header and all, because
+ * its comment is the answer).
+ *
+ * `null` means rows exist and no explanation is needed.
+ *
+ * ⚠ Ordered so the first true thing is said: a fetch that failed is not the
+ * same as a program that is missing, and a program that is there but signed out
+ * is not the same as one answering with an empty list. Four states, four
+ * sentences — the alternative is one sentence that is wrong three times.
+ */
+export function codexHandoffNote(
+  status: CodexStatus | null,
+  fetchError: string | null,
+): string | null {
+  if (fetchError) {
+    return `# Could not ask the Codex program: ${String(fetchError).replace(/\s+/g, ' ').slice(0, 200)}`;
+  }
+  if (!status) {
+    return '# Could not ask the Codex program (no answer from /api/codex/status).';
+  }
+  if (!status.available) {
+    const why = status.error || status.exeReason || 'not installed on this machine';
+    return `# Codex is not usable here: ${String(why).replace(/\s+/g, ' ').slice(0, 200)}`;
+  }
+  if (!status.account?.loggedIn) {
+    return '# Codex is installed but not signed in to ChatGPT — sign in from the Model tab (ChatGPT family) and reopen this window.';
+  }
+  if (!status.models.length) {
+    return '# Codex answered with no models. Nothing to copy from this route yet.';
+  }
+  return null;
+}
