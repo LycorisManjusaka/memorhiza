@@ -7,7 +7,22 @@ import {
   EAR_CUDA_PACKAGES, describeEarSpeed,
   type EarModelState,
 } from '@/lib/earsSetup';
-import { earsPanelVisible } from '@/lib/earsPanelGate';
+import { earsPanelVisible, earsSpeedRowVisible } from '@/lib/earsPanelGate';
+
+/**
+ * The panel with its comments removed.
+ *
+ * ⚠ Every source-reading check below strips first. Ten times this week an
+ * instrument matched the prose that explains the rule instead of the code that
+ * carries it — once a docstring written the same night. A comment naming
+ * `setInterval` must not be able to satisfy a test that an interval exists.
+ */
+function panelCode(): string {
+  return fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'EarsSetupPanel.tsx'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '');
+}
 
 // ── 2026-12-20: the ears' models get a button ────────────────────────────────
 // ふわふわ waited on one of the recognizer's silent first-run downloads and
@@ -415,5 +430,101 @@ test('every new string exists in both languages', () => {
     const hits = [...i18n.matchAll(
       new RegExp(`'settings\\.ears\\.${key}':`, 'g'))].length;
     assert.equal(hits, 2, `settings.ears.${key} should be in en and ja, found ${hits}`);
+  }
+});
+
+// ── 2026-12-24: the row that was nowhere ─────────────────────────────────────
+// トカゲくん updated both trees and reported "これはどこにもない。更新しても。"
+// Everything measured whole: 316cb38 was in 3001's tree, Turbopack had rebuilt
+// (`gpuFast` in 18 compiled files), the engine's port and the route's port both
+// read 13002/13003, and the real describeEarSpeed answered `slow-fixable` WITH
+// the button against a stub shaped exactly like ドック's CPU ear.
+//
+// No ear was running, and the row said `speed.code !== 'unknown'` inside JSX.
+//
+// ⚠ The existing stray-gate test could not have caught it: it looks for
+// `if (...code...) return null`, and this was an inline `&&` in the markup. An
+// early return and a JSX condition hide a rule equally well, and only one of
+// them was being watched.
+
+test('the GPU-or-CPU row speaks when nothing is known yet', () => {
+  // The retraction, pinned. Refusing to GUESS and refusing to SPEAK are
+  // different refusals; the row shipped with the second while meaning the
+  // first. A person deciding about a 630 MB download needs to be told the
+  // question is open — silence tells them the area does not exist.
+  assert.equal(earsSpeedRowVisible('unknown'), true);
+
+  assert.equal(earsSpeedRowVisible('fast'), true);
+  assert.equal(earsSpeedRowVisible('slow'), true);
+  assert.equal(earsSpeedRowVisible('slow-fixable'), true);
+  assert.equal(earsSpeedRowVisible('slow-no-gpu'), true);
+
+  // Only before the first answer arrives.
+  assert.equal(earsSpeedRowVisible(null), false);
+  assert.equal(earsSpeedRowVisible(undefined), false);
+  assert.equal(earsSpeedRowVisible(''), false);
+
+  // A code this file has never heard of renders, same direction as the panel.
+  assert.equal(earsSpeedRowVisible('some-future-code'), true);
+});
+
+test('the row asks the tested function instead of deciding inside JSX', () => {
+  const panel = panelCode();
+  assert.ok(panel.includes('earsSpeedRowVisible(speed.code)'),
+    'the row must route its visibility through the function that has tests');
+
+  // And the condition that shipped must not come back.
+  //
+  // ⚠ NARROWED, and the first version of this line was wrong in the other
+  // direction: it banned every mention of 'unknown' in the component, which
+  // also outlawed the ternary that picks WHICH sentence to show. Those are
+  // different rules with different failure modes — a wrong gate shows nothing
+  // and no instrument can see it, a wrong sentence is wrong on screen where
+  // anyone looking will say so. A test that forbids correct code is its own
+  // defect, so this bans the gate shape only.
+  const gateShapes = [...panel.matchAll(/!==\s*['"]unknown['"]/g)].map(m => m[0]);
+  assert.deepEqual(gateShapes, [],
+    "`!== 'unknown'` is the condition that hid this row; visibility belongs in the gate");
+});
+
+test('the row is refreshed while the screen stays open', () => {
+  // The second defect, and the one that would have survived the first fix: the
+  // ears are STARTED from this same screen, so the ordinary order is open
+  // Preferences → press the feature button → look. A single fetch on mount
+  // happens before the ear exists, and "not known yet" would then sit there
+  // until somebody thought to close Preferences and open it again.
+  const panel = panelCode();
+
+  // An interval installed by an effect — not the 2 s job poll, which lives in
+  // the `poll` callback and only starts after a POST.
+  const effects = [...panel.matchAll(/useEffect\(\(\)\s*=>\s*\{[\s\S]*?\}, \[[^\]]*\]\);/g)]
+    .map(m => m[0]);
+  const watchers = effects.filter(e => e.includes('setInterval') && e.includes('load()'));
+  assert.equal(watchers.length, 1,
+    'exactly one effect must keep this screen up to date while it is open');
+
+  // ⚠ And it must stand down while the job poll owns the refresh, so an
+  // install does not race two fetches of the same endpoint into one state.
+  assert.ok(watchers[0].includes('pollRef.current'),
+    'the watcher must yield to the job poll rather than double-fetch');
+
+  // It must also be cleared, or leaving Preferences leaves a timer behind.
+  assert.ok(watchers[0].includes('clearInterval'),
+    'the watcher must be cleared when the panel unmounts');
+});
+
+test('the unknown row has a sentence in both languages', () => {
+  const i18n = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'lib', 'i18n.tsx'), 'utf8');
+  const hits = [...i18n.matchAll(/'settings\.ears\.speedUnknown':/g)].length;
+  assert.equal(hits, 2, `settings.ears.speedUnknown should be in en and ja, found ${hits}`);
+
+  // ⚠ And it must not claim a speed. The whole point of this state is that the
+  // machine has not been measured yet.
+  for (const bad of ['0.2', '5〜9', 'graphics card (fast']) {
+    const line = i18n.split('\n').filter(l => l.includes('settings.ears.speedUnknown'));
+    for (const l of line) {
+      assert.ok(!l.includes(bad), `the unknown sentence must not assert a speed: ${bad}`);
+    }
   }
 });

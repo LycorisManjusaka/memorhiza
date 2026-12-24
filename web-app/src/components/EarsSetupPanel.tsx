@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { DownloadCloud, Loader2, AlertTriangle, Check, Zap, Turtle } from 'lucide-react';
+import { DownloadCloud, Loader2, AlertTriangle, Check, Zap, Turtle, HelpCircle } from 'lucide-react';
 import { useT } from '@/lib/i18n';
-import { earsPanelVisible } from '@/lib/earsPanelGate';
+import { earsPanelVisible, earsSpeedRowVisible } from '@/lib/earsPanelGate';
 
 /**
  * Two buttons for the ears' speech models — one Japanese, one everything else.
@@ -52,6 +52,29 @@ export default function EarsSetupPanel() {
   useEffect(() => {
     void load();
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [load]);
+
+  /**
+   * ⚠ A row about a LIVE process, fetched once, is wrong for as long as the
+   * screen stays open — and the ears are started from THIS screen, so the
+   * ordinary order is: open Preferences → press the feature button → look. The
+   * first fetch happens before the ear exists, and without this the answer
+   * ("not known yet") would stay on screen until somebody thought to close
+   * Preferences and open it again. Nobody would guess that.
+   *
+   * ⚠ Bounded by the modal, not by a timer: NexusApp renders SettingsModal as
+   * `{isSettingsOpen && <SettingsModal/>}`, so this component only exists while
+   * a person has the screen open, and the interval dies with it.
+   *
+   * ⚠ Skips while the 2 s job poll owns the refresh, so an install does not
+   * get two fetches of the same endpoint racing to set the same state.
+   */
+  useEffect(() => {
+    const watch = setInterval(() => {
+      if (pollRef.current) return;
+      void load();
+    }, 5000);
+    return () => clearInterval(watch);
   }, [load]);
 
   const poll = useCallback(() => {
@@ -162,14 +185,34 @@ export default function EarsSetupPanel() {
             "a normal user cannot even open cmd. They do not know what a command
              line IS."
 
-          ⚠ NOTHING IS DRAWN WHEN NO EAR IS RUNNING ('unknown'), and that is
-          deliberate rather than a gap. Whether this machine needs cuBLAS cannot
-          be answered from the disk — it reaches an ear from the CUDA Toolkit,
+          ⚠ RETRACTED, 2026-12-24, the same day. This comment said:
+
+            "NOTHING IS DRAWN WHEN NO EAR IS RUNNING ('unknown'), and that is
+             deliberate rather than a gap ... So the button appears after the
+             ear has answered, once, which is also when a person has a reason
+             to care."
+
+          トカゲくん updated both trees and reported: "これはどこにもない。更新
+          しても。" Measured: 316cb38 was in 3001's tree, Turbopack had rebuilt
+          (`gpuFast` in 18 compiled files), the ports matched, and the real
+          `describeEarSpeed` returned `slow-fixable` with the button against a
+          stub shaped like ドック's CPU ear. The chain was whole. No ear was
+          running, so the row drew nothing — as written.
+
+          The GUESS is still refused: whether this machine needs cuBLAS cannot
+          be answered from the disk (it reaches an ear from the CUDA Toolkit,
           from pip, or not at all, and this desk is a live example of the first
-          (v12.8 on PATH, zero pip packages, GPU at full speed). A row that
-          guessed before the ladder ran would offer 630 MB to machines already
-          using their GPU. So the button appears after the ear has answered,
-          once, which is also when a person has a reason to care.
+          — v12.8 on PATH, zero pip packages, GPU at full speed). But refusing
+          to guess and refusing to SPEAK are different refusals, and I shipped
+          the second while meaning the first. 'unknown' now says it is unknown
+          and what to do about it. Still no button: without an ear there is no
+          evidence of a GPU, and 630 MB fixes nothing on a machine without one.
+
+          ⚠ The lesson was already written one file away, by me, four days
+          earlier, in earsPanelGate.ts: "an unknown state shown is a question,
+          an unknown state hidden is this evening's defect again." I fixed that
+          gate at the panel level and built a new one at the row level inside
+          the same component.
 
           ⚠ And the install does NOT restart the ear. add_nvidia_dll_dirs runs
           at engine import, so a process that started before the packages
@@ -177,19 +220,26 @@ export default function EarsSetupPanel() {
           Restarting from here was rejected: an audio session is somebody's live
           microphone, and cutting a conversation to fix a latency is the wrong
           trade. The sentence says it instead. */}
-      {speed && speed.code !== 'unknown' && (
+      {speed && earsSpeedRowVisible(speed.code) && (
         <div className="space-y-1">
-          <div className="flex items-start gap-1.5 text-[11px]">
-            {speed.code === 'fast'
-              ? <Zap size={13} className="mt-0.5 shrink-0 text-emerald-500" />
-              : <Turtle size={13} className="mt-0.5 shrink-0 text-amber-500" />}
-            <span>
-              {speed.code === 'fast' ? t('settings.ears.gpuFast') : t('settings.ears.cpuSlow')}
-              {speed.deviceCompute && (
-                <code className="ml-1.5 opacity-60">{speed.deviceCompute}</code>
-              )}
-            </span>
-          </div>
+          {speed.code === 'unknown' ? (
+            <div className="flex items-start gap-1.5 text-[11px] opacity-70">
+              <HelpCircle size={13} className="mt-0.5 shrink-0" />
+              <span>{t('settings.ears.speedUnknown')}</span>
+            </div>
+          ) : (
+            <div className="flex items-start gap-1.5 text-[11px]">
+              {speed.code === 'fast'
+                ? <Zap size={13} className="mt-0.5 shrink-0 text-emerald-500" />
+                : <Turtle size={13} className="mt-0.5 shrink-0 text-amber-500" />}
+              <span>
+                {speed.code === 'fast' ? t('settings.ears.gpuFast') : t('settings.ears.cpuSlow')}
+                {speed.deviceCompute && (
+                  <code className="ml-1.5 opacity-60">{speed.deviceCompute}</code>
+                )}
+              </span>
+            </div>
+          )}
 
           {speed.code === 'slow-fixable' && (
             <button

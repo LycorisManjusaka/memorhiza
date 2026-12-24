@@ -53,3 +53,29 @@ export type EarsStatusCode =
 export function earsPanelVisible(code: string | null | undefined): boolean {
   return !!code;
 }
+
+/**
+ * Whether the GPU-or-CPU row is on screen.
+ *
+ * ⚠ IT IS A FUNCTION FOR THE REASON WRITTEN ABOVE, AND I RELEARNED IT ANYWAY.
+ * On 2026-12-24 the row shipped with `speed.code !== 'unknown'` inside the JSX
+ * of the very component this file was carved out of, four days after that
+ * header was written. トカゲくん updated both trees and found nothing. Every
+ * instrument agreed the chain was whole — the commit was in 3001's tree,
+ * Turbopack had rebuilt, the ports matched, and the real `describeEarSpeed`
+ * answered `slow-fixable` against a stub shaped like ドック's CPU ear — because
+ * no instrument could read a condition that only exists while React renders.
+ *
+ * The verdict here is the one sentence that was wrong, in the one place a test
+ * can disagree with it.
+ *
+ * ⚠ TRUE FOR 'unknown' ON PURPOSE. Refusing to guess and refusing to speak are
+ * different refusals. The guess is still refused — no button and no claim
+ * about this machine's graphics card until an ear has actually bound to
+ * something — but a person deciding about a 630 MB download needs to be told
+ * that the question is open and how to close it, and silence tells them the
+ * area does not exist.
+ */
+export function earsSpeedRowVisible(code: string | null | undefined): boolean {
+  return !!code;
+}
