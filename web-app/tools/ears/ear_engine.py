@@ -560,6 +560,18 @@ class State:
         self.detail = ""
         self.device = ""
         self.device_compute = ""
+        # ⚠ Why the CPU fall-back happened, for a reader who has no console.
+        # See cuda_hint(). Empty until the ladder has finished, and empty is
+        # NOT "fine" — it is "not known yet", which is why the screen has a
+        # third state rather than defaulting to one of the two answers.
+        self.cuda_hint = ""
+        # The interpreter actually running this engine. Memorhiza resolves the
+        # same question independently (resolvePythonInterpreter, the single
+        # source that launches .py engines), and the two can legitimately
+        # disagree when someone sets `interpreter` in audio_services.json by
+        # hand. Shipping the fact lets a screen SAY they disagree instead of
+        # installing 630 MB into the wrong one and reporting success.
+        self.python = sys.executable
         self.model = ""
         self.language = ""
         self.heard = 0               # utterances sent since start
@@ -591,6 +603,8 @@ class State:
                 "detail": self.detail,
                 "device": self.device,
                 "device_compute": self.device_compute,
+                "cuda_hint": self.cuda_hint,
+                "python": self.python,
                 "model": self.model,
                 "language": self.language,
                 "heard": self.heard,
@@ -837,6 +851,53 @@ def names_missing_cuda_library(message: str) -> bool:
     return named and absent
 
 
+def cuda_hint(chosen_device: str, attempts: list) -> str:
+    """Why this ear is slow, in one word something outside can branch on.
+
+    ⚠ WHY A SCREEN NEEDS THIS AND THE LOG IS NOT ENOUGH, 2026-12-24.
+    The log already carries the whole diagnosis — ドック's company PC printed
+    the missing DLL, the per-utterance cost and the pip line, all correctly.
+    トカゲくん read it, and then said the thing that matters: "a normal user
+    cannot even open cmd. They do not know what a command line IS." A sentence
+    that is only true inside a console window is, for most of this house's
+    future users, a sentence that does not exist.
+
+        'ok'              running on the GPU
+        'cublas-missing'  fell to the CPU because cuBLAS is not on this machine
+        'no-gpu'          fell to the CPU because there is no usable CUDA device
+        ''                nothing to say yet, or a reason not in this list
+
+    ⚠ 'cublas-missing' AND 'no-gpu' MUST NOT COLLAPSE. They look identical on
+    screen (both are "the ear is slow") and they differ in the only way that
+    decides what a button can do: 630 MB of pip fixes the first and does
+    nothing at all for the second. Offering an install to a machine with no
+    card would spend ten minutes and change nothing — and the person would
+    have no way to know that was predictable.
+
+    ⚠ The 'ok' test is `!= cpu`, not `== cuda`. `auto` reaches this too, and on
+    `auto` what ctranslate2 actually bound to is not measured here. It is not
+    the default path — `--device` defaults to cuda and nothing in this house
+    passes it — so the honest reading of a chosen `auto` is "not the CPU
+    fall-back", which is exactly the question this answers.
+
+    ⚠ This is also the second caller of the 973-line `any("cublas" in a)` test,
+    so that one now calls this instead of asking separately. One question, one
+    answer: a screen that said GPU while the log said cuBLAS was missing would
+    be the worst of the three possible outcomes.
+    """
+    if str(chosen_device or "").lower() != "cpu":
+        return "ok"
+    lines = [str(a) for a in (attempts or [])]
+    if any("cublas" in a.lower() and names_missing_cuda_library(a) for a in lines):
+        return "cublas-missing"
+    joined = " ".join(lines).lower()
+    if any(p in joined for p in ("no cuda-capable device",
+                                "no kernel image is available",
+                                "cuda driver version is insufficient")):
+        return "no-gpu"
+    return ""
+
+
 def cpu_thread_default(cores: int = 0) -> int:
     """How many cores the CPU fall-back should take. Half, floored at four.
 
@@ -970,7 +1031,7 @@ def load_working_model(whisper_model, name: str, device: str, compute_type: str,
             # just "the ears are slow on this machine" with no next step.
             for a in attempts:
                 log(f"    skipped {a}")
-            if any("cublas" in a.lower() for a in attempts):
+            if cuda_hint(dev, attempts) == "cublas-missing":
                 # ⚠ RETRACTED THE SAME DAY IT WAS WRITTEN, 2026-12-24, kept
                 # verbatim because the retraction is the lesson: "The ear works
                 # as it is — this only buys back GPU speed." I wrote that before
@@ -1002,10 +1063,20 @@ def load_working_model(whisper_model, name: str, device: str, compute_type: str,
                 log("    cuBLAS does NOT ship with faster-whisper (cuDNN does);"
                     " it comes from the CUDA Toolkit, or from pip:")
                 log(f"      {sys.executable} -m pip install nvidia-cublas-cu12")
-                log("    (553 MB. This engine puts pip-installed CUDA libraries"
-                    " on PATH itself at startup, so nothing else is needed"
-                    " afterwards — see add_nvidia_dll_dirs. Measured on a 3090"
-                    " with it present: 4s of audio in 0.11s.)")
+                # ⚠ "630 MB", not the 553 this said until 2026-12-24. pip pulls
+                # nvidia-cuda-nvrtc-cu12 (76 MB) alongside it, measured by
+                # installing for real: 915 MB on disk once unpacked. The old
+                # figure was one wheel reported as the whole cost, and it also
+                # made the UNINSTALL wrong — `pip uninstall nvidia-cublas-cu12`
+                # alone leaves the nvrtc package behind as an orphan.
+                log("    (630 MB of wheels, 915 MB on disk, and it brings"
+                    " nvidia-cuda-nvrtc-cu12 with it. This engine puts"
+                    " pip-installed CUDA libraries on PATH itself at startup,"
+                    " so nothing else is needed afterwards — see"
+                    " add_nvidia_dll_dirs. Measured on a 3090 with it present:"
+                    " 4s of audio in 0.11s, against 5.3s on this CPU.)")
+                log("    To undo it:  <the same python> -m pip uninstall -y"
+                    " nvidia-cublas-cu12 nvidia-cuda-nvrtc-cu12")
         return model, (dev, ct), attempts
     return None, (device, compute_type), attempts
 
@@ -1151,7 +1222,11 @@ def run(args) -> int:
         STATE.set(phase="failed", detail=detail)
         log("MODEL FAILED, every combination refused:\n  " + "\n  ".join(attempts))
         return 4
-    STATE.set(device_compute="{}/{}".format(*chosen))
+    # ⚠ Both in one call. Setting the device and its reason separately is the
+    # window where a screen polling 13002 reads "cpu" with an empty reason and
+    # draws "slow, cause unknown" for a machine whose cause is known.
+    STATE.set(device_compute="{}/{}".format(*chosen),
+              cuda_hint=cuda_hint(chosen[0], attempts))
     if chosen[0] == "cpu":
         # ⚠ Said out loud because the number is a guess from one machine, and
         # because a person watching a slow ear needs to know there is a dial.

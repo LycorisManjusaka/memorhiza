@@ -130,8 +130,15 @@ export type EarsPhase = 'idle' | 'running' | 'done' | 'failed';
 
 export interface EarsJob {
   phase: EarsPhase;
-  /** Which model this job is for, so two buttons cannot be confused. */
-  model: EarModel['key'];
+  /**
+   * Which model this job is for, so two buttons cannot be confused.
+   *
+   * ⚠ `'cublas'` shares this job rather than getting its own, 2026-12-24. Both
+   * run pip against the same interpreter, and two pips in one environment at
+   * once is a corrupted install nobody asked for. Sharing the job means the
+   * existing 409 ("a download is already running") covers the pair for free.
+   */
+  model: EarModel['key'] | 'cublas';
   detail: string;
   startedAt: number;
   endedAt?: number;
@@ -179,6 +186,103 @@ export function earsMb(bytes: number): string {
  * and the gate is read by a `'use client'` component. The reasoning for both
  * the split and the gate itself is in that file.
  */
+
+/**
+ * The pip packages that make the GPU reachable, and the exact cost.
+ *
+ * ⚠ TWO, NOT ONE, MEASURED 2026-12-24 BY INSTALLING FOR REAL.
+ * `pip install nvidia-cublas-cu12` resolves to two packages — it requires
+ * nvidia-cuda-nvrtc-cu12 — and that changes the UNINSTALL, not just the size:
+ * removing only the first leaves the second behind as an orphan that nothing
+ * will ever ask for again. The engine's log said "553 MB" for a month; that
+ * was one wheel reported as the whole cost.
+ *
+ *   wheels   553 MB + 76 MB
+ *   on disk  915 MB (measured with du after installing)
+ *   effect   4s of audio: 5.3s on this CPU -> 0.16s on the 3090
+ */
+export const EAR_CUDA_PACKAGES: readonly string[] = [
+  'nvidia-cublas-cu12', 'nvidia-cuda-nvrtc-cu12',
+] as const;
+export const EAR_CUDA_APPROX_MB = 630;
+
+/** One running ear, as read from its own status port. */
+export interface EarRuntimeStatus {
+  /** `cuda/float16`, `cpu/int8`, … — what the ladder actually accepted. */
+  deviceCompute?: string;
+  /** `ok` | `cublas-missing` | `no-gpu` | `''` — see cuda_hint() in the engine. */
+  cudaHint?: string;
+  /** The interpreter running that engine (`sys.executable`). */
+  python?: string;
+}
+
+export type EarSpeedCode =
+  | 'fast'          // on the GPU
+  | 'slow-fixable'  // on the CPU, and 630 MB of pip would fix it
+  | 'slow-no-gpu'   // on the CPU, and no amount of pip will help
+  | 'slow'          // on the CPU for a reason not in the list
+  | 'unknown';      // no ear is running, so nothing is measured
+
+/**
+ * Is the ear fast or slow, and can a button do anything about it.
+ *
+ * ⚠ WHY THIS IS NOT "IS THE PIP PACKAGE INSTALLED", MEASURED 2026-12-24.
+ * That was the obvious check and it is wrong on this very machine. cuBLAS
+ * reaches an ear from THREE different places:
+ *
+ *   1. the CUDA Toolkit, via PATH      <- this desk (v12.8), no pip package
+ *   2. the pip package, via the engine's own add_nvidia_dll_dirs()
+ *   3. nowhere                         <- ドック's company PC
+ *
+ * A panel keyed on the package would offer this desk a 630 MB download for a
+ * GPU it is already using. The only instrument that is right in all three
+ * cases is what the engine ACCEPTED after proving inference, which is why the
+ * answer comes from the status port rather than from the disk.
+ *
+ * ⚠ WHY 'unknown' IS A STATE AND NOT A DEFAULT TO ONE OF THE OTHERS.
+ * Nothing here can tell "fast" from "slow" while no ear is running. Rendering
+ * either guess would be a reading of a machine nobody measured — and 'fast' in
+ * particular would be the kind of false green the status-port probe was moved
+ * off the sink port to avoid.
+ *
+ * ⚠ ANY slow ear makes the whole answer slow. Two ears is the normal case
+ * here, and a person whose Japanese ear lags by nine seconds is not helped by
+ * being told the other one is fine.
+ */
+export function describeEarSpeed(
+  statuses: readonly EarRuntimeStatus[],
+  memorhizaPython?: string,
+): {
+  code: EarSpeedCode;
+  /** What the ear bound to, for printing verbatim. Empty when unknown. */
+  deviceCompute: string;
+  /** Set only when the engine's interpreter differs from the one pip would use. */
+  pythonMismatch?: string;
+} {
+  const live = (statuses || []).filter((s) => !!s && !!String(s.deviceCompute || '').trim());
+  if (live.length === 0) return { code: 'unknown', deviceCompute: '' };
+
+  const slow = live.filter((s) => String(s.deviceCompute).toLowerCase().startsWith('cpu'));
+  const pick = slow[0] || live[0];
+  const deviceCompute = String(pick.deviceCompute || '');
+
+  // ⚠ Compared case-insensitively and only when BOTH are known. Windows hands
+  // back `C:\…\python.exe` and `c:\…\Python.exe` for the same file, and a
+  // warning that fires on letter case would be noise on every machine — the
+  // shape where a real warning later reads as noise too.
+  const enginePy = String(pick.python || '').trim();
+  const ours = String(memorhizaPython || '').trim();
+  const pythonMismatch = enginePy && ours
+      && enginePy.toLowerCase().replace(/\//g, '\\') !== ours.toLowerCase().replace(/\//g, '\\')
+    ? enginePy : undefined;
+
+  if (slow.length === 0) return { code: 'fast', deviceCompute, pythonMismatch };
+
+  const hint = String(pick.cudaHint || '');
+  if (hint === 'cublas-missing') return { code: 'slow-fixable', deviceCompute, pythonMismatch };
+  if (hint === 'no-gpu') return { code: 'slow-no-gpu', deviceCompute, pythonMismatch };
+  return { code: 'slow', deviceCompute, pythonMismatch };
+}
 
 /**
  * The sentence under the buttons.

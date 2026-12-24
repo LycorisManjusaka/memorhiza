@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   EAR_MODELS, hfCacheFolder, earModelsDir, earModelPresent, describeEarsSetup,
+  EAR_CUDA_PACKAGES, describeEarSpeed,
   type EarModelState,
 } from '@/lib/earsSetup';
 import { earsPanelVisible } from '@/lib/earsPanelGate';
@@ -113,12 +114,25 @@ test('a download run keeps the byte baseline across its own steps', () => {
     path.resolve(process.cwd(), 'src', 'app', 'api', 'ears', 'setup', 'route.ts'), 'utf8');
 
   const rebuilds = [...route.matchAll(/setJob\(\{[^}]*\}\)/g)].map(m => m[0]);
-  const running = rebuilds.filter(s => /phase: 'running'|phase: 'failed'/.test(s));
+  // ⚠ The cuBLAS install is excluded here, and NOT because the rule is
+  // inconvenient — it measures a different thing. `bytesAtStart` is a baseline
+  // for the MODEL cache, and pip's wheels land in site-packages, so carrying it
+  // through a pip job would be a number that never moves. The check below is
+  // the replacement obligation: that job must report pip's own progress
+  // instead, or it is a 630 MB wait with no reading, which is the exact defect
+  // ふわふわ named on 2026-12-20.
+  const running = rebuilds
+    .filter(s => /phase: 'running'|phase: 'failed'/.test(s))
+    .filter(s => !/model: 'cublas'/.test(s));
   assert.ok(running.length >= 2, `expected the job to be rewritten in several places, saw ${running.length}`);
   for (const s of running) {
     assert.ok(/bytesAtStart|\.\.\.keep\(\)/.test(s),
       'a job rewrite that omits bytesAtStart silently turns the MB counter off:\n' + s);
   }
+
+  // The cuBLAS job's own progress: pip's last line, verbatim, as the detail.
+  assert.ok(/onProgress/.test(route) && /setJob\(\{ \.\.\.j, detail: line/.test(route),
+    'the 630 MB install must carry pip\'s own progress, or it is a silent wait');
 });
 
 // ⚠ RETRACTED 2026-12-21, one day after it was written:
@@ -255,5 +269,151 @@ test('the client component does not pull a lib that imports a Node builtin', () 
       assert.doesNotMatch(src, /from '(node:)?(fs|path|child_process|os)'/,
         `${lib}${ext} imports a Node builtin and is pulled into a client bundle`);
     }
+  }
+});
+
+// ── 2026-12-24: GPU or CPU, on screen ───────────────────────────────────────
+// ドック's company PC ran the native ear on the CPU for a day at ~9 s per
+// utterance. The engine printed the whole diagnosis — the missing DLL, the
+// cost, the pip line — into a console. トカゲくん: "a normal user cannot even
+// open cmd. They do not know what a command line IS."
+
+test('speed comes from what the ear ACCEPTED, never from the disk', () => {
+  // ⚠ THE CASE THAT KILLS THE OBVIOUS IMPLEMENTATION. This desk has the CUDA
+  // Toolkit v12.8 on PATH and ZERO nvidia pip packages, and its ear runs on the
+  // GPU at 0.16 s per clip (measured 2026-12-24). A panel keyed on "is the pip
+  // package installed" would offer it a 630 MB download. The only instrument
+  // that is right for all three sources of cuBLAS — Toolkit, pip, nowhere — is
+  // the device the ladder accepted after proving inference.
+  assert.equal(describeEarSpeed([{ deviceCompute: 'cuda/float16', cudaHint: 'ok' }]).code, 'fast');
+
+  // Verbatim from ドック's log, 11:37:19.
+  assert.equal(describeEarSpeed([
+    { deviceCompute: 'cpu/int8', cudaHint: 'cublas-missing' },
+  ]).code, 'slow-fixable');
+
+  // ⚠ Must NOT offer the download: pip cannot conjure a graphics card, and ten
+  // minutes spent proving that is ten minutes with no explanation at the end.
+  assert.equal(describeEarSpeed([
+    { deviceCompute: 'cpu/int8', cudaHint: 'no-gpu' },
+  ]).code, 'slow-no-gpu');
+
+  // A CPU fall-back for a reason nobody has classified yet is still slow, and
+  // still must not grow a button.
+  assert.equal(describeEarSpeed([{ deviceCompute: 'cpu/int8', cudaHint: '' }]).code, 'slow');
+});
+
+test('no running ear reads as unknown, never as fine', () => {
+  // ⚠ The direction matters. 'fast' here would be the same false green the
+  // status probe was moved off the sink port to avoid: a claim about a machine
+  // nobody measured. The panel draws nothing at all in this state.
+  assert.equal(describeEarSpeed([]).code, 'unknown');
+  assert.equal(describeEarSpeed([{}]).code, 'unknown');
+  assert.equal(describeEarSpeed([{ deviceCompute: '  ' }]).code, 'unknown');
+  assert.equal(describeEarSpeed([{ cudaHint: 'ok' }]).code, 'unknown',
+    'a hint with no device is not evidence that an ear is running');
+});
+
+test('any slow ear makes the whole answer slow', () => {
+  // Two ears is the normal case — ふわふわ asked for Japanese and non-Japanese
+  // separately on 2026-12-20, and they get 13002 and 13003. A person whose
+  // Japanese ear lags nine seconds is not helped by hearing the other is fine.
+  const r = describeEarSpeed([
+    { deviceCompute: 'cuda/float16', cudaHint: 'ok' },
+    { deviceCompute: 'cpu/int8', cudaHint: 'cublas-missing' },
+  ]);
+  assert.equal(r.code, 'slow-fixable');
+  assert.equal(r.deviceCompute, 'cpu/int8', 'the slow one is the one worth printing');
+});
+
+test('a python mismatch is reported, and letter case is not a mismatch', () => {
+  // ⚠ The 180W pyperclip shape of 2026-12-22: the fix landed in an environment
+  // the program never read, and everything reported success. If the engine runs
+  // on one interpreter and pip is aimed at another, installing 630 MB changes
+  // nothing and says so nowhere.
+  assert.equal(describeEarSpeed(
+    [{ deviceCompute: 'cuda/float16', cudaHint: 'ok', python: 'C:\\a\\python.exe' }],
+    'C:\\b\\python.exe').pythonMismatch, 'C:\\a\\python.exe');
+
+  // Windows hands back both spellings for one file. A warning that fired on
+  // this would be noise on every machine — and noise is how a real warning
+  // later gets read as noise too.
+  assert.equal(describeEarSpeed(
+    [{ deviceCompute: 'cuda/float16', python: 'C:\\A\\Python.exe' }],
+    'c:/a/python.exe').pythonMismatch, undefined);
+
+  // Nothing to compare against is not a mismatch.
+  assert.equal(describeEarSpeed([{ deviceCompute: 'cuda/float16' }], 'C:\\b\\python.exe')
+    .pythonMismatch, undefined);
+});
+
+test('the engine and this file agree on the words the screen branches on', () => {
+  // ⚠ TWO FILES, ONE VOCABULARY. `cuda_hint()` in ear_engine.py returns these
+  // strings and describeEarSpeed branches on them; a rename on either side is a
+  // panel that silently stops offering the button. The behaviour of the Python
+  // side was measured separately on 2026-12-24, against the verbatim failure
+  // text from ドック's PC, from this desk with CUDA_VISIBLE_DEVICES=-1, and
+  // 式's float16 refusal — 6 of 6. This check is only that the WORDS still line
+  // up, which is the half a test on this side can see.
+  const engine = fs.readFileSync(
+    path.resolve(process.cwd(), 'tools', 'ears', 'ear_engine.py'), 'utf8');
+
+  // ⚠ `return "x"`, not `includes("x")`. The first version of this check was
+  // the house's tenth instrument-hits-its-own-docstring of the week, and the
+  // docstring it hit was written the same night: renaming the returned string
+  // to "cublas-absent" left every word still present in the prose above it, so
+  // the check passed while the panel's button could never appear again.
+  const returned = [...engine.matchAll(/return "([a-z-]+)"/g)].map((m) => m[1]);
+  for (const word of ['ok', 'cublas-missing', 'no-gpu']) {
+    assert.ok(returned.includes(word),
+      `ear_engine.py no longer RETURNS ${word} — returns found: ${returned.join(', ')}`);
+  }
+  assert.match(engine, /"cuda_hint": self\.cuda_hint/,
+    'the hint must still ship on the status port, or the panel has nothing to read');
+  assert.match(engine, /"python": self\.python/,
+    'the interpreter must still ship, or the mismatch warning can never fire');
+});
+
+test('the install and the undo name the same packages', () => {
+  // ⚠ Measured 2026-12-24 by installing for real: `pip install
+  // nvidia-cublas-cu12` resolves to TWO packages, and uninstalling only the
+  // first leaves nvidia-cuda-nvrtc-cu12 behind as an orphan. The engine's log
+  // said "553 MB" for a month — one wheel reported as the whole cost.
+  assert.deepEqual([...EAR_CUDA_PACKAGES],
+    ['nvidia-cublas-cu12', 'nvidia-cuda-nvrtc-cu12']);
+
+  const route = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'app', 'api', 'ears', 'setup', 'route.ts'), 'utf8');
+  // Both sides must take the list from the constant rather than spelling it
+  // out, or they drift the day a third package appears.
+  assert.match(route, /'install',\s*'--disable-pip-version-check',\s*\.\.\.EAR_CUDA_PACKAGES/,
+    'the install must use the shared list');
+  assert.match(route, /pip uninstall -y \$\{EAR_CUDA_PACKAGES\.join\(' '\)\}/,
+    'the undo line must use the shared list');
+  // ⚠ CODE ONLY. The comments in that file name the packages on purpose — the
+  // measurement that found there were two of them is written down there — and a
+  // check that forbade the name everywhere would forbid explaining it.
+  //
+  // ⚠ And `assert.ok`, not `assert.doesNotMatch`: the first version of this
+  // line printed the ENTIRE route file on failure, which is the instrument
+  // breaking its own readability for the second time today.
+  const code = route
+    .split('\n')
+    .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+    .join('\n')
+    .replace(/EAR_CUDA_PACKAGES/g, '');
+  const spelled = [...code.matchAll(/nvidia-c[a-z0-9-]+/g)].map((m) => m[0]);
+  assert.deepEqual(spelled, [],
+    `package names spelled out in code rather than taken from the constant: ${spelled.join(', ')}`);
+});
+
+test('every new string exists in both languages', () => {
+  const i18n = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'lib', 'i18n.tsx'), 'utf8');
+  for (const key of ['gpuFast', 'cpuSlow', 'getCuda', 'noGpu', 'cudaDone',
+                     'cudaUndo', 'pyMismatch', 'cudaWait']) {
+    const hits = [...i18n.matchAll(
+      new RegExp(`'settings\\.ears\\.${key}':`, 'g'))].length;
+    assert.equal(hits, 2, `settings.ears.${key} should be in en and ja, found ${hits}`);
   }
 });

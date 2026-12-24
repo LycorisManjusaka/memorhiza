@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { DownloadCloud, Loader2, AlertTriangle, Check } from 'lucide-react';
+import { DownloadCloud, Loader2, AlertTriangle, Check, Zap, Turtle } from 'lucide-react';
 import { useT } from '@/lib/i18n';
 import { earsPanelVisible } from '@/lib/earsPanelGate';
 
@@ -86,6 +86,13 @@ export default function EarsSetupPanel() {
   const code = status.code as string;
   const running = code === 'running';
   const models: any[] = Array.isArray(data.models) ? data.models : [];
+  // From the running ears' own status ports, via describeEarSpeed — never from
+  // the disk. An older server that does not send this leaves the row out
+  // entirely rather than rendering a guess.
+  const speed = data.speed as {
+    code: string; deviceCompute: string; approxMb: number;
+    undo?: string; pythonMismatch?: string;
+  } | undefined;
 
   // The gate is a tested function, not an `if` here — see earsPanelGate.ts.
   if (!earsPanelVisible(code)) return null;
@@ -147,6 +154,103 @@ export default function EarsSetupPanel() {
         {code === 'failed' && <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber-500" />}
         <span className="break-all">{sentence}</span>
       </div>
+
+      {/* GPU or CPU — the row トカゲくん asked for on 2026-12-24, after ドック's
+          company PC ran the ear on the CPU at ~9 s per utterance for a day. The
+          engine had printed the whole diagnosis, correctly, in its console:
+
+            "a normal user cannot even open cmd. They do not know what a command
+             line IS."
+
+          ⚠ NOTHING IS DRAWN WHEN NO EAR IS RUNNING ('unknown'), and that is
+          deliberate rather than a gap. Whether this machine needs cuBLAS cannot
+          be answered from the disk — it reaches an ear from the CUDA Toolkit,
+          from pip, or not at all, and this desk is a live example of the first
+          (v12.8 on PATH, zero pip packages, GPU at full speed). A row that
+          guessed before the ladder ran would offer 630 MB to machines already
+          using their GPU. So the button appears after the ear has answered,
+          once, which is also when a person has a reason to care.
+
+          ⚠ And the install does NOT restart the ear. add_nvidia_dll_dirs runs
+          at engine import, so a process that started before the packages
+          existed keeps running on the CPU with the DLLs on disk beside it.
+          Restarting from here was rejected: an audio session is somebody's live
+          microphone, and cutting a conversation to fix a latency is the wrong
+          trade. The sentence says it instead. */}
+      {speed && speed.code !== 'unknown' && (
+        <div className="space-y-1">
+          <div className="flex items-start gap-1.5 text-[11px]">
+            {speed.code === 'fast'
+              ? <Zap size={13} className="mt-0.5 shrink-0 text-emerald-500" />
+              : <Turtle size={13} className="mt-0.5 shrink-0 text-amber-500" />}
+            <span>
+              {speed.code === 'fast' ? t('settings.ears.gpuFast') : t('settings.ears.cpuSlow')}
+              {speed.deviceCompute && (
+                <code className="ml-1.5 opacity-60">{speed.deviceCompute}</code>
+              )}
+            </span>
+          </div>
+
+          {speed.code === 'slow-fixable' && (
+            <button
+              onClick={() => start('cublas')}
+              disabled={!!busy || running}
+              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs border border-[var(--border)] hover:bg-[var(--hover)] disabled:opacity-50"
+            >
+              {running && data?.job?.model === 'cublas'
+                ? <Loader2 size={13} className="animate-spin" />
+                : <DownloadCloud size={13} />}
+              {t('settings.ears.getCuda')}
+              <span className="opacity-60">({speed.approxMb} MB)</span>
+            </button>
+          )}
+
+          {/* ⚠ Said before the wait, not during it. Measured 2026-12-24: pip
+              through a pipe prints one line per wheel when that wheel is done,
+              with no moving bar, so the only reading during the minutes in
+              between is a file name that changes. Telling a person that in
+              advance is what stops the wait from looking like a hang —
+              ふわふわ's 2026-12-20 complaint, met as far as this install can. */}
+          {running && data?.job?.model === 'cublas' && (
+            <div className="text-[11px] opacity-70">{t('settings.ears.cudaWait')}</div>
+          )}
+
+          {/* ⚠ Said plainly, because pip cannot help here and a download button
+              would spend ten minutes proving it. */}
+          {speed.code === 'slow-no-gpu' && (
+            <div className="text-[11px] opacity-70">{t('settings.ears.noGpu')}</div>
+          )}
+
+          {/* After a successful install: the one action left, which this
+              endpoint deliberately does not take on the person's behalf. */}
+          {data?.job?.model === 'cublas' && data?.job?.phase === 'done' && (
+            <div className="flex items-start gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
+              <Check size={13} className="mt-0.5 shrink-0" />
+              <span>{t('settings.ears.cudaDone')}</span>
+            </div>
+          )}
+
+          {/* ⚠ The interpreter the ear is running differs from the one pip
+              would be aimed at. Installing would then succeed and change
+              nothing — the 180W pyperclip shape of 2026-12-22, where the fix
+              landed in an environment the program never read. */}
+          {speed.pythonMismatch && (
+            <div className="flex items-start gap-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+              <span className="break-all">
+                {t('settings.ears.pyMismatch')} <code>{speed.pythonMismatch}</code>
+              </span>
+            </div>
+          )}
+
+          {/* Undo, as text. See the route: not a button on purpose. */}
+          {speed.undo && (
+            <div className="text-[11px] opacity-50 break-all">
+              {t('settings.ears.cudaUndo')} <code>{speed.undo}</code>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Where the bytes land, so a person can delete them. Printed whenever
           this panel is visible at all: ふわふわ asked for it directly ("could
