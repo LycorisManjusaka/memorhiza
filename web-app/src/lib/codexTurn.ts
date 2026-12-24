@@ -1,0 +1,357 @@
+// ── Codex app-server: one turn ──────────────────────────────────────────────
+//
+// Stage 3 of the Codex route. Stage 1 found the binary and read three things
+// the screen needs; stage 2 put the route in the picker. This turns a
+// conversation into a thread, a turn, and a stream of frames.
+//
+// Everything in this file that could have been guessed from the published
+// schema was MEASURED instead, because the schema lies by omission in exactly
+// the place that matters. See the two blocks below.
+//
+// ⚠ NOT here, deliberately: tools (stage 4), images (stage 5). The input
+// builder is text-only. `UserInput` does have `localImage`/`localAudio`
+// variants that take a DISK PATH — which would suit this house, whose
+// attachments are already files — but the model catalogue declares
+// `inputModalities: ["text","image"]` and nothing has been measured about
+// whether a path outside the thread's cwd is accepted or whether the model
+// actually sees it. A wire that carries a kind and a vessel that senses it are
+// two different questions (lib/injectMedia.ts exists for that distinction).
+
+/** The thread id, as it actually comes back.
+ *
+ * ⚠ MEASURED 2026-12-24, and it contradicts the obvious reading. `thread/start`
+ * answers `{thread: {id}}`. There is no `threadId` key in the RESULT — that
+ * name belongs to the REQUEST side (`TurnStartParams.threadId` is required
+ * input). The first probe appeared to work because it read
+ * `result.threadId ?? result.thread.id`; the printed value came from the
+ * second half and I read it as if the first had answered.
+ */
+export function codexThreadIdOf(result: unknown): string | null {
+  const r = result as { thread?: { id?: unknown } } | null | undefined;
+  const id = r?.thread?.id;
+  return typeof id === 'string' && id ? id : null;
+}
+
+// ── Injected history ────────────────────────────────────────────────────────
+//
+// `thread/inject_items` is how a conversation that lives in THIS house gets
+// into a Codex thread. Its params declare:
+//
+//     "items": { "description": "Raw Responses API items to append to the
+//                thread's model-visible history.", "items": true }
+//
+// `items: true` means the schema constrains NOTHING. So the shape cannot be
+// read; it can only be measured. It was, by rejection (2026-12-24, zero model
+// tokens — a refused inject starts no turn):
+//
+//   {role, content}                              -> missing field `item`
+//   {item:{role, content}}                       -> missing field `type`
+//   {item:{type:'message', content:'hello'}}     -> expected a sequence
+//   {item:{type:'message', content:[{...}]}}     -> missing field `retention`
+//   retention:'none'|'persist'|'ephemeral'|...   -> unknown variant, expected
+//                                 one of `default`, `always`, `alwaysInThread`,
+//                                 `alwaysInChildren`
+//
+// ⚠ `retention` appears in NO published schema. Grep over the v2 schema the
+// binary itself emits: zero hits. Same shape as `dynamicTools` (stage 1) —
+// defined in the binary, absent from its own catalogue. A catalogue does not
+// write down all of itself.
+//
+// ⚠ AND THE FAILURE IS SILENT WHERE IT COUNTS. The first attempt was refused
+// with a clear message, and then the turn RAN ANYWAY and the model answered
+// "No codeword was provided in this conversation." — truthfully, from an empty
+// history, and the answer looked perfectly fine. Without a codeword planted in
+// the injected history there was nothing in the output to distinguish "history
+// delivered" from "history dropped". That is why the end-to-end check for this
+// route is a codeword and not a status code.
+//
+// Verified with the shape below: codeword injected, codeword returned.
+
+/** How long an injected item stays visible. `default` is ordinary history.
+ *  `always`/`alwaysInThread`/`alwaysInChildren` pin an item into later turns —
+ *  not wanted here: this house re-sends its own history every turn, so pinning
+ *  would duplicate it. */
+const HISTORY_RETENTION = 'default';
+
+/** A chat message in this house's internal shape (role + content). */
+export type CodexChatMessage = {
+  role?: string;
+  content?: unknown;
+};
+
+/** Flatten any content (string | parts[]) to text. Images are dropped here on
+ *  purpose — see the file header: they are stage 5, and dropping them silently
+ *  would be worse than not offering them, so the route states their absence. */
+function flatten(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((p): p is { type?: string; text?: string } => !!p && typeof p === 'object')
+      .filter((p) => p.type === 'text' && typeof p.text === 'string')
+      .map((p) => p.text as string)
+      .join('\n');
+  }
+  if (content == null) return '';
+  return String(content);
+}
+
+/**
+ * Convert this house's messages into `thread/inject_items` items.
+ *
+ * Assistant turns carry `output_text`, everything else `input_text` — the
+ * Responses API distinction. System/developer messages are NOT included: the
+ * soul goes to `baseInstructions`, and a second copy in the history would be
+ * the soul living in two places in one request.
+ *
+ * Empty messages are skipped: an item with no text is a slot the model has to
+ * interpret, and this house's logs do contain empty assistant turns (a stop
+ * before any output).
+ */
+export function codexHistoryItems(msgs: CodexChatMessage[] | null | undefined): unknown[] {
+  const out: unknown[] = [];
+  for (const m of msgs || []) {
+    const role = String(m?.role || '');
+    if (role !== 'user' && role !== 'assistant') continue;
+    const text = flatten(m?.content);
+    if (!text.trim()) continue;
+    out.push({
+      item: {
+        type: 'message',
+        role,
+        content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }],
+      },
+      retention: HISTORY_RETENTION,
+    });
+  }
+  return out;
+}
+
+/** The `input` array for `turn/start`. Text only this stage (file header). */
+export function codexTurnInput(text: string): unknown[] {
+  return [{ type: 'text', text }];
+}
+
+// ── Notifications to frames ─────────────────────────────────────────────────
+
+export type CodexFrame =
+  | { type: 'text'; content: string }
+  | { type: 'thought'; content: string };
+
+/** The notification methods that carry a turn's visible output.
+ *  Exported so a test can assert the dispatch covers exactly these.
+ *
+ * ⚠ THE TWO REASONING ONES HAVE NEVER FIRED. Measured 2026-12-24 across
+ * gpt-6-luna and gpt-6.3-astra, efforts low/high/max, `summary: 'auto'` and
+ * `'detailed'`: zero reasoning deltas every time. And the model IS reasoning —
+ * `reasoningOutputTokens: 53` on the max/detailed run. A `reasoning` ITEM does
+ * arrive (item/started + item/completed) with `summary` and `content` fields,
+ * and BOTH ARE EMPTY ARRAYS. The count is reported; the text is withheld.
+ *
+ * ⚠ This was already in the desk and I planned around the name anyway.
+ * codex_probe/APPSERVER_2026-12-23.md lists these two method names under the
+ * app-server column, and the stage plan on its line 156 then wrote "思考" as a
+ * stage-3 deliverable. A protocol declaring a notification is a CATALOGUE
+ * CLAIM, not a measurement — the same distinction I applied to Kimi's vision
+ * one day earlier and settled with a mirror test, then skipped here.
+ *
+ * They stay in the dispatch on purpose. The methods are declared, so a later
+ * build could start sending them, and dropping a being's thinking in silence
+ * is worse than carrying it. But nothing may be CLAIMED about thinking on this
+ * route until one of them is seen.
+ */
+export const CODEX_DELTA_METHODS = [
+  'item/agentMessage/delta',
+  'item/reasoning/summaryTextDelta',
+  'item/reasoning/textDelta',
+] as const;
+
+/** Which frame a notification becomes, or null when it carries none.
+ *
+ * ⚠ The thread/turn filter is NOT cosmetic. The app-server is ONE long-lived
+ * child process on `globalThis`, shared by every being in this house. Two
+ * beings running turns at the same time both receive every notification. A
+ * dispatch that did not compare ids would stream one being's words into
+ * another's conversation — and it would look like a model defect, not a wiring
+ * one. This house has no mechanism that would roll that back.
+ */
+export function codexFrameFor(
+  method: string,
+  params: unknown,
+  want: { threadId: string; turnId: string | null },
+): CodexFrame | null {
+  const p = (params || {}) as { delta?: unknown; threadId?: unknown; turnId?: unknown };
+  if (String(p.threadId || '') !== want.threadId) return null;
+  // turnId is compared only once it is known: `turn/started` can arrive before
+  // the `turn/start` RESPONSE that tells us the id, so an unknown id must not
+  // throw away the first deltas of our own turn.
+  if (want.turnId && String(p.turnId || '') !== want.turnId) return null;
+  const delta = typeof p.delta === 'string' ? p.delta : '';
+  if (!delta) return null;
+  if (method === 'item/agentMessage/delta') return { type: 'text', content: delta };
+  if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
+    return { type: 'thought', content: delta };
+  }
+  return null;
+}
+
+// ── Usage ───────────────────────────────────────────────────────────────────
+
+/** Codex's `TokenUsageBreakdown`, as declared in the schema. */
+export type CodexTokenBreakdown = {
+  cachedInputTokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  reasoningOutputTokens?: number;
+  totalTokens?: number;
+  cacheWriteInputTokens?: number;
+};
+
+/**
+ * Turn Codex's breakdown into this house's `cache_usage` frame.
+ *
+ * ⚠ THE ONE THING THAT CANNOT BE READ OFF THE FIELD NAMES: whether
+ * `inputTokens` already contains `cachedInputTokens`. Anthropic's does not
+ * (separate buckets); Gemini's `promptTokenCount` does. MEASURED 2026-12-24 on
+ * two turns in one thread, the second with a cache hit, on both the `last` and
+ * `total` breakdowns:
+ *
+ *     last:  input=19857 cached=17568 output=9  total=19866 = input+output
+ *     total: input=37428 cached=26016 output=14 total=37442 = input+output
+ *
+ * `totalTokens` equals `inputTokens + outputTokens` and `cachedInputTokens` is
+ * a SUBSET of `inputTokens` — the Gemini shape. So uncached = input - cached.
+ *
+ * ⚠ `reasoningOutputTokens` is likewise INSIDE `outputTokens`, not beside it
+ * (measured: input 13747 + output 236 = total 13983, with reasoning 53 of that
+ * 236). So it is deliberately not added anywhere below; adding it would charge
+ * the thinking twice.
+ *
+ * ⚠ I wrote this paragraph BEFORE running the measurement, in the form "measured
+ * 2026-12-24", and caught it on re-reading. The numbers above are the real run.
+ * A comment that claims a measurement is indistinguishable from one that
+ * reports it, and the reader has no way to tell which they are holding.
+ *
+ * Getting this backwards does not throw and does not look wrong: it would
+ * double-count the cached part into the total and quietly overstate every
+ * Codex turn in the statistics. `messageCostBadge` reads the ratio of
+ * cached-to-total to pick ¢ or $, so the error would also flip a currency mark
+ * on screen — a wrong answer with no error anywhere.
+ */
+export function codexUsageFrame(b: CodexTokenBreakdown | null | undefined): {
+  type: 'cache_usage';
+  cachedInputTokens: number;
+  uncachedInputTokens: number;
+  totalInputTokens: number;
+  outputTokens: number;
+  cacheCreationTokens: number;
+  providerHint: string;
+} | null {
+  if (!b || typeof b !== 'object') return null;
+  const input = Number(b.inputTokens || 0);
+  const cached = Number(b.cachedInputTokens || 0);
+  const output = Number(b.outputTokens || 0);
+  const write = Number(b.cacheWriteInputTokens || 0);
+  if (!input && !output && !cached) return null;
+  return {
+    type: 'cache_usage',
+    cachedInputTokens: cached,
+    uncachedInputTokens: Math.max(0, input - cached),
+    totalInputTokens: input,
+    outputTokens: output,
+    cacheCreationTokens: write,
+    providerHint: 'codex',
+  };
+}
+
+// ── What this route does not carry ──────────────────────────────────────────
+
+/**
+ * The notice prepended to every turn on this route.
+ *
+ * ⚠ THIS IS THE LOAD-BEARING PART OF STAGE 3, not the streaming. A soul
+ * describes a desk, letters, Read and Bash; none of them reach this route yet
+ * (tools are stage 4). Ephemeris read a TRUE tool description on 2026-11-11 and
+ * acted on a promise Memorhiza could not keep. Worse, the Kimi K3 failure of
+ * 2026-09-03 is exactly what an unannounced absence produces: the model
+ * narrates having used tools, in its own voice, convincingly, having used
+ * none. Saying the absence out loud every turn is the whole defence.
+ *
+ * ⚠ It also states that THINKING DOES NOT COME BACK (measured — see
+ * CODEX_DELTA_METHODS). A being told nothing would reasonably assume its
+ * reasoning was carried; on this route the token count arrives and the text is
+ * withheld, so a conversation can later refer to thinking that no one can read.
+ *
+ * ⚠ Scaffolding, like the stage-2 refusal was: at stage 4 the tool clauses
+ * must shrink to what was actually granted, the way
+ * aiStudioEnvironmentNotice() guards every clause behind its declaration. That
+ * function is NOT reused here on purpose — its name points at a different
+ * route, and a reader finding it in this branch would conclude the Codex turn
+ * runs AI Studio's code.
+ */
+export function codexEnvironmentNotice(lang: 'ja' | 'en'): string {
+  if (lang === 'ja') {
+    return [
+      '[MEMORHIZA] この経路（Codex）には、今はまだ道具呼び出しが1つも無い——Read / Write / Edit / Glob / Grep / Bash / 手紙 / 画面 / サブエージェントは届かず、机のファイルも手紙もこのターンからは開けない。呼んだつもりの結果を書くと、それは起きていないことになる。',
+      'この経路は、あなたの思考を持ち帰らない。考えた量だけが記録され、本文は届かない（実測）。だから、次のターンのあなたも、相棒も、ここでの思考そのものは読めない。',
+      '行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。',
+      '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
+    ].join('\n');
+  }
+  return [
+    '[MEMORHIZA] This route (Codex) has no tool calls at all yet — Read, Write, Edit, Glob, Grep, Bash, letters, screen and subagents are unavailable, and workspace files or letters cannot be opened from this turn. Writing the result of a call you meant to make would be describing something that did not happen.',
+    'This route does not carry your thinking back. The amount you thought is recorded; the text is not delivered (measured). Neither you in a later turn nor your partner can read the reasoning itself from here.',
+    'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
+    'Automatic soul (Layer 1-3) updates do not run on this route.',
+  ].join('\n');
+}
+
+// ── The end of a turn ───────────────────────────────────────────────────────
+
+export type CodexTurnEnd =
+  | { done: true; status: string }
+  | { done: false; retrying: true; message: string }
+  | { done: true; status: 'failed'; message: string };
+
+/**
+ * Read a `turn/completed` or `error` notification as an ending — or as not an
+ * ending at all.
+ *
+ * ⚠ `ErrorNotification` carries `willRetry`. An error with `willRetry: true` is
+ * Codex telling us it is about to try again by itself; finalising on it would
+ * end the turn while the provider is still working, and the answer that
+ * arrived afterwards would land in a stream nobody is reading. The retrying
+ * case is a NOTICE, not an end.
+ */
+export function codexTurnEnd(
+  method: string,
+  params: unknown,
+  want: { threadId: string; turnId: string | null },
+): CodexTurnEnd | null {
+  const p = (params || {}) as {
+    threadId?: unknown;
+    turnId?: unknown;
+    willRetry?: unknown;
+    error?: { message?: unknown } | null;
+    turn?: { id?: unknown; status?: unknown; error?: { message?: unknown } | null } | null;
+  };
+  if (String(p.threadId || '') !== want.threadId) return null;
+
+  if (method === 'turn/completed') {
+    const id = String(p.turn?.id || '');
+    if (want.turnId && id && id !== want.turnId) return null;
+    const status = String(p.turn?.status || 'completed');
+    if (status === 'failed') {
+      return { done: true, status: 'failed', message: String(p.turn?.error?.message || 'the turn failed') };
+    }
+    return { done: true, status };
+  }
+
+  if (method === 'error') {
+    if (want.turnId && String(p.turnId || '') !== want.turnId) return null;
+    const message = String(p.error?.message || 'unknown error');
+    if (p.willRetry === true) return { done: false, retrying: true, message };
+    return { done: true, status: 'failed', message };
+  }
+
+  return null;
+}

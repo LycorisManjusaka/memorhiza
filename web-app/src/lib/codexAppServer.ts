@@ -56,6 +56,21 @@ export const CODEX_CLIENT_NAME = 'memorhiza';
  */
 export const CODEX_EXPERIMENTAL_CAPABILITY = 'experimentalApi';
 
+/**
+ * A synthetic notification method, invented here, raised when the child dies.
+ *
+ * ⚠ It is NOT part of the protocol, and the slash-free shape is what says so —
+ * every real method in the schema has one (`turn/completed`,
+ * `account/rateLimits/updated`). A listener that filtered by prefix would
+ * never mistake it for a provider event.
+ *
+ * It exists because a turn in flight waits on NOTIFICATIONS, not on a pending
+ * call: `turn/start` has already answered. When the child exits there is
+ * nothing left to time out against except the turn's own deadline, which would
+ * blame slowness for a death.
+ */
+export const CODEX_CONNECTION_LOST = 'memorhiza.connectionLost';
+
 /** One request, encoded for the wire (trailing newline included). */
 export function encodeCodexRequest(id: number, method: string, params?: unknown): string {
   return `${JSON.stringify({ jsonrpc: CODEX_JSONRPC, id, method, params: params ?? {} })}\n`;

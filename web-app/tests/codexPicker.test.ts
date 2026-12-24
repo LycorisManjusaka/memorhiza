@@ -296,31 +296,42 @@ test('the hook asks nothing on a family that has no such route', () => {
   assert.ok(!/setInterval/.test(hook), 'the Codex status hook must not poll');
 });
 
-test('the turn refuses in words, below the deepest door', () => {
+test('the Codex branch sits above the chat/completions branch', () => {
   const route = read('src/app/api/chat/route.ts');
-  // ⚠ Scaffolding: the picker offers the route one stage before the turn
-  // exists. Without the refusal, `codex/<id>` falls through to the OpenAI
-  // branch AS A MODEL ID and returns an opaque provider error about a model
-  // nobody has heard of — a failure pointing at the wrong thing.
-  assert.match(route, /if \(isCodexModel\(specificModel\)\) \{/);
-  assert.match(route, /status: 501/);
-  // ⚠ And it sits BELOW the blocked-beings door. The first version put it
-  // above, where it pushed that door 46 lines from the parse and tripped
-  // blockedBeingsWiring's distance budget — which is how the placement got read
-  // at all. But that budget does NOT hold this: moving it back above fits
-  // inside 40 lines and leaves that test green. This assertion is what holds
-  // it. The cost it prevents: a blocked being saved on this route would have
-  // been told "not implemented" instead of "blocked", hiding that door's
-  // answer behind a temporary one.
-  const doorIdx = route.indexOf('if (beingIsBlockedHere(folderName)) {');
-  const refuseIdx = route.indexOf('if (isCodexModel(specificModel)) {');
-  assert.ok(doorIdx > 0 && refuseIdx > doorIdx, 'the Codex refusal must sit below the blocked-beings door');
-  // The tag is NOT stripped: the refusal needs the whole id, and stage 3 reads
-  // the tag itself to choose the lane.
+  // ⚠ STAGE 3 REPLACED WHAT THIS TEST GUARDED, and it very nearly kept passing
+  // anyway. Until 2026-12-24 a `status: 501` refusal stood here and this test
+  // pinned its position with
+  //     route.indexOf('if (isCodexModel(specificModel)) {')
+  // — which is a SUBSTRING of the stage-3 `else if (isCodexModel(...)) {`. So
+  // the index assertion still found something, still compared true, and would
+  // have reported that it was holding a refusal that no longer existed. Only
+  // the `status: 501` line fired. A position test keyed on a fragment survives
+  // the thing it was written for.
+  const branchIdx = route.indexOf('else if (isCodexModel(specificModel)) {');
+  assert.ok(branchIdx > 0, 'the Codex turn branch must exist');
+
+  // ⚠ THE LOAD-BEARING ASSERTION, and nothing else in the tree checks it.
+  // `isOpenAI` is derived from the FAMILY NAME (`aiName.includes('chatgpt')`),
+  // not from the model id, so a Codex model is `isOpenAI === true`. If this
+  // branch moved below the chat/completions one, every Codex turn would be
+  // refused at `if (isOpenAI && !keys.openai)` — "no OpenAI API key" on the one
+  // route in this house that needs no key at all. tsc cannot see branch order
+  // and the turn would fail with a sentence naming the wrong fix.
+  const compatIdx = route.indexOf('else if (useOpenCodeGo || isLocal || isDashScope');
+  assert.ok(compatIdx > 0, 'the chat/completions branch must exist');
   assert.ok(
-    !/bareCodexModelId\(specificModel\)/.test(route),
-    'stage 2 must not strip the tag — the refusal prints it',
+    branchIdx < compatIdx,
+    'the Codex branch must sit ABOVE the chat/completions branch — isOpenAI is true for a Codex model',
   );
+
+  // The retracted sentence stays in the tree as a comment: it was true when
+  // written, and a log from that window would otherwise show a 501 whose
+  // explanation exists nowhere.
+  assert.ok(
+    route.includes('A 501 stood here from stage 2 until stage 3'),
+    'the retracted 501 must be kept with its date rather than deleted',
+  );
+  assert.ok(!/status: 501/.test(route), 'the 501 itself must be gone');
 });
 
 test('nothing the browser imports can reach a Node builtin', () => {

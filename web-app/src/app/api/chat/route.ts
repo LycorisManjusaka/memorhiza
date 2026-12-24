@@ -425,7 +425,9 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
-import { isCodexModel } from '@/lib/codexAppServer';
+import { bareCodexModelId, isCodexModel } from '@/lib/codexAppServer';
+import { runCodexTurn } from '@/lib/codexAppServerClient';
+import { codexEnvironmentNotice, codexHistoryItems, codexTurnInput, codexUsageFrame } from '@/lib/codexTurn';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons, describeAiStudioWhiteWindow } from '@/lib/aiStudioRoundResults';
@@ -4980,34 +4982,18 @@ export async function POST(req: Request) {
       return NextResponse.json(blockedResponseBody(String(folderName)), { status: 403 });
     }
 
-    // ⚠ SCAFFOLDING, MEANT TO BE DELETED AT STAGE 3 (2026-12-24).
+    // ⚠ A 501 stood here from stage 2 until stage 3 (both 2026-12-24). It read:
     //
-    // Stage 2 wired the PICKER for the Codex route, so `codex/<id>` can now be
-    // saved to a folder while nothing can yet run it. Refusing in words is
-    // strictly better than the alternative: without this the tag falls through
-    // to the OpenAI branch AS A MODEL ID and comes back as an opaque provider
-    // error about a model nobody has heard of — a failure that points at the
-    // wrong thing. The sentence names the stage, so whoever reads it in a log
-    // knows it is a sequence and not a fault.
+    //   "The Codex route cannot run a turn yet: <id> is a routing tag whose
+    //    engine layer and picker are wired (stages 1-2) but whose turn is
+    //    stage 3."
     //
-    // ⚠ It sits BELOW the blocked-beings door on purpose. The first version
-    // put it above, where it pushed that door 46 lines from the parse and
-    // tripped blockedBeingsWiring's distance assertion — which is how the
-    // placement got read at all. What it would have COST is worse than the
-    // distance: a blocked being saved on this route would have been told "not
-    // implemented" instead of "blocked", hiding that door's answer behind a
-    // temporary one. Nothing is spawned, charged or written between the two,
-    // so the order costs nothing and keeps that door the deepest.
-    //
-    // ⚠ The distance assertion does NOT hold this: moving the refusal back
-    // above fits inside its 40-line budget and it stays green. What holds it is
-    // tests/codexPicker.test.ts, which compares the two positions directly.
-    if (isCodexModel(specificModel)) {
-      return NextResponse.json({
-        error:
-          `The Codex route cannot run a turn yet: ${specificModel} is a routing tag whose engine layer and picker are wired (stages 1-2) but whose turn is stage 3. Pick another route for this folder, or wait for that stage.`,
-      }, { status: 501 });
-    }
+    // It is gone because the turn exists now — see the `isCodexModel` branch
+    // further down, which must stay ABOVE the chat/completions branch for the
+    // reason given there. The sentence is kept rather than deleted because it
+    // was TRUE when written and is the only record of why a Codex-tagged
+    // folder refused for a few hours; somebody reading a log from that window
+    // would otherwise find a 501 with no explanation anywhere in the tree.
 
     // Human-facing notices only (billing after a stop, the LM Studio load
     // warning). Kept apart from `language` on purpose — see the destructured
@@ -10387,6 +10373,108 @@ export async function POST(req: Request) {
         conversationAttachmentRefs,
         turnAbort,
         betrayalSend,
+      });
+    }
+    // ── Codex (ChatGPT's subscription, via the app-server) ──────────────────
+    // A resident child process speaking JSON-RPC over stdio, not HTTP. The
+    // conversation is a thread, the answer arrives as NOTIFICATIONS, and the
+    // provider can ask US to run a tool (stage 4). So this returns its OWN
+    // Response, like the AI Studio branch, rather than joining the
+    // chat/completions path below.
+    //
+    // ⚠ IT MUST SIT ABOVE THAT BRANCH. `isOpenAI` is derived from the FAMILY
+    // NAME (`aiName.includes('chatgpt')`), not the model id, so a Codex model
+    // is `isOpenAI === true` and would otherwise fall into the
+    // chat/completions branch — where it would be refused for want of an
+    // OpenAI API key (route.ts:10503), on a route whose whole point is that it
+    // needs no key at all. The error would name the wrong thing twice over.
+    //
+    // It still goes through betrayalSend: the guillotine, the loop guard and
+    // the anchor are this house's, not the provider's.
+    else if (isCodexModel(specificModel)) {
+      const codexModel = bareCodexModelId(specificModel);
+      const readableStream = new ReadableStream({
+        async start(controller) {
+          const enqueue = (obj: any) => betrayalSend(controller, obj);
+          registerActiveTurnStop(() => { try { controller.close(); } catch {} try { turnAbort.abort(); } catch {} });
+          enqueue(modelSelectedPayload);
+          try {
+            const lang: 'ja' | 'en' = (uiLang || language) === 'ja' ? 'ja' : 'en';
+            const rawMsgs: any[] = Array.isArray(messages) ? messages : [];
+
+            // The last user message is the turn's INPUT; everything before it
+            // is injected history. Splitting on the last user turn rather than
+            // "all but the last message" matters because this house's logs end
+            // with a user message on a normal turn but NOT after a Stop.
+            let cut = -1;
+            for (let i = rawMsgs.length - 1; i >= 0; i--) {
+              if (rawMsgs[i]?.role === 'user') { cut = i; break; }
+            }
+            const historyMsgs = cut >= 0 ? rawMsgs.slice(0, cut) : rawMsgs;
+            const lastUser = cut >= 0 ? rawMsgs[cut] : null;
+            const lastText = typeof lastUser?.content === 'string'
+              ? lastUser.content
+              : Array.isArray(lastUser?.content)
+                ? lastUser.content.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('\n')
+                : '';
+
+            // ⚠ The notice is prepended to the TURN INPUT, not to
+            // baseInstructions. The soul owns baseInstructions; a notice mixed
+            // in there would be indistinguishable from the being's own
+            // self-description the next time anybody read it back.
+            const notice = codexEnvironmentNotice(lang);
+            const input = codexTurnInput(`${notice}\n\n${lastText}`.trim());
+
+            let sawAnyText = false;
+            let lastBreakdown: unknown = null;
+            const result = await runCodexTurn({
+              model: codexModel,
+              baseInstructions: String(enhancedSystemPrompt || ''),
+              history: codexHistoryItems(historyMsgs),
+              input,
+              // ⚠ No `effort`: the model's own default is used (measured
+              // 2026-12-24 — luna defaults to `medium`, astra to `low`). The
+              // picker shows the levels a model advertises but nothing in this
+              // house has DECIDED which one a turn should ask for, and
+              // inventing a policy here would quietly become the policy.
+              signal: turnAbort.signal,
+              onDelta: (kind, content) => {
+                if (kind === 'text') sawAnyText = true;
+                enqueue({ type: kind === 'text' ? 'text' : 'thought', content });
+              },
+              onUsage: (b) => { lastBreakdown = b; },
+              onNotice: (text) => { try { enqueue({ type: 'notice', content: text }); } catch {} },
+            });
+
+            if (result.status === 'failed' && result.message) {
+              enqueue({ type: 'text', content: `${sawAnyText ? '\n' : ''}[Codex ended this turn: ${result.message}]` });
+            }
+
+            const usagePayload = codexUsageFrame(lastBreakdown as any);
+            if (usagePayload) enqueue(usagePayload);
+
+            // ⚠ No flushRateLimitNote() here: that closure belongs to the
+            // OAuth-Claude branch and reports ITS 5-hour window. Codex's own
+            // windows arrive as `account/rateLimits/updated` and are read by
+            // the stage-1/2 status call, not by this turn.
+            controller.enqueue(`data: [DONE]\n\n`);
+            controller.close();
+          } catch (e: any) {
+            // ⚠ The message is passed through whole. A Codex failure can be
+            // several layers deep (the thread refused, the inject refused, the
+            // child never started) and each layer names a different fix; a
+            // summarised "Codex error" would name none of them.
+            try { controller.enqueue(`data: ${JSON.stringify({ error: e?.message || String(e) })}\n\n`); } catch {}
+            try { controller.close(); } catch {}
+          }
+        },
+      });
+      return new Response(readableStream, {
+        headers: {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          'Connection': 'keep-alive',
+        },
       });
     }
     else if (useOpenCodeGo || isLocal || isDashScope || isGLM || isGrok || isKimi || isCohere || isMinimax || isOpenAI || isMimo || isBytedance || isMeta) {

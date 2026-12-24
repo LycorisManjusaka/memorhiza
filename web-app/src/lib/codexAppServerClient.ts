@@ -31,6 +31,7 @@ import path from 'node:path';
 
 import {
   CODEX_CLIENT_NAME,
+  CODEX_CONNECTION_LOST,
   CODEX_EXPERIMENTAL_CAPABILITY,
   codexExeFileName,
   codexExeOverride,
@@ -52,6 +53,7 @@ import {
   type CodexRateLimits,
   type CodexStatus,
 } from './codexAppServer';
+import { codexFrameFor, codexThreadIdOf, codexTurnEnd } from './codexTurn';
 
 export type CodexResolve = {
   exe: string | null;
@@ -143,6 +145,15 @@ type Conn = {
   strays: string[];
   /** Notifications seen, newest last, capped. Diagnostics only. */
   notices: string[];
+  /**
+   * Live listeners for notifications and server→client requests.
+   *
+   * ⚠ ONE child process serves THIS WHOLE HOUSE. It lives on `globalThis` and
+   * every being's turn shares it, so every listener sees every notification —
+   * including other beings'. Filtering by thread and turn id is the listener's
+   * job (lib/codexTurn.ts does it); this set only fans out.
+   */
+  listeners: Set<(method: string, params: unknown, id?: number) => void>;
   cliVersion: string | null;
   experimental: boolean;
   rateLimits: CodexRateLimits | null;
@@ -164,6 +175,20 @@ const G = globalThis as unknown as {
  * different act from noticing a wedged subprocess. Stage 3 must not reuse this.
  */
 const READ_TIMEOUT_MS = 20_000;
+
+/**
+ * Hand one notification to every listener.
+ *
+ * ⚠ EACH CALL IS WRAPPED. One listener that throws would otherwise take down
+ * the dispatch loop for every being sharing this process — and the symptom
+ * would be "the other being's turn went silent", which points at the model.
+ * A listener's own failure stays the listener's.
+ */
+function fanOut(conn: Conn, method: string, params: unknown, id?: number): void {
+  for (const fn of conn.listeners) {
+    try { fn(method, params, id); } catch { /* a listener's fault is not the wire's */ }
+  }
+}
 
 function wire(conn: Conn): void {
   conn.child.stdout.setEncoding('utf8');
@@ -193,14 +218,18 @@ function wire(conn: Conn): void {
         if (parsed.method === 'account/rateLimits/updated') {
           conn.rateLimits = mergeCodexRateLimits(conn.rateLimits, parsed.params);
         }
+        fanOut(conn, parsed.method, parsed.params);
         continue;
       }
       if (parsed.kind === 'request') {
-        // Server→client requests start at Stage 4 (item/tool/call). Stage 1
+        // Server→client requests start at Stage 4 (item/tool/call). Stage 3
         // declares no tools, so anything arriving here is unexpected and is
-        // recorded rather than silently dropped.
+        // recorded rather than silently dropped — and handed to listeners, so
+        // a turn can SAY it was asked for something it cannot do instead of
+        // leaving the provider waiting on a reply that never comes.
         if (conn.notices.length > 50) conn.notices.shift();
         conn.notices.push(`REQUEST ${parsed.method} (unanswered: no tools declared yet)`);
+        fanOut(conn, parsed.method, parsed.params, parsed.id);
         continue;
       }
       if (conn.strays.length < 20) conn.strays.push(parsed.text.slice(0, 400));
@@ -215,11 +244,21 @@ function wire(conn: Conn): void {
   const die = (why: string) => {
     conn.closed = true;
     conn.closeReason = why;
+    const detail = `${why}${conn.stderr.trim() ? ` Codex printed: ${conn.stderr.trim().slice(-600)}` : ''}`;
     for (const [, p] of conn.pending) {
       clearTimeout(p.timer);
-      p.reject(new Error(`${why}${conn.stderr.trim() ? ` Codex printed: ${conn.stderr.trim().slice(-600)}` : ''}`));
+      p.reject(new Error(detail));
     }
     conn.pending.clear();
+    // ⚠ A turn in flight is NOT waiting on a pending call — `turn/start`
+    // answered long ago and the output arrives as notifications. Rejecting
+    // `pending` therefore reaches nobody mid-turn, and a dead child means no
+    // further notification will ever come: the turn would sit out its whole
+    // deadline and then report a timeout, which names the wrong thing. This
+    // synthetic method is how a listener learns the difference between "still
+    // thinking" and "nothing is coming".
+    fanOut(conn, CODEX_CONNECTION_LOST, { message: detail });
+    conn.listeners.clear();
     if (G.__nx_codex_app_server === conn) G.__nx_codex_app_server = null;
   };
 
@@ -278,6 +317,7 @@ async function start(): Promise<Conn> {
     cliVersion: null,
     experimental: false,
     rateLimits: null,
+    listeners: new Set(),
     closed: false,
     closeReason: null,
   };
@@ -332,6 +372,144 @@ export async function getCodexAppServer(): Promise<Conn> {
 export async function codexCall(method: string, params?: unknown): Promise<unknown> {
   const conn = await getCodexAppServer();
   return callRaw(conn, method, params);
+}
+
+/**
+ * Listen to every notification and server→client request until unsubscribed.
+ *
+ * ⚠ THE RETURNED FUNCTION MUST BE CALLED. The connection outlives the turn —
+ * it is a resident child on `globalThis` — so a listener that is never removed
+ * keeps receiving every notification for every being for the life of the dev
+ * server, holding its closure (and the whole SSE controller) alive with it.
+ * Callers put it in a `finally`.
+ */
+export function subscribeCodexNotifications(
+  conn: Conn,
+  fn: (method: string, params: unknown, id?: number) => void,
+): () => void {
+  conn.listeners.add(fn);
+  return () => { conn.listeners.delete(fn); };
+}
+
+export type { Conn as CodexConn };
+
+/**
+ * Run one turn: start a thread, seed it with history, start the turn, and feed
+ * frames out until it ends.
+ *
+ * ⚠ THERE IS NO SILENCE TIMEOUT, and that is a decision rather than an
+ * omission. A turn in flight is not waiting on a call — `turn/start` answered
+ * immediately with `inProgress` — so the only thing a timer here could measure
+ * is how long the model has been quiet. On 2026-12-24 I nearly shipped exactly
+ * that onto a DeepSeek stream that had simply been thinking for twelve
+ * minutes; cutting a thinking model and noticing a wedged subprocess are
+ * different acts, and only the second one is this layer's business. A turn
+ * ends when Codex says it ended, when the child dies (detected — see
+ * CODEX_CONNECTION_LOST), or when the partner presses Stop. Silence is waited
+ * out, which is what the 12-minute case proved correct.
+ *
+ * ⚠ `thread/start` is called PER TURN. Memorhiza builds a new session every
+ * turn anyway, and `ephemeral: true` keeps the thread out of
+ * `~/.codex/sessions` — measured 2026-12-24: four probe threads wrote zero
+ * files there while the directory held 67 from other clients. Without it every
+ * turn would drop a full copy of the soul and the conversation into the user's
+ * home folder, a second place this house's records live that nobody here
+ * manages.
+ */
+export async function runCodexTurn(opts: {
+  model: string;
+  effort?: string | null;
+  baseInstructions: string;
+  /** From codexHistoryItems(). May be empty. */
+  history: unknown[];
+  /** From codexTurnInput(). */
+  input: unknown[];
+  cwd?: string | null;
+  signal?: AbortSignal;
+  onDelta: (kind: 'text' | 'thought', content: string) => void;
+  onUsage: (breakdown: unknown) => void;
+  onNotice: (text: string) => void;
+}): Promise<{ status: string; message: string | null; threadId: string | null }> {
+  const conn = await getCodexAppServer();
+
+  const startRes = await callRaw(conn, 'thread/start', {
+    model: opts.model,
+    ephemeral: true,
+    baseInstructions: opts.baseInstructions,
+    ...(opts.cwd ? { cwd: opts.cwd } : {}),
+  });
+  const threadId = codexThreadIdOf(startRes);
+  if (!threadId) {
+    throw new Error('Codex started a thread but did not say which one (no thread.id in the reply).');
+  }
+
+  if (opts.history.length) {
+    // ⚠ A REFUSED INJECT DOES NOT STOP THE TURN. Measured 2026-12-24: the
+    // inject was rejected, the turn ran, and the model answered truthfully
+    // from an empty history — an answer that looked completely fine. So this
+    // failure is raised rather than logged: a turn that silently forgot the
+    // conversation is worse than a turn that did not happen.
+    await callRaw(conn, 'thread/inject_items', { threadId, items: opts.history });
+  }
+
+  let turnId: string | null = null;
+  let ended: { status: string; message: string | null } | null = null;
+  let wake: (() => void) | null = null;
+  const bump = () => { const w = wake; wake = null; w?.(); };
+
+  const stop = subscribeCodexNotifications(conn, (method, params) => {
+    if (method === CODEX_CONNECTION_LOST) {
+      ended = { status: 'failed', message: String((params as { message?: unknown })?.message || 'the Codex app-server stopped') };
+      bump();
+      return;
+    }
+    const want = { threadId, turnId };
+    const frame = codexFrameFor(method, params, want);
+    if (frame) { opts.onDelta(frame.type, frame.content); return; }
+    if (method === 'thread/tokenUsage/updated') {
+      const p = params as { threadId?: unknown; tokenUsage?: { last?: unknown } };
+      if (String(p?.threadId || '') === threadId) opts.onUsage(p?.tokenUsage?.last);
+      return;
+    }
+    const end = codexTurnEnd(method, params, want);
+    if (!end) return;
+    if (!end.done) { opts.onNotice(end.retrying ? `Codex hit an error and is retrying by itself: ${end.message}` : end.message); return; }
+    ended = { status: end.status, message: 'message' in end ? end.message : null };
+    bump();
+  });
+
+  try {
+    const turnRes = await callRaw(conn, 'turn/start', {
+      threadId,
+      input: opts.input,
+      ...(opts.effort ? { effort: opts.effort } : {}),
+      // 'auto' is what a reasoning summary would need. It has never produced
+      // one here (see CODEX_DELTA_METHODS) and is sent anyway: asking costs
+      // nothing, and the day it starts answering, the frames are already wired.
+      summary: 'auto',
+    });
+    turnId = ((turnRes as { turn?: { id?: unknown } } | null)?.turn?.id as string) || null;
+
+    while (!ended) {
+      if (opts.signal?.aborted) {
+        // Tell Codex, rather than just walking away: an abandoned turn keeps
+        // generating, and this subscription is already gone when it lands.
+        if (turnId) { try { await callRaw(conn, 'turn/interrupt', { threadId, turnId }); } catch { /* best effort */ } }
+        return { status: 'interrupted', message: null, threadId };
+      }
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+        const t = setTimeout(() => { wake = null; resolve(); }, 250);
+        // The timer is a POLL for the abort signal, not a deadline: every
+        // wake-up re-checks `signal.aborted` and loops. Nothing here ever
+        // decides a turn took too long.
+        if (opts.signal) opts.signal.addEventListener('abort', () => { clearTimeout(t); wake = null; resolve(); }, { once: true });
+      });
+    }
+    return { ...(ended as { status: string; message: string | null }), threadId };
+  } finally {
+    stop();
+  }
 }
 
 // ⚠ CodexStatus itself is declared in lib/codexAppServer.ts, not here: the

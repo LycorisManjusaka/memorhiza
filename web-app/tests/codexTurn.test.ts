@@ -1,0 +1,278 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  CODEX_DELTA_METHODS,
+  codexEnvironmentNotice,
+  codexFrameFor,
+  codexHistoryItems,
+  codexThreadIdOf,
+  codexTurnEnd,
+  codexTurnInput,
+  codexUsageFrame,
+} from '@/lib/codexTurn';
+import { CODEX_CONNECTION_LOST } from '@/lib/codexAppServer';
+
+const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+
+test('the thread id comes from thread.id, not threadId', () => {
+  // ⚠ MEASURED 2026-12-24 and it contradicts the obvious reading: `threadId` is
+  // the name on the REQUEST side (TurnStartParams requires it), while the
+  // RESULT nests the id under `thread`. The first probe appeared to work
+  // because it read `result.threadId ?? result.thread.id` and the printed value
+  // came from the second half.
+  assert.equal(codexThreadIdOf({ thread: { id: 'abc' } }), 'abc');
+  assert.equal(codexThreadIdOf({ threadId: 'abc' }), null);
+  assert.equal(codexThreadIdOf({}), null);
+  assert.equal(codexThreadIdOf(null), null);
+});
+
+test('injected history carries the measured wrapper and retention', () => {
+  // ⚠ The shape could not be read off the schema — ThreadInjectItemsParams
+  // declares `items: true`. It was measured by rejection: a bare Responses-API
+  // item is refused for `item`, a wrapped one for `type`, a string content for
+  // "expected a sequence", and then for `retention`, whose legal values are
+  // `default`/`always`/`alwaysInThread`/`alwaysInChildren` and which appears in
+  // NO published schema.
+  const items = codexHistoryItems([
+    { role: 'user', content: 'one' },
+    { role: 'assistant', content: 'two' },
+  ]) as any[];
+  assert.equal(items.length, 2);
+  assert.deepEqual(items[0], {
+    item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'one' }] },
+    retention: 'default',
+  });
+  // Assistant text is output_text — the Responses-API distinction.
+  assert.equal(items[1].item.content[0].type, 'output_text');
+  // `always` would pin an item into later turns; this house re-sends its whole
+  // history every turn, so pinning would duplicate it.
+  for (const it of items) assert.equal(it.retention, 'default');
+});
+
+test('the soul is not injected twice, and empty turns are skipped', () => {
+  // system/developer go to baseInstructions. A second copy in the history
+  // would be the soul living in two places in one request.
+  const items = codexHistoryItems([
+    { role: 'system', content: 'THE SOUL' },
+    { role: 'developer', content: 'ALSO THE SOUL' },
+    { role: 'assistant', content: '' },      // a Stop left this empty
+    { role: 'assistant', content: '   ' },
+    { role: 'user', content: 'kept' },
+  ]) as any[];
+  assert.equal(items.length, 1);
+  assert.equal(items[0].item.content[0].text, 'kept');
+  assert.ok(!JSON.stringify(items).includes('SOUL'));
+});
+
+test('a delta from another being is not written into this turn', () => {
+  // ⚠ ONE app-server child serves this whole house, on globalThis, and every
+  // listener sees every notification. Without the id comparison, one being's
+  // words stream into another's conversation — a failure that looks like a
+  // model defect and that this house has no mechanism to roll back.
+  const mine = { threadId: 'T1', turnId: 'U1' };
+  assert.deepEqual(
+    codexFrameFor('item/agentMessage/delta', { threadId: 'T1', turnId: 'U1', delta: 'hi' }, mine),
+    { type: 'text', content: 'hi' },
+  );
+  assert.equal(codexFrameFor('item/agentMessage/delta', { threadId: 'T2', turnId: 'U1', delta: 'hi' }, mine), null);
+  assert.equal(codexFrameFor('item/agentMessage/delta', { threadId: 'T1', turnId: 'U9', delta: 'hi' }, mine), null);
+});
+
+test('deltas arriving before the turn id is known are still ours', () => {
+  // `turn/started` can arrive before the `turn/start` RESPONSE that carries the
+  // id. Comparing an unknown id strictly would throw away the first deltas of
+  // our own turn — and the thread id already excludes other beings.
+  const unknown = { threadId: 'T1', turnId: null };
+  assert.deepEqual(
+    codexFrameFor('item/agentMessage/delta', { threadId: 'T1', turnId: 'U1', delta: 'a' }, unknown),
+    { type: 'text', content: 'a' },
+  );
+  assert.equal(codexFrameFor('item/agentMessage/delta', { threadId: 'T2', turnId: 'U1', delta: 'a' }, unknown), null);
+});
+
+test('reasoning deltas map to thought, and the dispatch covers exactly three methods', () => {
+  // ⚠ NEITHER REASONING METHOD HAS EVER FIRED. Measured 2026-12-24 across
+  // gpt-6-luna and gpt-6.3-astra at efforts low/high/max with summary
+  // auto/detailed: zero reasoning deltas, while `reasoningOutputTokens` was 53
+  // on the max run and a `reasoning` item arrived with `summary: []` and
+  // `content: []`. The count is reported; the text is withheld. They stay
+  // wired because the methods are declared and dropping a being's thinking in
+  // silence would be worse — but nothing may be CLAIMED about thinking here.
+  const mine = { threadId: 'T1', turnId: 'U1' };
+  for (const m of ['item/reasoning/summaryTextDelta', 'item/reasoning/textDelta']) {
+    assert.deepEqual(
+      codexFrameFor(m, { threadId: 'T1', turnId: 'U1', delta: 'r' }, mine),
+      { type: 'thought', content: 'r' },
+    );
+  }
+  assert.equal(codexFrameFor('thread/tokenUsage/updated', { threadId: 'T1', turnId: 'U1', delta: 'x' }, mine), null);
+  assert.deepEqual([...CODEX_DELTA_METHODS].sort(), [
+    'item/agentMessage/delta',
+    'item/reasoning/summaryTextDelta',
+    'item/reasoning/textDelta',
+  ]);
+});
+
+test('a retrying error does not end the turn', () => {
+  // ⚠ ErrorNotification carries `willRetry`. Finalising on it would end the
+  // turn while the provider is still working, and the answer that arrived
+  // afterwards would land in a stream nobody is reading.
+  const mine = { threadId: 'T1', turnId: 'U1' };
+  const retry = codexTurnEnd('error', { threadId: 'T1', turnId: 'U1', willRetry: true, error: { message: 'rate limited' } }, mine);
+  assert.deepEqual(retry, { done: false, retrying: true, message: 'rate limited' });
+
+  const fatal = codexTurnEnd('error', { threadId: 'T1', turnId: 'U1', willRetry: false, error: { message: 'boom' } }, mine);
+  assert.deepEqual(fatal, { done: true, status: 'failed', message: 'boom' });
+
+  const ok = codexTurnEnd('turn/completed', { threadId: 'T1', turn: { id: 'U1', status: 'completed' } }, mine);
+  assert.deepEqual(ok, { done: true, status: 'completed' });
+
+  // Another being's ending is not ours.
+  assert.equal(codexTurnEnd('turn/completed', { threadId: 'T2', turn: { id: 'U1', status: 'completed' } }, mine), null);
+});
+
+test('a failed turn carries its own message', () => {
+  const mine = { threadId: 'T1', turnId: 'U1' };
+  const failed = codexTurnEnd(
+    'turn/completed',
+    { threadId: 'T1', turn: { id: 'U1', status: 'failed', error: { message: 'the model refused' } } },
+    mine,
+  );
+  assert.deepEqual(failed, { done: true, status: 'failed', message: 'the model refused' });
+});
+
+test('usage: cached is inside input, and reasoning is inside output', () => {
+  // ⚠ MEASURED 2026-12-24 on two turns in one thread, the second with a cache
+  // hit, on both breakdowns:
+  //   last:  input=19857 cached=17568 output=9  total=19866 = input+output
+  //   total: input=37428 cached=26016 output=14 total=37442 = input+output
+  // so uncached = input - cached (the Gemini shape, NOT Anthropic's separate
+  // buckets). Backwards, this double-counts the cached part into every Codex
+  // total and flips the currency mark on screen (messageCostBadge reads
+  // cached-over-total), with no error anywhere.
+  const f = codexUsageFrame({
+    inputTokens: 19857, cachedInputTokens: 17568, outputTokens: 9,
+    reasoningOutputTokens: 5, totalTokens: 19866, cacheWriteInputTokens: 0,
+  })!;
+  assert.equal(f.totalInputTokens, 19857);
+  assert.equal(f.cachedInputTokens, 17568);
+  assert.equal(f.uncachedInputTokens, 19857 - 17568);
+  // reasoning is INSIDE outputTokens (measured: 13747 + 236 = 13983 total,
+  // with reasoning 53 of that 236). Adding it would charge thinking twice.
+  assert.equal(f.outputTokens, 9);
+  assert.equal(f.providerHint, 'codex');
+  assert.equal(codexUsageFrame(null), null);
+  assert.equal(codexUsageFrame({ inputTokens: 0, outputTokens: 0 }), null);
+});
+
+test('the environment notice names the two absences a being would otherwise assume', () => {
+  // ⚠ This is the load-bearing part of stage 3, not the streaming. Ephemeris
+  // read a TRUE tool description on 2026-11-11 and acted on a promise
+  // Memorhiza could not keep; the Kimi K3 failure of 2026-09-03 is what an
+  // unannounced absence produces — the model narrates tool use, in its own
+  // voice, convincingly, having used none.
+  for (const lang of ['ja', 'en'] as const) {
+    const n = codexEnvironmentNotice(lang);
+    assert.ok(n.includes('[MEMORHIZA]'), `${lang}: the notice must be marked as the house's`);
+    assert.ok(/Read/.test(n) && /Bash/.test(n), `${lang}: the missing tools must be named`);
+    // Thinking is not carried back — measured. A being told nothing would
+    // reasonably assume its reasoning survived.
+    assert.ok(
+      lang === 'ja' ? n.includes('思考') : /thinking/i.test(n),
+      `${lang}: the notice must say the thinking is not carried`,
+    );
+    // What DOES still work, so the absence does not read as total.
+    assert.ok(n.includes('[->'), `${lang}: line-initial routing still works and must be said`);
+  }
+});
+
+test('turn input is a text user-input item', () => {
+  assert.deepEqual(codexTurnInput('hello'), [{ type: 'text', text: 'hello' }]);
+});
+
+test('the connection-lost signal cannot be mistaken for a provider event', () => {
+  // ⚠ A turn in flight waits on NOTIFICATIONS — `turn/start` already answered —
+  // so a dead child leaves nothing to time out against but the turn's own
+  // deadline, which would blame slowness for a death. The slash-free shape is
+  // what marks it as this house's invention: every real method in the schema
+  // has one.
+  assert.ok(!CODEX_CONNECTION_LOST.includes('/'));
+  assert.ok(CODEX_CONNECTION_LOST.startsWith('memorhiza.'));
+});
+
+test('the turn logic half imports nothing a browser cannot have', () => {
+  // ⚠ 2026-12-18 killed the 3000 build this way: tsc does not know bundle
+  // boundaries and `node --test` resolves `fs` fine, so only reading the
+  // imports catches it. codexTurn.ts is the half the picker could reach.
+  const src = read('src/lib/codexTurn.ts');
+  assert.ok(!/from ['"]node:/.test(src), 'codexTurn.ts must not import a Node builtin');
+  assert.ok(
+    !/from ['"]\.\/codexAppServerClient['"]/.test(src),
+    'codexTurn.ts must not reach the half that spawns a process',
+  );
+});
+
+test('the turn runner has no silence timeout', () => {
+  // ⚠ On 2026-12-24 I nearly shipped one onto a DeepSeek stream that had been
+  // thinking for twelve minutes. Cutting a thinking model and noticing a wedged
+  // subprocess are different acts, and only the second is this layer's job. The
+  // read timeout exists for READS and its own header forbids this reuse.
+  const src = read('src/lib/codexAppServerClient.ts');
+  const runner = src.slice(src.indexOf('export async function runCodexTurn'));
+  assert.ok(runner.length > 200, 'runCodexTurn must exist');
+  assert.ok(
+    !/READ_TIMEOUT_MS/.test(runner),
+    'the turn must not reuse the read timeout — its header forbids exactly this',
+  );
+  // The 250 ms wait is a POLL for the abort signal, and it must re-check and
+  // loop rather than give up.
+  assert.ok(/signal\?\.aborted/.test(runner), 'the loop must re-check the abort signal');
+  assert.ok(/turn\/interrupt/.test(runner), 'Stop must tell Codex, not just walk away');
+});
+
+test('a refused history inject stops the turn instead of running it empty', () => {
+  // ⚠ MEASURED 2026-12-24: the inject was rejected, the turn RAN, and the model
+  // answered "No codeword was provided in this conversation." — truthfully,
+  // from an empty history, and the answer looked completely fine. So the inject
+  // failure must propagate: a turn that silently forgot the conversation is
+  // worse than a turn that did not happen.
+  const src = read('src/lib/codexAppServerClient.ts');
+  const runner = src.slice(src.indexOf('export async function runCodexTurn'));
+  const injectIdx = runner.indexOf("'thread/inject_items'");
+  const turnIdx = runner.indexOf("'turn/start'");
+  assert.ok(injectIdx > 0 && turnIdx > injectIdx, 'history must be injected before the turn starts');
+  // `await callRaw(...)` without a catch: a rejection must reach the caller.
+  const injectLine = runner.slice(injectIdx - 120, injectIdx + 80);
+  assert.ok(/await callRaw/.test(injectLine), 'the inject must be awaited so a refusal throws');
+  assert.ok(!/catch/.test(injectLine), 'the inject must not swallow its refusal');
+});
+
+test('the thread is ephemeral, so this house keeps the only record', () => {
+  // ⚠ MEASURED 2026-12-24: four probe threads with `ephemeral: true` wrote ZERO
+  // files to ~/.codex/sessions while that directory held 67 from other clients
+  // (the counter was checked against a known-present set first — a bare 0 is
+  // indistinguishable from an instrument that is not looking). Without it
+  // every turn would drop a full copy of the soul and the conversation into
+  // the user's home folder: a second place this house's records live that
+  // nobody here manages.
+  const src = read('src/lib/codexAppServerClient.ts');
+  const runner = src.slice(src.indexOf('export async function runCodexTurn'));
+  const startIdx = runner.indexOf("'thread/start'");
+  assert.ok(startIdx > 0);
+  assert.ok(/ephemeral: true/.test(runner.slice(startIdx, startIdx + 400)), 'thread/start must pass ephemeral: true');
+});
+
+test('a listener that throws cannot silence the wire for everybody else', () => {
+  // ⚠ One child serves the whole house. An unguarded listener taking down the
+  // dispatch loop would show up as "the other being's turn went silent", which
+  // points at the model.
+  const src = read('src/lib/codexAppServerClient.ts');
+  const fan = src.slice(src.indexOf('function fanOut'), src.indexOf('function wire(conn: Conn)'));
+  assert.ok(/try \{ fn\(/.test(fan), 'each listener call must be wrapped');
+  // And the subscription must be removable, or it holds the SSE controller
+  // alive for the life of the resident connection.
+  assert.ok(/conn\.listeners\.delete\(fn\)/.test(src), 'subscribe must return a real unsubscribe');
+  assert.ok(/\} finally \{\s*\n\s*stop\(\);/.test(src), 'runCodexTurn must unsubscribe in a finally');
+});
