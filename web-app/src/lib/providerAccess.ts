@@ -38,6 +38,17 @@ export type ProviderRoute = { id: string; key: string };
 export const AI_STUDIO_PRESENCE_KEY = 'aiStudioReady';
 
 /**
+ * The same arrangement for ChatGPT via the Codex program (2026-12-24). Same
+ * collision rule as above.
+ *
+ * ⚠ It means the program is INSTALLED, not that the account is signed in —
+ * /api/runtime-flags answers it from disk alone. The reason the division falls
+ * there, rather than on sign-in the way AI Studio's probe answers fully, is
+ * written at codexPresenceMeaning() in lib/codexAppServer.ts.
+ */
+export const CODEX_PRESENCE_KEY = 'codexReady';
+
+/**
  * Families with more than one way in. `id` is what the picker's switch uses:
  * Claude's billing mode, and the provider derived from the model id prefix for
  * Gemini (opencode/) and GLM (digitalocean/).
@@ -68,7 +79,14 @@ export const FAMILY_ROUTES: Record<string, ProviderRoute[]> = {
   Kimi: [{ id: 'moonshot', key: 'kimi' }, { id: 'opencode', key: 'opencode' }],
   Grok: [{ id: 'xai', key: 'grok' }, { id: 'opencode', key: 'opencode' }],
   Minimax: [{ id: 'minimax', key: 'minimax' }, { id: 'opencode', key: 'opencode' }],
-  ChatGPT: [{ id: 'openai', key: 'openai' }, { id: 'opencode', key: 'opencode' }],
+  // ChatGPT's third road has no API key either: it goes through the Codex
+  // command-line program signed in to a ChatGPT subscription, over JSON-RPC to
+  // a resident `codex app-server` (lib/codexAppServer.ts). Its `key` is the
+  // same kind of synthesised boolean as AI Studio's — /api/runtime-flags asks
+  // `resolveCodexExe()` (disk only) and useKeyPresence merges the answer in
+  // under this name. ⚠ That flag means INSTALLED, not signed in; the reason the
+  // division falls there is written at codexPresenceMeaning().
+  ChatGPT: [{ id: 'openai', key: 'openai' }, { id: 'opencode', key: 'opencode' }, { id: 'codex', key: CODEX_PRESENCE_KEY }],
   MiMo: [{ id: 'xiaomi', key: 'mimo' }, { id: 'opencode', key: 'opencode' }],
 };
 

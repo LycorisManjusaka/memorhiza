@@ -474,3 +474,250 @@ export function redactCodexIdentifiers<T>(value: T): T {
   };
   return walk(value) as T;
 }
+
+/* ------------------------------------------------------------------ *
+ * Stage 2: the model id on the wire, and the one presence flag
+ * ------------------------------------------------------------------ */
+
+/**
+ * Everything one read can answer about this route.
+ *
+ * Declared in the import-free half because the BROWSER needs this shape, and
+ * the half that fetches it reaches child_process and fs.
+ */
+export type CodexStatus = {
+  available: boolean;
+  /** Why not, in words, when `available` is false. */
+  error: string | null;
+  exe: string | null;
+  exeReason: string | null;
+  cliVersion: string | null;
+  /** Whether tools will be declarable at Stage 4. */
+  experimental: boolean;
+  account: CodexAccount | null;
+  models: CodexModel[];
+  rateLimits: CodexRateLimits | null;
+  /** Non-JSON-RPC lines the binary printed to stdout, if any. */
+  strays: string[];
+};
+
+/* The three echo validators below take the shape this module ALREADY parsed
+ * and then serialised over HTTP — not the binary's wire shape. They are
+ * separate from parseCodexAccount / parseCodexModels / parseCodexRateLimits on
+ * purpose, and the reason is a defect I wrote and caught in this same file:
+ *
+ * I first "reused the same parser the server writes with", which sounds like
+ * the one-question-one-answer rule and is its opposite. The wire parsers read
+ * `supportedReasoningEfforts`, `defaultReasoningEffort`, `rateLimitReachedType`
+ * and a `rateLimits` wrapper; the parsed shape carries `efforts`,
+ * `defaultEffort`, `reachedType` and no wrapper. Feeding the second to the
+ * first compiles, type-checks, and silently returns rows with empty efforts and
+ * null windows. Two different questions sharing one answer.
+ */
+
+function parseAccountEcho(raw: unknown): CodexAccount | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const a = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  return {
+    loggedIn: a.loggedIn === true,
+    type: str(a.type),
+    email: str(a.email),
+    planType: str(a.planType),
+    workspaceName: str(a.workspaceName),
+  };
+}
+
+function parseModelEcho(raw: unknown): CodexModel | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  const id = typeof m.id === 'string' ? m.id : '';
+  if (!id) return null;
+  const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  return {
+    id,
+    displayName: typeof m.displayName === 'string' && m.displayName ? m.displayName : id,
+    description: typeof m.description === 'string' ? m.description : '',
+    efforts: strs(m.efforts),
+    defaultEffort: typeof m.defaultEffort === 'string' && m.defaultEffort ? m.defaultEffort : null,
+    inputModalities: strs(m.inputModalities),
+    isDefault: m.isDefault === true,
+  };
+}
+
+function parseWindowEcho(raw: unknown): CodexWindow | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const w = raw as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const used = num(w.usedPercent);
+  if (used === null) return null;
+  return {
+    usedPercent: used,
+    windowDurationMins: num(w.windowDurationMins) ?? 0,
+    resetsAt: num(w.resetsAt),
+  };
+}
+
+function parseRateLimitsEcho(raw: unknown): CodexRateLimits | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const c = r.credits && typeof r.credits === 'object' ? (r.credits as Record<string, unknown>) : null;
+  return {
+    primary: parseWindowEcho(r.primary),
+    secondary: parseWindowEcho(r.secondary),
+    planType: typeof r.planType === 'string' ? r.planType : null,
+    ordinaryUsageAllowed: r.ordinaryUsageAllowed !== false,
+    reachedType: typeof r.reachedType === 'string' ? r.reachedType : null,
+    spendControlReached: r.spendControlReached === true,
+    credits: c
+      ? {
+          hasCredits: c.hasCredits === true,
+          unlimited: c.unlimited === true,
+          balance: typeof c.balance === 'string' ? c.balance : String(c.balance ?? ''),
+        }
+      : null,
+  };
+}
+
+/**
+ * The same shape, validated after a trip over HTTP.
+ *
+ * ⚠ The browser must not trust this response just because this install wrote
+ * the route: it arrived over HTTP from something that could have been proxied,
+ * and `models` goes straight into a <select> and then into a model id. Same
+ * discipline parseMachineDefaults follows for the VRChat path.
+ */
+export function parseCodexStatusResponse(raw: unknown): CodexStatus | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+  return {
+    available: r.available === true,
+    error: str(r.error),
+    exe: str(r.exe),
+    exeReason: str(r.exeReason),
+    cliVersion: str(r.cliVersion),
+    experimental: r.experimental === true,
+    account: parseAccountEcho(r.account),
+    models: Array.isArray(r.models) ? r.models.map(parseModelEcho).filter((m): m is CodexModel => !!m) : [],
+    rateLimits: parseRateLimitsEcho(r.rateLimits),
+    strays: Array.isArray(r.strays) ? r.strays.filter((s): s is string => typeof s === 'string') : [],
+  };
+}
+
+/**
+ * The model-id prefix, on the same rule `opencode/` and `aistudio/` already
+ * use. The picker's shared route switch can only rewrite the id, so a route
+ * that is an auth MODE instead (Claude's api-key / oauth) has to stay out of
+ * it — see familyOffersRouteSwitch. This one is a prefix, so it fits.
+ */
+export const CODEX_PREFIX = 'codex/';
+
+export function isCodexModel(id: string | null | undefined): boolean {
+  return (id || '').toLowerCase().startsWith(CODEX_PREFIX);
+}
+
+export function bareCodexModelId(id: string | null | undefined): string {
+  return isCodexModel(id) ? String(id).slice(CODEX_PREFIX.length) : String(id ?? '');
+}
+
+/**
+ * ⚠ What CODEX_PRESENCE_KEY means, and what it deliberately does NOT.
+ *
+ * The constant itself lives next to AI_STUDIO_PRESENCE_KEY in
+ * lib/providerAccess.ts, which is where the picker reads it and which declares
+ * itself import-free. This function is here because the REASON is about Codex,
+ * and it returns the meaning as a value so a test can hold it to the sentence.
+ *
+ * It means: the Codex program is installed on this machine. It does NOT mean
+ * the account is signed in, and that difference is a decision, not an
+ * oversight.
+ *
+ * AI Studio's readiness probe can answer "is this route usable" from DISK
+ * alone (a Drive folder, a browser profile, a template conversation, 0.11s
+ * measured), so that one hides the seat when the answer is no — "a seat that
+ * fails when pressed is worse than a seat that waits".
+ *
+ * Codex cannot: sign-in state lives behind `account/read`, which starts the
+ * app-server and talks to ChatGPT's back end (measured 2026-12-24: 1.57s cold,
+ * 0.55s warm). /api/runtime-flags is polled by every picker on the page, so
+ * putting that call behind this flag would make the whole picker wait on a
+ * network round trip to answer a question the picker did not ask.
+ *
+ * So the division is: this flag asks the cheap disk question, and the sign-in
+ * state is shown where the sign-in BUTTON is (Preferences, Stage 2b). Hiding
+ * the seat until signed in would also hide what changes after signing in,
+ * which is the shape トカゲくん walked into twice today with the ear's speed
+ * row — an unknown state shown is a question, an unknown state hidden is a gap.
+ */
+export function codexPresenceMeaning(): 'installed-on-this-machine' {
+  return 'installed-on-this-machine';
+}
+
+/**
+ * The label for one id, from whatever `model/list` last answered.
+ *
+ * ⚠ There is no hand-written catalogue for this route, and that is the point:
+ * nine ids came back today and the list is the binary's to change. A saved id
+ * the list no longer carries falls back to ITSELF rather than to the first
+ * entry — a <select> whose saved value has no option displays its first child
+ * and lies about what the conversation holds (lib/retiredModels.ts).
+ */
+export function codexModelLabel(models: readonly CodexModel[], bareId: string | null | undefined): string {
+  const id = String(bareId ?? '').toLowerCase();
+  const hit = models.find((m) => m.id.toLowerCase() === id);
+  if (!hit) return String(bareId ?? '');
+  return hit.displayName && hit.displayName !== hit.id ? hit.displayName : hit.id;
+}
+
+/**
+ * Whether the list currently answered carries this id.
+ *
+ * Takes the list as an argument rather than reading a module-level cache,
+ * because the server and the browser hold different copies of it and a
+ * function that silently preferred one of them would be a second answer to the
+ * same question.
+ */
+export function codexServes(models: readonly CodexModel[], bareId: string | null | undefined): boolean {
+  const id = String(bareId ?? '').toLowerCase();
+  return models.some((m) => m.id.toLowerCase() === id);
+}
+
+/**
+ * Why the model list is empty, as a key the screen can translate — or null when
+ * it is not empty.
+ *
+ * ⚠ A pure function rather than a chain of `&&` inside the JSX, because a
+ * condition written in the markup cannot be tested without rendering, and the
+ * existing stray-gate test only looks for `return null` (2026-12-24, the ear's
+ * speed row: the gate was an `&&` in the markup and nothing was watching it).
+ *
+ * The order is the order a person can act on: a missing program and a missing
+ * sign-in are things to go and fix, a slow read is a thing to wait for.
+ */
+export function codexEmptyReason(
+  status: CodexStatus | null,
+  loading: boolean,
+): 'loading' | 'not-installed' | 'signed-out' | 'failed' | 'empty-list' | null {
+  if (status && status.models.length) return null;
+  if (!status) return loading ? 'loading' : 'failed';
+  if (!status.exe) return 'not-installed';
+  if (status.error) return 'failed';
+  if (!status.account?.loggedIn) return 'signed-out';
+  // Reached the server, signed in, and it answered with nothing. Not a state
+  // this plan has produced — but silence here would be the gap again.
+  return 'empty-list';
+}
+
+/**
+ * The id a fresh pick lands on: whatever `model/list` marked as the default,
+ * else the first entry.
+ *
+ * Returns null for an empty list instead of inventing an id. The caller is a
+ * route switch, and switching to a route with nothing on it must leave the
+ * model alone rather than write a name no list contains.
+ */
+export function codexDefaultModel(models: readonly CodexModel[]): string | null {
+  if (!models.length) return null;
+  return (models.find((m) => m.isDefault) ?? models[0]).id;
+}

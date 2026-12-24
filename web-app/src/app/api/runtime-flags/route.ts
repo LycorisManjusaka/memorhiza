@@ -5,6 +5,8 @@ import { aiStudioReadiness } from '@/lib/aiStudioReady';
 import { readGoRates } from '@/lib/openCodeRatesStore';
 import { DATA_DIR } from '@/lib/beingPaths';
 import { machineDefaults } from '@/lib/machineDefaults';
+import { resolveCodexExe } from '@/lib/codexAppServerClient';
+import { CODEX_PRESENCE_KEY } from '@/lib/providerAccess';
 
 // GET /api/runtime-flags → process-level switches the interface needs to know
 // about. Read-only, no arguments, nothing cached.
@@ -53,6 +55,16 @@ export async function GET() {
     const rates = readGoRates();
     if (rates && Object.keys(rates.models).length) flags.openCodeRates = rates;
   } catch { /* same: a meter must never break the flags */ }
+  // The sixth kind, and the cheapest: is the Codex program on this machine.
+  // DISK ONLY — existsSync over an override, PATH and the hashed install dir.
+  // It deliberately does NOT ask whether the account is signed in, because
+  // that answer lives behind account/read (measured 2026-12-24: 1.57s cold,
+  // 0.55s warm, it starts the app-server and talks to ChatGPT's back end) and
+  // every picker on the page polls this endpoint. The reasoning, and why this
+  // differs from aiStudioReady above, is written at codexPresenceMeaning().
+  try {
+    if (resolveCodexExe().exe) flags[CODEX_PRESENCE_KEY] = true;
+  } catch { /* same: a probe must never break the flags */ }
   // The fifth kind, and the one place the absence discipline does NOT apply:
   // these are not switches but facts about the account this process runs as,
   // so they are always present. (A missing home directory is not a thing that

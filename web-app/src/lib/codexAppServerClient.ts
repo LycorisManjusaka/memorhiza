@@ -50,6 +50,7 @@ import {
   type CodexExeCandidate,
   type CodexModel,
   type CodexRateLimits,
+  type CodexStatus,
 } from './codexAppServer';
 
 export type CodexResolve = {
@@ -333,21 +334,12 @@ export async function codexCall(method: string, params?: unknown): Promise<unkno
   return callRaw(conn, method, params);
 }
 
-export type CodexStatus = {
-  available: boolean;
-  /** Why not, in words, when `available` is false. */
-  error: string | null;
-  exe: string | null;
-  exeReason: string | null;
-  cliVersion: string | null;
-  /** Whether tools will be declarable at Stage 4. */
-  experimental: boolean;
-  account: CodexAccount | null;
-  models: CodexModel[];
-  rateLimits: CodexRateLimits | null;
-  /** Non-JSON-RPC lines the binary printed to stdout, if any. */
-  strays: string[];
-};
+// ⚠ CodexStatus itself is declared in lib/codexAppServer.ts, not here: the
+// browser needs that shape, and this module reaches child_process and fs. A
+// `import type` from here would compile away today and break the 3000 build the
+// first time somebody dropped the word `type` (2026-12-18, the client-bundle
+// family). Declaring it in the import-free half makes that impossible.
+export type { CodexStatus };
 
 /**
  * Everything Stage 1 can answer, in one read. Zero model tokens.

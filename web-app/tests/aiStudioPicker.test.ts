@@ -120,7 +120,11 @@ test('the picker draws the route and its own model list', () => {
   // ONE select component for both own-route model lists. A second copy is the
   // duplication this component was extracted to stop, one layer down.
   assert.equal(picker.split('function RouteModelSelect(').length - 1, 1);
-  assert.equal(picker.split('<RouteModelSelect').length - 1, 2);
+  // Three uses since 2026-12-24 (the Codex route). The number is asserted
+  // rather than left loose so that nobody can add a route without reading this
+  // line — but what it is REALLY holding is the count above it: one component,
+  // reused, instead of a second select written for the new route.
+  assert.equal(picker.split('<RouteModelSelect').length - 1, 3);
   // No price tags on this route: it is flat-rate, so a per-token "$" would
   // name a number nobody is billed.
   const sel = picker.slice(picker.indexOf('function RouteModelSelect('), picker.indexOf('export interface FamilyModelPickerProps'));

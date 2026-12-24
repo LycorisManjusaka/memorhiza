@@ -52,6 +52,7 @@ export function routeOfModel(family: string, model: string | null | undefined): 
   const m = String(model || '').toLowerCase();
   if (m.startsWith('opencode/')) return 'opencode';
   if (m.startsWith('aistudio/')) return 'aistudio';
+  if (m.startsWith('codex/')) return 'codex';
   if (family === 'GLM' && m.startsWith('digitalocean/')) return 'digitalocean';
   return (FAMILY_ROUTES[family] ?? [])[0]?.id ?? '';
 }

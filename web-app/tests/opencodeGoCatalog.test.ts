@@ -158,7 +158,12 @@ test('the route switch exists once, not once per family', () => {
   // (`<GoRoute>` also appears in the two comments left where Gemini's and
   // GLM's own switches used to be, so the element itself is matched here.)
   assert.equal(picker.split('<GoRoute\n').length - 1, 1);
-  assert.equal(picker.split('<RouteModelSelect').length - 1, 2);
+  // ⚠ Three since 2026-12-24 (Codex). This same count is also asserted in
+  // tests/aiStudioPicker.test.ts — two copies of one question, which is this
+  // week's most-stepped-on family. Kept in both because each file's reader
+  // arrives for a different reason, and a route added without reading EITHER
+  // of them is the thing being prevented. If a third copy ever appears, merge.
+  assert.equal(picker.split('<RouteModelSelect').length - 1, 3);
   assert.doesNotMatch(picker, /model\.gemini\.provider/);
   // A family whose routes are an auth MODE rather than a model-id prefix must
   // not be drawn by this switch: it can only rewrite the id, so picking one

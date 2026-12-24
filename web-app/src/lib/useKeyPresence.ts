@@ -9,7 +9,7 @@
 // nothing".
 
 import { useEffect, useState } from 'react';
-import { keyPresence, AI_STUDIO_PRESENCE_KEY, type KeyPresence } from './providerAccess';
+import { keyPresence, AI_STUDIO_PRESENCE_KEY, CODEX_PRESENCE_KEY, type KeyPresence } from './providerAccess';
 import { parseGoRates, type GoRatesFile } from './openCodeRates';
 
 /** Fired by the settings window after it saves keys.json. */
@@ -80,6 +80,9 @@ function refresh(): Promise<void> {
       // Absence discipline: runtime-flags omits a flag that is off, so this is
       // `true` only when the server said so.
       p[AI_STUDIO_PRESENCE_KEY] = (flagData as any)?.aiStudioReady === true;
+      // Same absence discipline, same reason (2026-12-24, ChatGPT via Codex).
+      // ⚠ Installed, not signed in — see codexPresenceMeaning().
+      p[CODEX_PRESENCE_KEY] = (flagData as any)?.codexReady === true;
       cached = p;
       listeners.forEach((fn) => fn(cached));
       // Validated client-side too: this travelled over HTTP, and the parser is

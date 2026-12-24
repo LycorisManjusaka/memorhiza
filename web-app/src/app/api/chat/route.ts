@@ -425,6 +425,7 @@ import { looksLikeText, isMediaMime, SNIFF_BYTES, TEXT_MAX_BYTES } from '@/lib/t
 import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
+import { isCodexModel } from '@/lib/codexAppServer';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons, describeAiStudioWhiteWindow } from '@/lib/aiStudioRoundResults';
@@ -4956,6 +4957,11 @@ export async function POST(req: Request) {
     const useAiStudio = isAiStudioModel(specificModel);
     if (useAiStudio) specificModel = bareAiStudioModelId(specificModel);
 
+    // Codex: `codex/<model>`, the third routing tag of the same kind, is
+    // deliberately NOT stripped alongside these two. It is handled below the
+    // blocked-beings door — the refusal there prints the whole id, and stage 3
+    // will read the tag itself to choose the lane.
+
     // ── NEXUS_BLOCKED_BEINGS ────────────────────────────────────────────────
     // The deepest door, and the only one that also catches a MODULE caller:
     // runTurnForQueue reaches this handler by building a `new Request` and
@@ -4972,6 +4978,35 @@ export async function POST(req: Request) {
     // looked for a side-effect NAME and matched the import on line 5.
     if (beingIsBlockedHere(folderName)) {
       return NextResponse.json(blockedResponseBody(String(folderName)), { status: 403 });
+    }
+
+    // ⚠ SCAFFOLDING, MEANT TO BE DELETED AT STAGE 3 (2026-12-24).
+    //
+    // Stage 2 wired the PICKER for the Codex route, so `codex/<id>` can now be
+    // saved to a folder while nothing can yet run it. Refusing in words is
+    // strictly better than the alternative: without this the tag falls through
+    // to the OpenAI branch AS A MODEL ID and comes back as an opaque provider
+    // error about a model nobody has heard of — a failure that points at the
+    // wrong thing. The sentence names the stage, so whoever reads it in a log
+    // knows it is a sequence and not a fault.
+    //
+    // ⚠ It sits BELOW the blocked-beings door on purpose. The first version
+    // put it above, where it pushed that door 46 lines from the parse and
+    // tripped blockedBeingsWiring's distance assertion — which is how the
+    // placement got read at all. What it would have COST is worse than the
+    // distance: a blocked being saved on this route would have been told "not
+    // implemented" instead of "blocked", hiding that door's answer behind a
+    // temporary one. Nothing is spawned, charged or written between the two,
+    // so the order costs nothing and keeps that door the deepest.
+    //
+    // ⚠ The distance assertion does NOT hold this: moving the refusal back
+    // above fits inside its 40-line budget and it stays green. What holds it is
+    // tests/codexPicker.test.ts, which compares the two positions directly.
+    if (isCodexModel(specificModel)) {
+      return NextResponse.json({
+        error:
+          `The Codex route cannot run a turn yet: ${specificModel} is a routing tag whose engine layer and picker are wired (stages 1-2) but whose turn is stage 3. Pick another route for this folder, or wait for that stage.`,
+      }, { status: 501 });
     }
 
     // Human-facing notices only (billing after a stop, the LM Studio load

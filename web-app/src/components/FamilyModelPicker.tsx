@@ -29,6 +29,11 @@ import { useT, renderRich } from '@/lib/i18n';
 import { routeChoice, FAMILY_ROUTES, familyOffersRouteSwitch, type AccessOpts } from '@/lib/providerAccess';
 import { useKeyPresence, useOpenCodeRates } from '@/lib/useKeyPresence';
 import { goRateShortTag, goRateView } from '@/lib/openCodeRates';
+import {
+  CODEX_PREFIX, bareCodexModelId, isCodexModel, codexServes, codexDefaultModel,
+  codexEmptyReason, type CodexModel,
+} from '@/lib/codexAppServer';
+import { useCodexStatus } from '@/lib/useCodexStatus';
 
 // Colour for a marked row in a native <select>.
 //
@@ -108,7 +113,7 @@ const NATIVE_ROUTE_HOST: Record<string, string> = {
  * conversation loader and the sidebar already read).
  */
 function GoRoute({
-  family, model, onModel, presence, accessOpts, keep, t,
+  family, model, onModel, presence, accessOpts, keep, t, codexModels,
 }: {
   family: string;
   model: string;
@@ -117,10 +122,18 @@ function GoRoute({
   accessOpts?: AccessOpts;
   keep?: (id: string) => boolean;
   t: (k: string) => string;
+  /**
+   * What `model/list` last answered, for the one family that has that route.
+   * Passed in rather than fetched here: this component is drawn for EVERY
+   * family, and a hook inside it would start a Codex child process on the
+   * Gemini tab (lib/useCodexStatus.ts, `enabled`).
+   */
+  codexModels?: readonly CodexModel[];
 }) {
   const goModels = openCodeGoModelsFor(family);
   const hasAiStudio = (FAMILY_ROUTES[family] ?? []).some((r) => r.id === 'aistudio');
-  if (!goModels.length && !hasAiStudio) return null;
+  const hasCodex = (FAMILY_ROUTES[family] ?? []).some((r) => r.id === 'codex');
+  if (!goModels.length && !hasAiStudio && !hasCodex) return null;
   // Go serves claude-haiku-5-5, but Claude's routes are an auth MODE held in
   // state, not a model-id prefix — and this switch can only rewrite the id. It
   // listed api-key / oauth raw and did nothing when one was picked (2026-11-27
@@ -134,9 +147,20 @@ function GoRoute({
     // A seat that cannot use any of this family's models on a route (the sense
     // bridges filter by capability) is not offered that route at all.
     .filter((r) => {
-      if (r === current || !keep) return true;
+      if (r === current) return true;
+      // ⚠ The one route whose model list arrives over HTTP, and the switch can
+      // only change route by WRITING a model id. With no list there is no id
+      // to write, so the option would snap back the moment it was picked —
+      // exactly the shape ドック reported this morning for the MCP kind
+      // dropdown (a <select> reverting because its value is derived from
+      // content that is not there yet). It is offered once there is something
+      // to write, and a folder already SAVED on it keeps it either way,
+      // because `current` is returned above before this line is reached.
+      if (r === 'codex' && !codexModels?.length) return false;
+      if (!keep) return true;
       if (r === 'opencode') return goModels.some((m) => keep(OPENCODE_PREFIX + m.id));
       if (r === 'aistudio') return AISTUDIO_CATALOG.some((m) => keep(AISTUDIO_PREFIX + m.id));
+      if (r === 'codex') return codexModels!.some((m) => keep(CODEX_PREFIX + m.id));
       return true;
     });
   // The host is the same word in every language; what it costs is not, so the
@@ -146,6 +170,10 @@ function GoRoute({
   const label = (r: string) => {
     if (r === 'opencode') return t('model.route.opencode');
     if (r === 'aistudio') return t('model.route.aistudio');
+    // Translated for the same reason as the two above: it names a billing
+    // arrangement (a ChatGPT subscription, through the Codex program), not a
+    // host. The turn never leaves this machine for an api.openai.com endpoint.
+    if (r === 'codex') return t('model.route.codex');
     const host = NATIVE_ROUTE_HOST[r];
     if (!host) return r;
     return host + ' ' + t(r === 'digitalocean' ? 'model.route.meteredDO' : 'model.route.metered');
@@ -159,12 +187,18 @@ function GoRoute({
       if (keep && !keep(m)) return false;
       if (r === 'opencode') return goModels.some((g) => OPENCODE_PREFIX + g.id === m);
       if (r === 'aistudio') return aiStudioServes(bareAiStudioModelId(m));
+      if (r === 'codex') return codexServes(codexModels ?? [], bareCodexModelId(m));
       return modelBelongsToFamily(m, family);
     };
     const back = recallRouteModel(readRouteMemory(), family, r, servedOn);
     if (back) { onModel(back); return; }
     if (r === 'opencode') { onModel(OPENCODE_PREFIX + goModels[0].id); return; }
     if (r === 'aistudio') { onModel(AISTUDIO_PREFIX + AISTUDIO_CATALOG[0].id); return; }
+    if (r === 'codex') {
+      const first = codexDefaultModel(codexModels ?? []);
+      if (first) onModel(CODEX_PREFIX + first);
+      return;
+    }
     // Native -> native has to move the model id as well, or the <select> snaps
     // back to whatever is stored. GLM's own switch did this rewrite before this
     // component took it over; without it Z.AI <-> DigitalOcean stopped
@@ -212,7 +246,7 @@ function GoRoute({
  * this select would have been the same mistake one layer down.
  */
 function RouteModelSelect({
-  options, prefix, known, labelKey, noteKey, model, onModel, keep, t, rateTag, rateNote,
+  options, prefix, known, labelKey, noteKey, model, onModel, keep, t, rateTag, rateNote, emptyNote,
 }: {
   options: readonly { id: string; label: string }[];
   prefix: string;
@@ -228,6 +262,17 @@ function RouteModelSelect({
   rateTag?: (bareId: string) => string | null;
   /** Full sentence about the selected model's rate, for under the select. */
   rateNote?: string | null;
+  /**
+   * Why the list below is empty, when it is (2026-12-24, the Codex route).
+   *
+   * ⚠ A route whose catalogue lives in this repository can never be
+   * unexpectedly empty, so the two older routes pass nothing here. Codex's
+   * list arrives over HTTP and can be empty for four different reasons — still
+   * loading, not signed in, the program missing, or the read failing — and
+   * three times this month an unknown state was HIDDEN rather than shown.
+   * トカゲくん walked into the third one today.
+   */
+  emptyNote?: string | null;
 }) {
   const offered = options.filter((m) => !keep || keep(prefix + m.id));
   return (
@@ -256,6 +301,12 @@ function RouteModelSelect({
       </select>
       {rateNote && (
         <p className="text-[10px] text-amber-500 mt-1 leading-relaxed">{renderRich(rateNote)}</p>
+      )}
+      {/* Shown only while the list really is empty: a note that stayed up next
+          to a full list would be the other failure — a warning that fires in
+          the normal case is read as noise, and then the real one is too. */}
+      {emptyNote && !offered.length && (
+        <p className="text-[10px] text-amber-500 mt-1 leading-relaxed">{renderRich(emptyNote)}</p>
       )}
       <p className="model-help text-[10px] text-muted-foreground mt-1 leading-relaxed">{renderRich(t(noteKey))}</p>
     </div>
@@ -303,6 +354,30 @@ export default function FamilyModelPicker({
   // route switch stays above either way — it is the way back.
   const onGoRoute = isOpenCodeModel(model);
   const onAiStudioRoute = isAiStudioModel(model);
+  const onCodexRoute = isCodexModel(model);
+  // The model list for the Codex route comes from the binary, not from a
+  // catalogue in this repository, so it is fetched. ⚠ `enabled` is derived
+  // from FAMILY_ROUTES rather than written as `family === 'ChatGPT'`: the
+  // table above is what decides which families have the route, and a literal
+  // here would be a second answer to that question — this week's most-stepped-on
+  // family. Asked on the ChatGPT tab, and on any tab already saved on the
+  // route, so a folder holding `codex/...` still shows what it holds.
+  const familyHasCodex = (FAMILY_ROUTES[family] ?? []).some((r) => r.id === 'codex');
+  const { status: codexStatus, loading: codexLoading } = useCodexStatus({
+    enabled: familyHasCodex || onCodexRoute,
+  });
+  const codexModels = codexStatus?.models ?? [];
+  // The reason is decided by a pure function (lib/codexAppServer.ts); this only
+  // turns the key into a sentence, and carries the measured failure text
+  // verbatim rather than paraphrasing it.
+  const codexEmptyNote = (() => {
+    const why = codexEmptyReason(codexStatus, codexLoading);
+    if (!why) return null;
+    if (why === 'failed' && codexStatus?.error) {
+      return t('model.route.codexFailed').replace('{why}', codexStatus.error);
+    }
+    return t(`model.route.codexEmpty.${why}`);
+  })();
   // Measured Go drain rates (null until the first answer, and null for a model
   // nobody has run on Go yet — see lib/openCodeRates.ts for why nothing is
   // inferred). Hook order is unconditional; the value is only read on the Go
@@ -326,6 +401,7 @@ export default function FamilyModelPicker({
     <GoRoute
       family={family} model={model} onModel={onModel}
       presence={presence} accessOpts={accessOpts} keep={ks} t={t}
+      codexModels={codexModels}
     />
     {onGoRoute ? (
       <RouteModelSelect
@@ -341,6 +417,15 @@ export default function FamilyModelPicker({
         known={aiStudioServes(bareAiStudioModelId(model))}
         labelKey="model.route.aistudioModelLabel" noteKey="model.route.aistudioNote"
         model={model} onModel={onModel} keep={ks} t={t}
+      />
+    ) : onCodexRoute ? (
+      <RouteModelSelect
+        options={codexModels.map((m) => ({ id: m.id, label: m.displayName }))}
+        prefix={CODEX_PREFIX}
+        known={codexServes(codexModels, bareCodexModelId(model))}
+        labelKey="model.route.codexModelLabel" noteKey="model.route.codexNote"
+        model={model} onModel={onModel} keep={ks} t={t}
+        emptyNote={codexEmptyNote}
       />
     ) : (
     <>

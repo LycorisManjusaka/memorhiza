@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   keyPresence, familyAvailable, visibleFamilies, availableRoutes, routeChoice, FAMILY_ROUTES,
-  AI_STUDIO_PRESENCE_KEY, modelRowReachable, filterModelFill,
+  AI_STUDIO_PRESENCE_KEY, CODEX_PRESENCE_KEY, modelRowReachable, filterModelFill,
 } from '@/lib/providerAccess';
 import { BASE_MODEL_FAMILIES } from '@/lib/beingVessel';
 
@@ -89,6 +89,11 @@ test('the key names in the table are fields the keys screen actually edits', () 
   // tests/aiStudioPicker.test.ts, so removing it here does not leave the name
   // unverified.
   names.delete(AI_STUDIO_PRESENCE_KEY);
+  // The second of the same kind (2026-12-24, ChatGPT via the Codex program):
+  // also a synthesised boolean from /api/runtime-flags, also a name keys.json
+  // must never grow. That something DOES supply it is checked in
+  // tests/codexPicker.test.ts, so deleting it here leaves nothing unverified.
+  names.delete(CODEX_PRESENCE_KEY);
   for (const k of ['qwen', 'deepseek', 'kimi', 'grok', 'cohere', 'minimax', 'openai', 'mimo', 'bytedance', 'meta']) names.add(k);
   for (const k of names) {
     assert.ok(new RegExp(`keys\\.${k}\\b|['"]${k}['"]`).test(src), `SettingsModal never mentions key "${k}"`);
