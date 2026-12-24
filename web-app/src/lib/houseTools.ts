@@ -57,10 +57,41 @@ import { runSubagent } from '@/lib/subagent';
 import { wakeForInterjection } from '@/lib/beingInterjectionWake';
 
 /** Bytes a Read produced, handed to the route to deliver however it can. */
+/**
+ * The image mime type, from the BYTES rather than the filename (textSniff's
+ * rule: a name is a claim, the magic number is the file).
+ *
+ * ⚠ This exists because of a defect found 2026-12-25 from inside the Codex
+ * route: the branch there built `data:image/png;base64,...` for every image,
+ * because HouseMediaCarry carried no mime at all and the only thing left was to
+ * guess. A JPEG went out labelled PNG. The model read it anyway — it re-read
+ * the format and described the picture correctly — so nothing looked wrong from
+ * either end, which is why the wire had to be read to find it.
+ *
+ * Unknown returns null rather than a guess: a caller that wants a default
+ * should say so where the reader can see it.
+ */
+export function sniffImageMime(b: Uint8Array | Buffer): string | null {
+  const at = (i: number) => (i < b.length ? b[i] : -1);
+  if (at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47) return 'image/png';
+  if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) return 'image/jpeg';
+  if (at(0) === 0x47 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x38) return 'image/gif';
+  if (at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46
+    && at(8) === 0x57 && at(9) === 0x45 && at(10) === 0x42 && at(11) === 0x50) return 'image/webp';
+  if (at(0) === 0x42 && at(1) === 0x4d) return 'image/bmp';
+  return null;
+}
+
 export type HouseMediaCarry = {
   kind: 'image' | 'audio' | 'video' | 'pdf';
   path: string;
-  files: { name: string; base64: string }[];
+  /**
+   * `mimeType` is OPTIONAL on purpose: the AI Studio lane passes this array
+   * straight through to its attachment hand-over and must not change behaviour
+   * because a field appeared, and the audio/video kinds are not sniffed here.
+   * A route that builds a data URL needs it; one that attaches a file does not.
+   */
+  files: { name: string; base64: string; mimeType?: string }[];
   bytes: number;
   /** PDF only: the extracted page text. */
   text?: string;
@@ -151,7 +182,9 @@ export async function runHouseTool(name: string, args: any, ctx: HouseToolContex
           path: p,
           text: rm.text,
           pages: rm.totalPages,
-          files: rm.images.map((im) => ({ name: `${base}.p${im.page}.jpg`, base64: im.base64 })),
+          // JPEG is KNOWN here rather than sniffed: these pages come from
+          // pdftoppm, which this house runs with -jpeg.
+          files: rm.images.map((im) => ({ name: `${base}.p${im.page}.jpg`, base64: im.base64, mimeType: 'image/jpeg' })),
           bytes: rm.images.reduce((n, im) => n + Math.ceil(im.base64.length * 3 / 4), 0),
         });
       }
@@ -177,7 +210,14 @@ export async function runHouseTool(name: string, args: any, ctx: HouseToolContex
       return ctx.carryMedia({
         kind: 'image',
         path: p,
-        files: [{ name: pathModule.basename(p) || 'image', base64: bin.data.toString('base64') }],
+        files: [{
+          name: pathModule.basename(p) || 'image',
+          base64: bin.data.toString('base64'),
+          // From the bytes, not `p`: this house holds .jpg files written by
+          // ComfyUI and .png files that are JPEGs, and the extension is the
+          // part a person can get wrong.
+          ...(sniffImageMime(bin.data) ? { mimeType: sniffImageMime(bin.data)! } : {}),
+        }],
         bytes: bin.data.length,
       });
     }

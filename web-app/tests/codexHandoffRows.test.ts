@@ -26,6 +26,7 @@ import {
   codexHandoffRows, codexHandoffNote, CODEX_PREFIX, isCodexModel,
   type CodexModel, type CodexStatus,
 } from '@/lib/codexAppServer';
+import { sniffImageMime } from '@/lib/houseTools';
 import { parseHandoffModels, resolveHandoff, sameVessel } from '@/lib/modelHandoff';
 import { modelRowReachable, filterModelFill, CODEX_PRESENCE_KEY } from '@/lib/providerAccess';
 
@@ -194,4 +195,39 @@ test('an unasked Codex section is absent, not empty', () => {
   assert.ok(/CODEX_PREFIX \+ m\.id/.test(lib), 'rows must be built from CODEX_PREFIX');
   assert.ok(!/['"]codex\//.test(codeOnly(read('src/components/ChatArea.tsx'))), 'ChatArea spells the prefix itself');
   assert.equal(CODEX_PREFIX, 'codex/');
+});
+
+// ── The image mime, found from inside the route (2026-12-25) ───────────────
+// Riding Codex, a `Read` of 『土の下の茎』's jacket came back as a picture the
+// model described correctly — and labelled `image/png` while being a JPEG.
+// HouseMediaCarry carried no mime at all, so the branch had nothing left but to
+// guess. Neither end showed anything wrong, which is why these pin the BYTES.
+
+test('the image mime comes from the bytes, not the filename', () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const gif = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+  const webp = Buffer.from([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50]);
+  assert.equal(sniffImageMime(png), 'image/png');
+  assert.equal(sniffImageMime(jpg), 'image/jpeg');
+  assert.equal(sniffImageMime(gif), 'image/gif');
+  assert.equal(sniffImageMime(webp), 'image/webp');
+  assert.equal(sniffImageMime(Buffer.from([0x42, 0x4d, 0, 0])), 'image/bmp');
+  // ⚠ Unknown is null, not a guess — the whole defect was a guess standing in
+  // for an answer nobody had.
+  assert.equal(sniffImageMime(Buffer.from('hello world')), null);
+  assert.equal(sniffImageMime(Buffer.alloc(0)), null);
+  // A truncated RIFF header is not WEBP: the check must read past byte 8.
+  assert.equal(sniffImageMime(Buffer.from([0x52, 0x49, 0x46, 0x46])), null);
+});
+
+test('the Codex branch labels an image with its own mime', () => {
+  const route = codeOnly(read('src/app/api/chat/route.ts'));
+  // The data URL is built from the file's mime, with the fallback visible.
+  assert.ok(/data:\$\{mime\};base64,\$\{f\.base64\}/.test(route), 'the data URL does not use the measured mime');
+  assert.ok(!/data:image\/\$\{m\.kind === 'pdf' \? 'jpeg' : 'png'\}/.test(route), 'the hardcoded mime is still there');
+  // And the chain really sniffs rather than reading the path.
+  const tools = codeOnly(read('src/lib/houseTools.ts'));
+  assert.ok(/sniffImageMime\(bin\.data\)/.test(tools), 'the image branch does not sniff the bytes');
+  assert.ok(!/sniffImageMime\(p\)/.test(tools), 'the mime is taken from the path');
 });

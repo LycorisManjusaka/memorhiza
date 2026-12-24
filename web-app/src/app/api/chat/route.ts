@@ -10256,7 +10256,19 @@ export async function POST(req: Request) {
                   },
                   carryMedia: (m: HouseMediaCarry) => {
                     if (m.kind === 'image' || m.kind === 'pdf') {
-                      for (const f of m.files) inlineImages.push({ name: f.name, dataUrl: `data:image/${m.kind === 'pdf' ? 'jpeg' : 'png'};base64,${f.base64}` });
+                      // ⚠ Was `image/png` for every image until 2026-12-25,
+                      // found from INSIDE this route: a JPEG read off disk went
+                      // out labelled PNG. The model read it anyway (it re-read
+                      // the format and described the picture correctly), so
+                      // neither end showed anything wrong — the wire had to be
+                      // read. The mime now comes from the bytes
+                      // (sniffImageMime); the fallback stays for the audio and
+                      // video kinds, which are not sniffed and cannot arrive
+                      // here while mediaSenses is images-only.
+                      for (const f of m.files) {
+                        const mime = f.mimeType || (m.kind === 'pdf' ? 'image/jpeg' : 'image/png');
+                        inlineImages.push({ name: f.name, dataUrl: `data:${mime};base64,${f.base64}` });
+                      }
                       return m.kind === 'pdf'
                         ? { delivered_as: 'in this result', path: m.path, pages: m.pages, page_images: m.files.length, content: m.text }
                         : { delivered_as: 'in this result', path: m.path, bytes: m.bytes };
