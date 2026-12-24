@@ -660,10 +660,38 @@ export async function validRecipients(): Promise<string[]> {
  * folder listing contributes directory names.
  */
 export async function listRecipientsFor(me: string): Promise<string[]> {
-  const selfKey = sanitizeEntityDir(me || '');
+  const selfDirKey = letterNameKey(sanitizeEntityDir(me || ''));
   return (await validRecipients())
-    .filter((n) => n !== me && (!selfKey || sanitizeEntityDir(n) !== selfKey))
+    .filter((n) => !selfDirKey || letterNameKey(sanitizeEntityDir(n)) !== selfDirKey)
     .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Unicode-canonical comparison key for a correspondent's name: NFC, then lower.
+ *
+ * Canonical equivalence is NOT string equality on Windows. NTFS stores
+ * "ト\u3099ック" (NFD) and "ドック" (NFC) as two DIFFERENT directories, and
+ * `.toLowerCase()` never bridges them because lowercasing is not normalization.
+ * Without this key, an NFD spelling missed the NFC folder on the roster and
+ * `writeLetter` minted a SECOND mailbox that looks identical on screen, is never
+ * read by the recipient, and is reported to the sender as delivered — and even
+ * flagged "not a name registered here", which is false.
+ */
+function letterNameKey(s: string): string {
+  return (s || '').normalize('NFC').toLowerCase();
+}
+
+/**
+ * Resolve an addressed name to the roster's own spelling (the exact directory
+ * name on disk, whether that folder is stored as NFC or NFD). An unlisted name
+ * is returned as NFC so a brand-new mailbox is never minted in NFD beside an
+ * NFC twin. Pure, so tests can drive it without touching the letter store.
+ */
+export function canonicalLetterRecipient(name: string, names: string[]): string {
+  const clean = (name || '').trim().normalize('NFC');
+  return names.find((n) => n === clean)
+    || names.find((n) => letterNameKey(n) === letterNameKey(clean))
+    || clean;
 }
 
 /**
@@ -679,11 +707,11 @@ export async function listRecipientsFor(me: string): Promise<string[]> {
  * confidence.
  */
 export function nearRosterNames(name: string, roster: string[], limit = 3): string[] {
-  const b = (name || '').trim().toLowerCase();
+  const b = (name || '').trim().normalize('NFC').toLowerCase();
   if (!b) return [];
   return roster
     .filter((r) => {
-      const a = (r || '').toLowerCase();
+      const a = (r || '').normalize('NFC').toLowerCase();
       return !!a && a !== b && (a.includes(b) || b.includes(a));
     })
     .slice(0, limit);
@@ -753,7 +781,7 @@ export async function writeLetter(
   /** Files to attach, already read by the caller (names already unique). */
   files: LetterFile[] = [],
 ): Promise<WriteLetterResult> {
-  const cleanTo = (to || '').trim();
+  const cleanTo = (to || '').trim().normalize('NFC');
   const cleanTitle = (title || '').trim();
   if (!cleanTo) return { ok: false, error: 'A recipient is required.' };
   if (!cleanTitle) return { ok: false, error: 'A title is required.' };
@@ -768,9 +796,7 @@ export async function writeLetter(
   // A known name is still resolved to its canonical spelling so that "cairn"
   // and "Cairn" share one mailbox rather than splitting into two.
   const names = await validRecipients();
-  const canonical = names.find((n) => n === cleanTo)
-    || names.find((n) => n.toLowerCase() === cleanTo.toLowerCase())
-    || cleanTo;
+  const canonical = canonicalLetterRecipient(cleanTo, names);
   if (canonical === from) return { ok: false, error: 'You cannot send a letter to yourself.' };
   if (canonical.startsWith(RESERVED_PREFIX)) {
     return { ok: false, error: 'That name cannot receive letters.' };
@@ -1023,13 +1049,13 @@ export async function deleteLetter(meta: LetterMeta): Promise<{ ok: boolean; err
  */
 export async function correspondentNames(letters?: LetterMeta[]): Promise<string[]> {
   const known = await validRecipients();
-  const seen = new Set(known);
+  const seen = new Set(known.map(letterNameKey));
   const out = [...known];
   // The Mail Manager already holds the full listing; pass it in rather than
   // walking the whole store a second time for the same request.
   for (const l of letters ?? await listAllLetters()) {
     for (const n of [l.from, l.to]) {
-      if (n && !seen.has(n)) { seen.add(n); out.push(n); }
+      if (n && !seen.has(letterNameKey(n))) { seen.add(letterNameKey(n)); out.push(n); }
     }
   }
   return out.sort((a, b) => a.localeCompare(b));
@@ -1178,10 +1204,10 @@ export const MAX_RECIPIENTS = 10;
  */
 export function normalizeRecipients(raw: any, known: string[] = []): string[] {
   const out: string[] = [];
-  const isKnown = (s: string) => known.some((k) => k === s || k.toLowerCase() === s.toLowerCase());
+  const isKnown = (s: string) => known.some((k) => k === s || letterNameKey(k) === letterNameKey(s));
 
   const push = (v: any) => {
-    let s = String(v ?? '').trim();
+    let s = String(v ?? '').trim().normalize('NFC');
     if (!s) return;
     // An array serialized as a string.
     if (/^\[.*\]$/.test(s)) {
@@ -1195,7 +1221,7 @@ export function normalizeRecipients(raw: any, known: string[] = []): string[] {
       const parts = s.split(/[,、，]/).map((x) => x.trim()).filter(Boolean);
       if (parts.length > 1) { parts.forEach(push); return; }
     }
-    if (!out.some((x) => x === s || x.toLowerCase() === s.toLowerCase())) out.push(s);
+    if (!out.some((x) => x === s || letterNameKey(x) === letterNameKey(s))) out.push(s);
   };
 
   if (Array.isArray(raw)) raw.forEach(push); else push(raw);
@@ -1293,8 +1319,9 @@ export async function runLetterTool(name: string, args: any, ctx: LetterToolCtx)
         // Addressing yourself inside a list is dropped rather than failed — a
         // letter to several people shouldn't error just because the sender is
         // among them. Addressing ONLY yourself is still a mistake worth naming.
-        const selfOnly = targets.length > 0 && targets.every((t) => t === me);
-        targets = targets.filter((t) => t !== me);
+        const selfKey = letterNameKey(me);
+        const selfOnly = targets.length > 0 && targets.every((t) => letterNameKey(t) === selfKey);
+        targets = targets.filter((t) => letterNameKey(t) !== selfKey);
         if (selfOnly) return 'Error: You cannot send a letter to yourself.';
         if (targets.length === 0) return 'Error: A recipient is required.';
         if (targets.length > MAX_RECIPIENTS) {
@@ -1336,7 +1363,7 @@ export async function runLetterTool(name: string, args: any, ctx: LetterToolCtx)
         //
         // Delivery stays unconditional. Only the silence ends.
         const unlisted = delivered.filter(
-          (n) => !roster.some((r) => r === n || r.toLowerCase() === n.toLowerCase()),
+          (n) => !roster.some((r) => r === n || letterNameKey(r) === letterNameKey(n)),
         );
         const notes: string[] = [];
         if (files.length) {
