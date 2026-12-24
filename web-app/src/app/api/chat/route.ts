@@ -10399,7 +10399,16 @@ export async function POST(req: Request) {
           registerActiveTurnStop(() => { try { controller.close(); } catch {} try { turnAbort.abort(); } catch {} });
           enqueue(modelSelectedPayload);
           try {
-            const rawMsgs: any[] = Array.isArray(messages) ? messages : [];
+            // ⚠ `processedMessages`, NOT the raw request `messages`. This is
+            // the funnel every other provider path on this route drinks from
+            // (Anthropic 3687, AI Studio 7822, OAuth 1180, OpenAI 11306): it
+            // is where an attachment has been resolved into `mediaFiles`
+            // {mimeType, base64Data, name}. The raw array has no such field,
+            // so the first version of this branch — which read it — carried a
+            // picture exactly never, while type-checking clean and passing its
+            // own tests against hand-built messages in a shape this line of
+            // the route never holds.
+            const rawMsgs: any[] = Array.isArray(processedMessages) ? processedMessages : [];
 
             // The last user message is the turn's INPUT; everything before it
             // is injected history. Splitting on the last user turn rather than
@@ -10412,15 +10421,16 @@ export async function POST(req: Request) {
             const historyMsgs = cut >= 0 ? rawMsgs.slice(0, cut) : rawMsgs;
             const lastUser = cut >= 0 ? rawMsgs[cut] : null;
 
-            // The whole content, not a flattened string: codexTurnInput reads
-            // the text AND the pictures from the same value (2026-12-24 — an
-            // attached image used to be dropped here in silence).
+            // The whole MESSAGE, not its content: codexTurnInput reads the
+            // text from `content` and the pictures from `mediaFiles`, which
+            // are two different fields of the same object (2026-12-24 — an
+            // attached image used to be dropped here in silence, twice over).
             //
             // ⚠ An empty array is possible — a log that ends on an assistant
             // turn after a Stop has no last user message — and whether
             // `turn/start` accepts one has NOT been measured. So the previous
             // behaviour is kept for that case rather than changed blind.
-            const input = codexTurnInput(lastUser?.content);
+            const input = codexTurnInput(lastUser);
             if (input.length === 0) input.push({ type: 'text', text: '' });
 
             let sawAnyText = false;

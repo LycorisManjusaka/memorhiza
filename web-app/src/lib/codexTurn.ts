@@ -14,9 +14,16 @@
 // this spot — "images are stage 5, nothing has been measured" — was written
 // while a measurement would have cost one cheap turn. トカゲくん attached a
 // picture, asked "Can you see the image?", and got a fluent "no image seems to
-// be attached". Two defects, neither visible from the other side: this builder
-// dropped image parts, and `codex/gpt-6-luna` was answering vision=false to
-// the whole house (modelVision.ts: the routing tag was never stripped).
+// be attached". THREE defects, and fixing the first two did not fix the screen:
+//
+//   1. `codex/gpt-6-luna` answered vision=false to the whole house
+//      (modelVision.ts: the routing tag was never stripped). Fixed 21205f1.
+//   2. this builder emitted no image parts at all. Fixed 21205f1.
+//   3. and then the builder read the WRONG FIELD — see `imagesOf` below. The
+//      route handed it the raw request messages; the pictures live on
+//      `processedMessages[i].mediaFiles`. Reported still broken by トカゲくん
+//      the same evening, with a screenshot of both models saying "I don't see
+//      an image attached".
 //
 // The shapes were then settled by MIRROR TEST — six random characters drawn
 // into a PNG at run time, so a model that cannot see cannot guess, with a
@@ -92,10 +99,22 @@ export function codexThreadIdOf(result: unknown): string | null {
  *  would duplicate it. */
 const HISTORY_RETENTION = 'default';
 
-/** A chat message in this house's internal shape (role + content). */
+/** One resolved attachment, as `processedMessages` carries it. */
+export type CodexMediaFile = {
+  mimeType?: string;
+  base64Data?: string;
+  name?: string;
+};
+
+/** A chat message in this house's internal shape.
+ *
+ * ⚠ `mediaFiles` is where the pictures are, and getting that wrong is what
+ * shipped a broken route on 2026-12-24 — see `imageUrlsOf` below.
+ */
 export type CodexChatMessage = {
   role?: string;
   content?: unknown;
+  mediaFiles?: CodexMediaFile[] | null;
 };
 
 /** Flatten any content (string | parts[]) to text. */
@@ -113,29 +132,46 @@ function flatten(content: unknown): string {
 }
 
 /**
- * The image data URLs in one message's content.
+ * The pictures in one message, as `{name, dataUrl}`.
  *
- * ⚠ ONLY `data:` urls. The 400 that rejected `file:///` named the rule in full
- * ("expected ... an inline base64 image data URL"), so an http(s) url would be
- * refused the same way — and refusing a whole turn is worse than carrying one
- * fewer picture. This house only ever builds data urls anyway (see
- * injectMedia.openaiInjectParts), so the filter costs nothing today; it is
- * here so that the day something else appears, the turn still runs.
+ * ⚠ RETRACTED AND REPLACED 2026-12-24, hours after it shipped. The first
+ * version read OpenAI-shaped parts off `m.content`:
  *
- * Audio and video parts are not read. `inputModalities` for every Codex model
- * is `["text","image"]`, and attachmentVisibility/applyAutoHide already keeps
- * kinds a vessel cannot sense out of the message — so by the time content
- * reaches here, a clip has been hidden upstream and labelled for the human.
+ *     if (part.type !== 'image_url') continue;            // ← ran on NOTHING
+ *
+ * It was tested against hand-built messages in that shape, it passed, and it
+ * never ran in production, because ROUTE.TS NEVER HOLDS THAT SHAPE AT THE
+ * CODEX BRANCH. `image_url` parts are built at route.ts:11308 — a THOUSAND
+ * lines BELOW the branch — out of `processedMessages[i].mediaFiles`, which is
+ * where every provider path on this route reads its attachments (Anthropic at
+ * 3687, AI Studio at 7822, OAuth at 1180). The branch was handed the raw
+ * request `messages` instead, whose attachments are not parts at all.
+ *
+ * So the fix for "the image never arrives" needed BOTH halves, and the first
+ * one alone looked complete: `modelVision` really was answering false for
+ * `codex/...` (the routing tag was never stripped), and fixing that really did
+ * let the bytes reach `mediaFiles`. They then fell on the floor one line later.
+ *
+ * The family is in the desk a dozen times over: a bench without production's
+ * plumbing measures the bench. The new shape below is read from the same field
+ * the four shipping paths read, so the next person to break it breaks them too.
+ *
+ * ⚠ ONLY `data:` urls are emitted. The 400 that rejected `file:///` named the
+ * rule in full ("expected ... an inline base64 image data URL"), so an http(s)
+ * url would be refused the same way — and refusing a whole turn is worse than
+ * carrying one fewer picture. `mediaFiles` holds raw base64 with a mime, so a
+ * data url is all that can be built from it; the `image/` filter is what keeps
+ * audio and video out. `inputModalities` for every Codex model is
+ * `["text","image"]`, and attachmentVisibility already labels a clip as
+ * undeliverable upstream — this is the second gate, not the first.
  */
-function imageUrlsOf(content: unknown): string[] {
-  if (!Array.isArray(content)) return [];
-  const out: string[] = [];
-  for (const p of content) {
-    if (!p || typeof p !== 'object') continue;
-    const part = p as { type?: string; image_url?: { url?: string } | string };
-    if (part.type !== 'image_url') continue;
-    const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
-    if (typeof url === 'string' && url.startsWith('data:')) out.push(url);
+function imagesOf(m: CodexChatMessage | null | undefined): { name: string; url: string }[] {
+  const out: { name: string; url: string }[] = [];
+  for (const media of (m?.mediaFiles || [])) {
+    const mime = String(media?.mimeType || '');
+    const b64 = String(media?.base64Data || '');
+    if (!mime.startsWith('image/') || !b64) continue;
+    out.push({ name: String(media?.name || ''), url: `data:${mime};base64,${b64}` });
   }
   return out;
 }
@@ -160,10 +196,13 @@ export function codexHistoryItems(msgs: CodexChatMessage[] | null | undefined): 
     const text = flatten(m?.content);
     // Images only on the user side: `output_text` is what a model PRODUCED,
     // and this house never stores a picture as assistant output.
-    const images = role === 'user' ? imageUrlsOf(m?.content) : [];
+    const images = role === 'user' ? imagesOf(m) : [];
     if (!text.trim() && images.length === 0) continue;
     const content: unknown[] = [];
-    for (const url of images) content.push({ type: 'input_image', image_url: url });
+    for (const img of images) {
+      if (img.name) content.push({ type: 'input_text', text: nameHint(img.name, img.url) });
+      content.push({ type: 'input_image', image_url: img.url });
+    }
     if (text.trim()) {
       content.push({ type: role === 'assistant' ? 'output_text' : 'input_text', text });
     }
@@ -172,21 +211,33 @@ export function codexHistoryItems(msgs: CodexChatMessage[] | null | undefined): 
   return out;
 }
 
+/** The label every other send site in this house puts in front of an
+ *  attachment, so the entity can refer to the picture by filename. Same
+ *  spelling as the OpenAI path (route.ts:11307). */
+function nameHint(name: string, dataUrl: string): string {
+  const mime = dataUrl.slice(5, dataUrl.indexOf(';'));
+  return `<attached_file name="${name}" type="${mime}" />`;
+}
+
 /**
- * The `input` array for `turn/start`, built from one message's content.
+ * The `input` array for `turn/start`, built from ONE WHOLE MESSAGE.
  *
- * Takes the raw content rather than a pre-flattened string so that the text
- * and the pictures are read from the SAME value — a caller that flattened
- * first would have to find the images again from somewhere, and the two
- * answers would drift.
+ * Takes the message rather than its content so that the text and the pictures
+ * are read from the same object — they live in two different fields
+ * (`content` and `mediaFiles`), and a caller that passed only one of them
+ * could not find the other. That is precisely the bug this signature replaces:
+ * it used to take `content` alone, which cannot contain a picture here.
  *
  * Images go FIRST: that is the order the mirror test passed in, and it is the
  * order a human writes in (picture, then the question about it).
  */
-export function codexTurnInput(content: unknown): unknown[] {
+export function codexTurnInput(m: CodexChatMessage | null | undefined): unknown[] {
   const out: unknown[] = [];
-  for (const url of imageUrlsOf(content)) out.push({ type: 'image', url });
-  const text = flatten(content);
+  for (const img of imagesOf(m)) {
+    if (img.name) out.push({ type: 'text', text: nameHint(img.name, img.url) });
+    out.push({ type: 'image', url: img.url });
+  }
+  const text = flatten(m?.content);
   if (text.trim()) out.push({ type: 'text', text });
   return out;
 }

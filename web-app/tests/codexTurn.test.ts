@@ -185,47 +185,68 @@ test('nothing of this house is prepended to the turn input', () => {
   );
 });
 
-test('turn input carries the text and the pictures from one content value', () => {
-  assert.deepEqual(codexTurnInput('hello'), [{ type: 'text', text: 'hello' }]);
+test('turn input reads the pictures from mediaFiles, the field production fills', () => {
+  assert.deepEqual(codexTurnInput({ role: 'user', content: 'hello' }), [{ type: 'text', text: 'hello' }]);
 
   // ⚠ The shape is `{type:'image', url}` with a data URL — MEASURED by mirror
   // test 2026-12-24 (six random characters in a PNG, read back correctly; the
   // no-image control answered "??????"). `file:///` is a 400 whose message
   // names the rule: "expected ... an inline base64 image data URL".
-  const dataUrl = 'data:image/png;base64,AAAA';
+  const url = 'data:image/png;base64,AAAA';
   assert.deepEqual(
-    codexTurnInput([
+    codexTurnInput({
+      role: 'user',
+      content: 'what is this?',
+      mediaFiles: [{ mimeType: 'image/png', base64Data: 'AAAA', name: 'x.png' }],
+    }),
+    [
+      { type: 'text', text: '<attached_file name="x.png" type="image/png" />' },
+      { type: 'image', url },
       { type: 'text', text: 'what is this?' },
-      { type: 'image_url', image_url: { url: dataUrl } },
-    ]),
-    [{ type: 'image', url: dataUrl }, { type: 'text', text: 'what is this?' }],
-    'images come first, then the text',
+    ],
+    'the picture and its name come first, then the question',
   );
 
   // A picture with no words is a whole message in this house.
   assert.deepEqual(
-    codexTurnInput([{ type: 'image_url', image_url: { url: dataUrl } }]),
-    [{ type: 'image', url: dataUrl }],
+    codexTurnInput({ role: 'user', content: '', mediaFiles: [{ mimeType: 'image/png', base64Data: 'AAAA' }] }),
+    [{ type: 'image', url }],
   );
 
-  // Anything that is not an inline data URL would take the WHOLE turn down
-  // with a 400, so it is dropped and the turn still runs.
+  // ⚠ THE RETRACTED SHAPE. The first version read `image_url` parts off
+  // `content`; route.ts does not hold that shape at the Codex branch, so it
+  // carried nothing. This asserts the dead reader is gone — if someone puts it
+  // back, these parts would start producing images again and the real field
+  // could go unread a second time.
   assert.deepEqual(
-    codexTurnInput([
-      { type: 'image_url', image_url: { url: 'file:///C:/x.png' } },
-      { type: 'image_url', image_url: { url: 'https://example.com/x.png' } },
-      { type: 'text', text: 'still asks' },
-    ]),
+    codexTurnInput({
+      role: 'user',
+      content: [
+        { type: 'image_url', image_url: { url } },
+        { type: 'text', text: 'still asks' },
+      ] as unknown,
+    }),
     [{ type: 'text', text: 'still asks' }],
   );
 
-  // Audio/video parts are not read here: every Codex model declares
-  // `inputModalities: ["text","image"]`.
+  // Audio/video never reach the wire: every Codex model declares
+  // `inputModalities: ["text","image"]`, and a clip is labelled undeliverable
+  // upstream. This is the second gate, not the first.
   assert.deepEqual(
-    codexTurnInput([
-      { type: 'input_audio', input_audio: { data: 'x', format: 'mp3' } },
-      { type: 'text', text: 'q' },
-    ]),
+    codexTurnInput({
+      role: 'user',
+      content: 'q',
+      mediaFiles: [
+        { mimeType: 'audio/mpeg', base64Data: 'ZZZZ', name: 'a.mp3' },
+        { mimeType: 'video/mp4', base64Data: 'ZZZZ', name: 'v.mp4' },
+      ],
+    }),
+    [{ type: 'text', text: 'q' }],
+  );
+
+  // An attachment with no bytes is not an attachment.
+  assert.deepEqual(
+    codexTurnInput({ role: 'user', content: 'q', mediaFiles: [{ mimeType: 'image/png', base64Data: '' }] }),
     [{ type: 'text', text: 'q' }],
   );
 });
@@ -233,16 +254,17 @@ test('turn input carries the text and the pictures from one content value', () =
 test('history carries user pictures as input_image and never assistant ones', () => {
   // The Responses-API spelling, which is what `inject_items` takes — measured
   // the same evening, same mirror, same control.
-  const dataUrl = 'data:image/png;base64,BBBB';
+  const url = 'data:image/png;base64,BBBB';
+  const pic = [{ mimeType: 'image/png', base64Data: 'BBBB' }];
   const items = codexHistoryItems([
-    { role: 'user', content: [{ type: 'text', text: 'look' }, { type: 'image_url', image_url: { url: dataUrl } }] },
-    { role: 'assistant', content: [{ type: 'image_url', image_url: { url: dataUrl } }, { type: 'text', text: 'I see' }] },
-    { role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl } }] },
+    { role: 'user', content: 'look', mediaFiles: pic },
+    { role: 'assistant', content: 'I see', mediaFiles: pic },
+    { role: 'user', content: '', mediaFiles: pic },
   ]) as any[];
 
   assert.equal(items.length, 3);
   assert.deepEqual(items[0].item.content, [
-    { type: 'input_image', image_url: dataUrl },
+    { type: 'input_image', image_url: url },
     { type: 'input_text', text: 'look' },
   ]);
   // `output_text` is what a model PRODUCED; this house never stores a picture
@@ -251,7 +273,34 @@ test('history carries user pictures as input_image and never assistant ones', ()
   assert.deepEqual(items[1].item.content, [{ type: 'output_text', text: 'I see' }]);
   // A wordless picture is still a turn — the old builder skipped it entirely
   // because it tested the flattened text.
-  assert.deepEqual(items[2].item.content, [{ type: 'input_image', image_url: dataUrl }]);
+  assert.deepEqual(items[2].item.content, [{ type: 'input_image', image_url: url }]);
+});
+
+test('the Codex branch drinks from processedMessages, not the raw request body', () => {
+  // ⚠ THE DEFECT トカゲくん HIT. The branch read the raw `messages` array, whose
+  // entries have no `mediaFiles` — attachments are resolved into that field
+  // higher up (route.ts:5584) and every other provider path on this route
+  // reads it. Type-checked clean, passed its own tests, carried a picture
+  // never. The two names differ by one word and sit in the same scope.
+  const src = read('src/app/api/chat/route.ts');
+  const branch = src.slice(src.indexOf('else if (isCodexModel('), src.indexOf('else if (useOpenCodeGo'));
+  assert.ok(branch.length > 500, 'the Codex branch must be found for this test to mean anything');
+  const code = branch.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+  assert.ok(
+    /rawMsgs[^=]*=\s*Array\.isArray\(processedMessages\)/.test(code),
+    'the Codex branch must build its history from processedMessages',
+  );
+  assert.ok(
+    !/Array\.isArray\(messages\)\s*\?\s*messages/.test(code),
+    'the raw request messages carry no mediaFiles — reading them drops every picture',
+  );
+  // And the input builder must be handed the MESSAGE: the text is on
+  // `content`, the pictures are on `mediaFiles`, and `content` alone cannot
+  // reach them.
+  assert.ok(
+    /codexTurnInput\(lastUser\)/.test(code),
+    'codexTurnInput takes the whole message, not lastUser?.content',
+  );
 });
 
 test('the connection-lost signal cannot be mistaken for a provider event', () => {
