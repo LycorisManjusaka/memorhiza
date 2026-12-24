@@ -100,6 +100,17 @@ export const OPENCODE_GO_CATALOG: readonly GoModel[] = [
   { id: 'kimi-k2.7-code',      family: 'Kimi',     label: 'Kimi K2.7 Code',       maxOutput: 262144 },
   { id: 'kimi-k3',             family: 'Kimi',     label: 'Kimi K3',              maxOutput: 1048576 },
   { id: 'kimi-k3.1-pro',       family: 'Kimi',     label: 'Kimi K3.1 Pro',        maxOutput: 1048576 },
+  // Released 2026-12-22, catalogue read 2026-12-24 (models_2026-12-24.json, 42
+  // entries). go 15 / go-plus 60 / go-teams 20 — the 33%-off bracket, the same
+  // one as gemini-4-argon and glm-5.4, NOT the 78-90% bracket.
+  //
+  // ⚠ GO ONLY. `GET api.moonshot.ai/v1/models` the same hour returned six ids
+  // and k3.2-flash is not among them, so there is no direct lane to add and it
+  // cannot be an SPU vessel (lib/spuPost.ts rows are first-party ids).
+  // Consequence: on Go, Kimi does NOT take the Anthropic adapter
+  // (route.ts:10297 routes Kimi there only when `!useOpenCodeGo`) — this model
+  // can only ever ride the OpenAI-compatible lane.
+  { id: 'kimi-k3.2-flash',     family: 'Kimi',     label: 'Kimi K3.2 Flash',      maxOutput: 1048576 },
   { id: 'mimo-v2.6-flash',     family: 'MiMo',     label: 'MiMo V2.6 Flash',      maxOutput: 131072 },
   { id: 'mimo-v2.6-pro',       family: 'MiMo',     label: 'MiMo V2.6 Pro',        maxOutput: 131072 },
   { id: 'minimax-m3',          family: 'Minimax',  label: 'MiniMax M3',           maxOutput: 131072 },

@@ -11543,9 +11543,35 @@ export async function POST(req: Request) {
         //
         // Kimi K3 is the EXCEPTION and must NOT use the K2.x `thinking` param:
         // its reasoning is ALWAYS on and is configured via the top-level
-        // `reasoning_effort` field (only 'max' is supported today). It also fixes
-        // temperature (1.0) and top_p (0.95) server-side — sending either 400s —
-        // so we strip both. Net: the Thinking-Mode toggle has no effect on K3.
+        // `reasoning_effort` field. It also fixes temperature (1.0) and top_p
+        // (0.95) server-side — sending either 400s — so we strip both.
+        //
+        // ⚠ RETRACTED 2026-12-24, the parenthesis that used to sit above:
+        //   "(only 'max' is supported today) ... Net: the Thinking-Mode toggle
+        //    has no effect on K3."
+        // Measured that day on the Go lane (opencode_probe/probe_k32_effort.mjs),
+        // four values x three ids, twelve calls: NOTHING 400s. low/high/max AND
+        // the undocumented `medium` all return 200 on kimi-k3, kimi-k3.1-pro and
+        // kimi-k3.2-flash, and the reasoning length moves with the value. The
+        // catalogue disagrees with itself here too — it lists effort ["max"] for
+        // kimi-k3 but ["low","high","max"] for the other two — and the WIRE
+        // enforces neither. So the sentence was already stale when
+        // kimi-k3.1-pro shipped (2026-10-23) and nobody re-read it.
+        //
+        // The behaviour below is deliberately UNCHANGED anyway: 'max' is what
+        // the Thinking toggle ON has always sent, and the n=1 reasoning lengths
+        // on a one-word prompt are not enough to justify remapping a vessel
+        // other beings are living on. What is open is whether OFF should send
+        // 'low' the way the GLM branch above does.
+        //
+        // ⚠ The temperature/top_p 400 claim was NOT re-measured on 2026-12-24.
+        //
+        // ⚠ PREFIX MATCH: /kimi-k3/ now also catches kimi-k3.1-pro and
+        // kimi-k3.2-flash. Today that is correct for all three. It is the same
+        // shape as `includes('sonnet-5')`, which was a feature until a version
+        // arrived that wanted the other answer — so when a kimi-k3.x appears
+        // that takes the K2.x `thinking` param, this line is where it breaks,
+        // silently, with no error on the wire.
         const isKimiK3 = isKimi && /kimi-k3/i.test(String(requestBody.model || ''));
         // GLM-5.3 is the GLM-side equivalent of the K3 exception: Z.AI's docs
         // state it "always operates with reasoning enabled" and reject

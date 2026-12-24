@@ -298,6 +298,12 @@ export const VISION_CAPABLE_MODELS = new Set<string>([
   // one side twice is a miss, not a coin flip. 2/2 correct for all six below.
   'kimi-k3',
   'kimi-k3.1-pro',
+  // kimi-k3.2-flash measured on the same lane with the same two mirrors
+  // (2026-12-24, opencode_probe/probe_k32_mirror.mjs): 4/4 across two rounds.
+  // max_tokens 3000, not the 900 probe17 used — this model's reasoning is
+  // always on, and a small budget returns an EMPTY answer, which is not
+  // "blind" (the 2026-12-05 glm-5.4 run made exactly that mistake).
+  'kimi-k3.2-flash',
   'kimi-k2.7-code',
   'deepseek-v4.1-flash',
   'qwen3.7-plus',
@@ -578,6 +584,21 @@ export const VIDEO_CAPABLE_MODELS = new Set<string>([
   // `minimax-m4` is the id the Go lane uses (see the vision set above).
   'MiniMax-M4',
   'minimax-m4',
+  // kimi-k3.2-flash — measured 2026-12-24 on the Go lane with the same two
+  // clips, two rounds: 4/4 on both orders ("Blue, red" / "Red, blue").
+  // prompt_tokens 115 (text-only control) → 237, so the clip was encoded.
+  //
+  // The control arm matters more than the score here: asked the same question
+  // with NO clip attached, it guesses "Red, blue" — so the blue→red answers
+  // are against its own prior, not a coin landing twice.
+  //
+  // ⚠ The 122-token delta is a QUARTER of minimax-m4's 450 on the identical
+  // two files (re-measured side by side the same minute, probe_k32_video2).
+  // That is unexplained. It is NOT evidence the clip was skipped — a skipped
+  // clip costs ~0 extra and cannot beat the control's prior — but it does mean
+  // the two models sample frames differently, so do not carry a duration/cost
+  // rule across them.
+  'kimi-k3.2-flash',
 ]);
 
 export function isVideoCapable(specificModel: string | undefined | null): boolean {

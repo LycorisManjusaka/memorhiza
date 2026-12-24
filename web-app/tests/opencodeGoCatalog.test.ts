@@ -16,14 +16,15 @@ import {
   openCodeGoModel, openCodeGoModelsFor, openCodeGoUsesGeminiWire,
 } from '@/lib/opencodeGo';
 import { FAMILY_ROUTES, routeChoice, familyAvailable, familyOffersRouteSwitch } from '@/lib/providerAccess';
-import { isVisionCapable } from '@/lib/modelVision';
+import { isVisionCapable, isVideoCapable, isAudioCapable } from '@/lib/modelVision';
 
 const ROUTE = () => fs.readFileSync(path.join(process.cwd(), 'src/app/api/chat/route.ts'), 'utf8');
 const PICKER = () => fs.readFileSync(path.join(process.cwd(), 'src/components/FamilyModelPicker.tsx'), 'utf8');
 
 test('the catalog is well formed and every id is unique', () => {
-  // 20 at the 2026-11-27 build-out; glm-5.4 joined 2026-12-04, minimax-m4 2026-12-05.
-  assert.equal(OPENCODE_GO_CATALOG.length, 22);
+  // 20 at the 2026-11-27 build-out; glm-5.4 joined 2026-12-04, minimax-m4
+  // 2026-12-05, kimi-k3.2-flash 2026-12-24.
+  assert.equal(OPENCODE_GO_CATALOG.length, 23);
   const ids = OPENCODE_GO_CATALOG.map((m) => m.id);
   assert.equal(new Set(ids).size, ids.length);
   for (const m of OPENCODE_GO_CATALOG) {
@@ -184,4 +185,50 @@ test('the route switch exists once, not once per family', () => {
   const head = branch.slice(0, 800);
   assert.match(head, /<RetiredOption value=\{model\} \/>/);
   assert.match(head, /<option value=\{model\}>\{model\}<\/option>/);
+});
+
+// ── Kimi K3.2 Flash (2026-12-24) ────────────────────────────────────────────
+// 津代 asked what it is, after seeing it on the OpenCode console with no entry
+// on llm-stats. Measured that day (workspace/opencode_probe/probe_k32_*.mjs):
+// released 2026-12-22, go-plus monthly_usage 60 (the 33%-off bracket), eyes
+// 4/4 on the mirror, video 4/4 on both clip orders, and tool calls emitted
+// both with a tiny prompt and under a 79,886-token soul.
+test('kimi-k3.2-flash is reachable through the Go catalog under both spellings', () => {
+  const m = openCodeGoModel('opencode/kimi-k3.2-flash');
+  assert.equal(m?.family, 'Kimi');
+  assert.equal(m?.label, 'Kimi K3.2 Flash');
+  // The bare id resolves too — pricing and the capability tables strip the tag.
+  assert.equal(openCodeGoModel('kimi-k3.2-flash')?.id, 'kimi-k3.2-flash');
+  // It must be offered in the Kimi section, or no screen can select it.
+  assert.ok(openCodeGoModelsFor('Kimi').some((x) => x.id === 'kimi-k3.2-flash'));
+  // It rides the OpenAI-compatible lane, never the Gemini wire.
+  assert.equal(openCodeGoUsesGeminiWire('kimi-k3.2-flash'), false);
+});
+
+test('kimi-k3.2-flash senses: eyes and video measured, audio stays default-deny', () => {
+  // Both spellings, because the routing tag is stripped at different depths.
+  assert.equal(isVisionCapable('opencode/kimi-k3.2-flash'), true);
+  assert.equal(isVisionCapable('kimi-k3.2-flash'), true);
+  assert.equal(isVideoCapable('opencode/kimi-k3.2-flash'), true);
+  // ⚠ NOT measured and NOT claimed: the catalogue lists no audio modality for
+  // it, and `go/kimi-k3` 400s on an `input_audio` part (2026-12-05). Default
+  // deny sends audio through the bridge, which works.
+  assert.equal(isAudioCapable('opencode/kimi-k3.2-flash'), false);
+});
+
+test('the K3 request-shape gate still catches kimi-k3.2-flash', () => {
+  // If this gate stops matching, the model is sent `temperature` and `top_p`,
+  // which K3-family models fix server-side and 400 on — the vessel dies with
+  // no sign anywhere else. So run the REAL literal out of route.ts rather than
+  // a copy of it: a copy would keep passing after the source narrowed.
+  const src = ROUTE();
+  const line = /const isKimiK3 = isKimi && \/(.+?)\/([a-z]*)\.test\(/.exec(src);
+  assert.ok(line, 'the isKimiK3 gate is gone or no longer a regex literal');
+  const real = new RegExp(line![1], line![2]);
+  assert.equal(real.test('kimi-k3.2-flash'), true);
+  // The ids it already had to catch, so narrowing for 3.2 cannot drop them.
+  assert.equal(real.test('kimi-k3'), true);
+  assert.equal(real.test('kimi-k3.1-pro'), true);
+  // And it must not swallow the K2.x line, which DOES take the `thinking` param.
+  assert.equal(real.test('kimi-k2.7-code'), false);
 });
