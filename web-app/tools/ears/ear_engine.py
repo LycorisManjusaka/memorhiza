@@ -78,10 +78,19 @@ def add_nvidia_dll_dirs() -> list:
     ⚠ WHY THIS IS NOT DEAD CODE, MEASURED 2026-12-24.
     ドック's company PC has a 3090 and no CUDA Toolkit, so cublas64_12.dll is
     simply absent and the ear falls back to the CPU. Measured on this machine's
-    CPU, that fall-back does not keep up with speech: 4 s of audio takes 8.66 s
-    with the Japanese model (RTF 2.16) and 5.63 s with medium (RTF 1.41). The
-    engine queues chunks and never drops them, so an RTF above 1 is a backlog
-    that grows for as long as anyone is talking. Working, and still not an ear.
+    CPU, that fall-back costs about nine seconds PER UTTERANCE and does not
+    care how long the utterance was: 1s of audio 9.27 s, 4s 9.01 s, 16s 9.49 s.
+    Working, and still not an ear.
+
+    ⚠ The first version of this paragraph said "4 s takes 8.66 s (RTF 2.16)"
+    and called an RTF above 1 a growing backlog. Both halves were wrong in the
+    same way, found 2026-12-24 from ドック's log: whisper's encoder runs over a
+    fixed 30-second window, so the constant is the measurement and the RTF is
+    just that constant divided by whatever arrived. A short utterance has a
+    terrible RTF and costs no more than a long one, and the backlog stays at
+    zero for anyone who pauses — his log showed exactly that, no backlog on any
+    line and a person still saying 遅い. Latency came first; I had named the
+    second symptom and missed the first.
 
     cuBLAS can come from pip — `nvidia-cublas-cu12`, 553 MB — and then it has to
     be FOUND, which is the half that surprised me:
@@ -828,7 +837,46 @@ def names_missing_cuda_library(message: str) -> bool:
     return named and absent
 
 
-def load_working_model(whisper_model, name: str, device: str, compute_type: str):
+def cpu_thread_default(cores: int = 0) -> int:
+    """How many cores the CPU fall-back should take. Half, floored at four.
+
+    ⚠ MEASURED, AND THE DEFAULT WAS LEAVING MOST OF THE MACHINE IDLE.
+    faster-whisper's cpu_threads defaults to 0, which hands the choice to
+    ctranslate2, and on this 20-core machine that choice behaves like four
+    threads. One 4-second utterance, kotoba-whisper, cpu/int8, 2026-12-24:
+
+        default  9.08 s     10  5.34 s
+              4  9.25 s     12  5.20 s
+              8  6.20 s     14  4.98 s
+                            16  5.14 s
+                            18  5.05 s
+                            20  5.59 s
+
+    Flat from ten up, and twenty is WORSE than sixteen — past that point the
+    threads fight each other. Half the cores buys 1.7x of the available 1.8x.
+
+    ⚠ Deliberately not the maximum, for a reason this machine cannot test.
+    The engine captures audio on another thread while this one transcribes, and
+    there is no microphone in this session (RDP), so audio dropped by a starved
+    capture thread is invisible here. Taking the whole machine would also stall
+    whatever else lives on it — the voice services, VRChat, a build.
+
+    ⚠ FLOORED AT FOUR, OR THIS WOULD BE A REGRESSION ON SMALL MACHINES.
+    A plain half would hand a 4-core machine two threads. ctranslate2 documents
+    its own default as nothing more than "0 to use a default value", and the
+    measurement above says that value behaves like four here, so a rule that
+    can return less than four can be SLOWER than doing nothing. Never below
+    four, never above the core count.
+
+    ⚠ One machine, 20 cores. Any rule written from it is an extrapolation, so
+    --cpu-threads overrides and the engine prints what it picked.
+    """
+    cores = int(cores or os.cpu_count() or 1)
+    return max(1, min(cores, 4), min(cores, cores // 2))
+
+
+def load_working_model(whisper_model, name: str, device: str, compute_type: str,
+                       cpu_threads: int = 0):
     """Walk the ladder and hand back the first candidate that LOADS AND RUNS.
 
     Returns (model, (device, compute_type), attempts). `model` is None when
@@ -847,6 +895,7 @@ def load_working_model(whisper_model, name: str, device: str, compute_type: str)
     model = None
     attempts: list = []
     cuda_library_missing = ""
+    threads = int(cpu_threads) if cpu_threads else cpu_thread_default()
     for dev, ct in compute_ladder(device, compute_type):
         if dev in ("cuda", "auto") and cuda_library_missing:
             # ⚠ NOT AN OPTIMISATION. MEASURED 2026-12-24, AND IT HANGS.
@@ -871,8 +920,11 @@ def load_working_model(whisper_model, name: str, device: str, compute_type: str)
             attempts.append(f"{dev}/{ct}: skipped: {cuda_library_missing}")
             continue
         try:
+            # cpu_threads is ignored on cuda, so it is passed unconditionally
+            # rather than branching on a device name that can be "auto".
             model = whisper_model(name, device=dev, compute_type=ct,
-                                  download_root=str(MODELS_DIR))
+                                  download_root=str(MODELS_DIR),
+                                  cpu_threads=threads)
         except Exception as e:
             attempts.append(f"{dev}/{ct}: load: {type(e).__name__}: {e}")
             log(f"  {dev}/{ct} refused at load — {type(e).__name__}: {e}")
@@ -926,11 +978,27 @@ def load_working_model(whisper_model, name: str, device: str, compute_type: str)
                 # 8.66 s on the Japanese model here. Chunks are queued and never
                 # dropped, so that is a backlog growing for as long as anyone
                 # speaks. "Works" was true about the code and false about the ear.
+                #
+                # ⚠ AND THE REPLACEMENT WAS IN THE WRONG UNIT, corrected
+                # 2026-12-24 after ドック's company-PC log. I reported an RTF
+                # ("4s took 8.7s", 2.16) and told the reader to watch the
+                # BACKLOG. His log showed no backlog on any line and 4.29-4.55 s
+                # on every utterance, for texts as different as あ、あ、あ and
+                # 結構遅くなった気がする. Measured on this machine, cpu/int8:
+                # 1s of audio 9.27 s, 2s 8.97, 4s 9.01, 8s 9.30, 16s 9.49 —
+                # sixteen times the audio for 2% more time. Whisper's encoder
+                # runs over a fixed 30-second window, so the cost is PER
+                # UTTERANCE and flat, and an RTF is just that constant divided
+                # by whatever length happened to arrive. Latency is the first
+                # symptom and the backlog is the second, so the line says them
+                # in that order now.
                 log("    cuBLAS 12 is MISSING on this machine, and the CPU"
-                    " fall-back below may not keep up with speech: measured"
-                    " 2026-12-24 on one machine, 4s of audio took 8.7s with the"
-                    " Japanese model and 5.6s with medium. The backlog in the"
-                    " lines below is the number to watch.")
+                    " fall-back below costs about the same for every utterance"
+                    " no matter how short: measured 2026-12-24 on one machine,"
+                    " 9.0-9.5s whether the audio was 1s or 16s. Every line"
+                    " below therefore arrives that many seconds late, and the"
+                    " backlog grows on top of that only if somebody speaks"
+                    " again before the previous utterance has finished.")
                 log("    cuBLAS does NOT ship with faster-whisper (cuDNN does);"
                     " it comes from the CUDA Toolkit, or from pip:")
                 log(f"      {sys.executable} -m pip install nvidia-cublas-cu12")
@@ -1069,14 +1137,27 @@ def run(args) -> int:
     log(f"loading {args.model} ({args.device}/{args.compute_type}) into {MODELS_DIR}")
     t0 = time.time()
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    # ⚠ RESOLVED ONCE, HERE, and handed down already decided. The first version
+    # of this computed the number twice — once for the model and once for the
+    # line that tells a person what it picked — which is one question with two
+    # answers, and the day somebody edits one the log is simply wrong about the
+    # engine. load_working_model keeps its own `or default` for direct callers
+    # (the probe, the tests); nothing in the production path uses it.
+    threads = int(getattr(args, "cpu_threads", 0)) or cpu_thread_default()
     model, chosen, attempts = load_working_model(
-        WhisperModel, args.model, args.device, args.compute_type)
+        WhisperModel, args.model, args.device, args.compute_type, threads)
     if model is None:
         detail = " | ".join(attempts) or "no candidate was tried"
         STATE.set(phase="failed", detail=detail)
         log("MODEL FAILED, every combination refused:\n  " + "\n  ".join(attempts))
         return 4
     STATE.set(device_compute="{}/{}".format(*chosen))
+    if chosen[0] == "cpu":
+        # ⚠ Said out loud because the number is a guess from one machine, and
+        # because a person watching a slow ear needs to know there is a dial.
+        log(f"    CPU transcription using {threads} of {os.cpu_count()} cores"
+            f" (--cpu-threads to change; measured 2026-12-24, half the cores"
+            f" ran 1.7x faster than faster-whisper's own default)")
     log(f"model ready and proven to run in {time.time() - t0:.1f}s"
         " (loaded, then transcribed one second of silence)")
 
@@ -1391,6 +1472,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", default="cuda", choices=["cuda", "cpu", "auto"])
     p.add_argument("--compute-type", default="float16")
     p.add_argument("--beam", type=int, default=5)
+    p.add_argument("--cpu-threads", type=int, default=0,
+                   help="cores for the CPU fall-back; 0 = half of them."
+                        " Beam size is NOT the dial here: 5/3/1 measured"
+                        " 8.94/9.10/9.01s on the same clip, because the encoder"
+                        " dominates and it runs once per utterance either way.")
     p.add_argument("--energy", type=int, default=300)
     p.add_argument("--dynamic-energy", action="store_true", default=False)
     p.add_argument("--pause", type=float, default=0.8,

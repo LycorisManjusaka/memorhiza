@@ -465,3 +465,86 @@ test('the fold reports the first, the doublings, and nothing else', () => {
   assert.match(cls[0], /if key != self\.key:/, 'a different event must not be folded into the previous one');
   assert.match(cls[0], /self\.n == 1 or self\.n >= self\.said \* 2/, 'the doubling schedule is the whole point: it carries "still happening"');
 });
+
+test('the CPU fall-back takes half the cores, never fewer than the library would', () => {
+  // ⚠ MEASURED 2026-12-24, AND faster-whisper's DEFAULT WAS LEAVING THE
+  // MACHINE IDLE. One 4-second utterance, kotoba-whisper, cpu/int8, 20 cores:
+  //   default 9.08s   4 -> 9.25s   8 -> 6.20s   10 -> 5.34s
+  //   12 5.20s   14 4.98s   16 5.14s   18 5.05s   20 -> 5.59s
+  // Flat from ten up, and twenty is WORSE than sixteen. End to end through the
+  // real loader: library default 8.71s, engine default (10) 5.26s, and cuda
+  // unchanged at 0.17s.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const fn = src.match(/def cpu_thread_default[\s\S]*?\n    return [^\n]+/);
+  assert.ok(fn, 'cpu_thread_default is gone');
+
+  // ⚠ THE FLOOR IS THE LOAD-BEARING HALF, and the first version lacked it.
+  // A plain `cores // 2` hands a 4-core machine two threads, and ctranslate2
+  // documents its own default as nothing but "0 to use a default value" —
+  // measured to behave like four here. So a rule that can return less than
+  // four is SLOWER than passing nothing at all, on exactly the small machines
+  // least able to afford it.
+  assert.match(
+    fn[0], /min\(cores, 4\)/,
+    'the floor is gone: on a 4-core machine this now asks for fewer threads than ' +
+    'ctranslate2 would have chosen by itself, which is a regression, not a fix',
+  );
+  assert.match(
+    fn[0], /min\(cores, cores \/\/ 2\)/,
+    'the half-the-cores rule is gone, or it is no longer clamped to the core count',
+  );
+
+  // ⚠ Deliberately not the maximum, for a reason this machine cannot test: the
+  // capture thread runs while this one transcribes, there is no microphone in
+  // an RDP session, so audio lost to a starved capture thread is invisible here.
+  assert.match(fn[0], /capture/,
+    'the reason for not taking the whole machine is gone — the next reader will ' +
+    'raise it to os.cpu_count() and lose audio on a machine nobody here can test');
+});
+
+test('the thread count is resolved once and the log cannot disagree with the model', () => {
+  // ⚠ A LINE THAT REPORTS A NUMBER THE ENGINE DID NOT USE IS WORSE THAN NO
+  // LINE. The first version of this computed the value twice — once for
+  // WhisperModel and once for the message naming it — which is one question
+  // with two answers, and the family this house keeps finding (the MCP panel
+  // deriving a row's kind, 2026-12-23).
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const run = src.match(/threads = int\(getattr\(args, "cpu_threads", 0\)\)[\s\S]*?model ready and proven/);
+  assert.ok(run, 'the single resolution in run() is gone');
+  assert.match(run[0], /args\.compute_type, threads\)/,
+    'the resolved value is no longer what the loader is given');
+  assert.match(run[0], /using \{threads\} of \{os\.cpu_count\(\)\} cores/,
+    'the log no longer prints the same variable that was passed to the model');
+
+  // And the loader must actually hand it to the constructor.
+  const loader = src.match(/def load_working_model[\s\S]*?\n    return None,/);
+  assert.ok(loader, 'load_working_model is gone');
+  assert.match(loader[0], /cpu_threads=threads/,
+    'the constructor stopped receiving cpu_threads: the dial is dead and the log lies');
+});
+
+test('the CPU cost is reported per utterance, not as a ratio to its length', () => {
+  // ⚠ CORRECTED 2026-12-24, FROM ドック's LOG. The first version reported an
+  // RTF ("4s took 8.7s", 2.16) and told the reader to watch the BACKLOG. His
+  // log had no backlog on any line and 4.29-4.55s on every utterance, for texts
+  // as different as あ、あ、あ and 結構遅くなった気がする — and he still said
+  // 遅い. Measured here, cpu/int8: 1s of audio 9.27s, 2s 8.97, 4s 9.01, 8s 9.30,
+  // 16s 9.49. Sixteen times the audio for 2% more time, because whisper's
+  // encoder runs over a fixed 30-second window. An RTF is that constant divided
+  // by whatever arrived, so a short utterance scores terribly and costs no more
+  // than a long one. Latency is the first symptom; the backlog is the second.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  assert.match(src, /costs about the same for every utterance/,
+    'the fall-back warning is back to a ratio: it will understate a short utterance ' +
+    'and point the reader at a backlog that stays empty');
+  assert.match(src, /9\.0-9\.5s whether the audio was 1s or 16s/,
+    'the measurement that makes the claim checkable is gone');
+  assert.match(src, /arrives that many seconds late/,
+    'latency has dropped out of the warning, which is the symptom a person feels first');
+
+  // ⚠ And beam size must stay named as NOT being the dial, or the next person
+  // to meet a slow ear will lower it and report a fix: 5/3/1 measured
+  // 8.94/9.10/9.01s on the same clip, because the encoder dominates either way.
+  assert.match(src, /Beam size is NOT the dial here/,
+    'nothing warns that lowering --beam does nothing, so it will be tried and believed');
+});
