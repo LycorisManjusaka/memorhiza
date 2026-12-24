@@ -30,7 +30,14 @@ function routeSource(): string {
  * up). A range anchored on two landmarks survives edits between them; a line
  * count does not.
  */
-function aiStudioDispatch(src: string): string {
+function aiStudioDispatch(_src: string): string {
+  // ⚠ READ FROM lib/houseTools.ts since 2026-12-24, not from route.ts. The
+  // chain this route executes moved into a shared module so that Codex could
+  // use the same one instead of becoming a sixth copy. The QUESTION this
+  // instrument asks is unchanged and still the right one — every name this
+  // route DECLARES (declaredNames, still read from route.ts) must be a name
+  // this route can RUN — only the file holding the running half changed.
+  const src = readFileSync('src/lib/houseTools.ts', 'utf8').replace(/\r\n/g, '\n');
   const start = src.indexOf("if (name === 'Write') {");
   assert.ok(start > 0, 'the AI Studio dispatcher should still start at Write');
   const end = src.indexOf("if (name === 'change_model') {", start);
@@ -38,10 +45,19 @@ function aiStudioDispatch(src: string): string {
   return src.slice(start, end);
 }
 
-/** The literal `fnDecls.push({ name: 'X' ...})` names, which is this route's own list. */
-function declaredNames(src: string): string[] {
+/** The literal `out.push({ name: 'X' ...})` names in the shared declaration list.
+ *
+ * ⚠ READ FROM lib/houseToolDeclarations.ts since 2026-12-24. It was
+ * `fnDecls.push(...)` inline in route.ts until the list moved out so the Codex
+ * route could offer the same set. The scope is the same as it always was — the
+ * INLINE literals, not the names the shared builders contribute — and so is
+ * the question it feeds: a name declared here must be runnable in
+ * lib/houseTools.ts.
+ */
+function declaredNames(_src: string): string[] {
+  const src = readFileSync('src/lib/houseToolDeclarations.ts', 'utf8').replace(/\r\n/g, '\n');
   const names: string[] = [];
-  const re = /fnDecls\.push\(\s*(?:\{|\()?\s*\{?\s*\n?\s*name: '([a-zA-Z_][a-zA-Z0-9_]*)'/g;
+  const re = /out\.push\(\s*(?:\{|\()?\s*\{?\s*\n?\s*name: '([a-zA-Z_][a-zA-Z0-9_]*)'/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(src))) names.push(m[1]);
   return names;
@@ -90,5 +106,12 @@ test('INSTRUMENT: every name this route declares, this route can run', () => {
     [],
     `declared on the AI Studio route but not runnable there: ${missing.join(', ')}`,
   );
-  assert.ok(src.includes("if (name === 'change_model') {"), 'change_model still has a handler');
+  // ⚠ The handler lives in the shared chain since 2026-12-24, and the chain
+  // only RELAYS it: what an accepted switch does to a turn in flight differs
+  // per route, so the decision stayed at each call site. Both halves are
+  // checked — a chain that forgot the name, and a route that forgot to answer
+  // it, fail differently and both are silent.
+  const shared = readFileSync('src/lib/houseTools.ts', 'utf8');
+  assert.ok(shared.includes("if (name === 'change_model') {"), 'change_model still has a handler in the shared chain');
+  assert.ok(src.includes('changeModel:'), 'the AI Studio route still supplies what change_model does here');
 });

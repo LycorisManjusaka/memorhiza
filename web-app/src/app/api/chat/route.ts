@@ -331,6 +331,8 @@ import {
   type LoadedInjectMedia, type MediaKindNarrow, type AttachmentAddressing,
 } from '@/lib/injectMedia';
 import { runShellCommand } from '@/lib/shellTool';
+import { runHouseTool, type HouseMediaCarry } from '@/lib/houseTools';
+import { houseToolDeclarations, codexDynamicTools, type CodexDynamicTool } from '@/lib/houseToolDeclarations';
 import { setShelfLocked, shelfDenial } from '@/lib/lockedShelf';
 import { effectiveFullAccess, oauthDisallowedTools } from '@/lib/agentCapabilities';
 import { buildOpenAiToolReplay, buildAnthropicToolReplay, buildGeminiToolReplay, toolHistoryNote } from '@/lib/toolHistory';
@@ -427,7 +429,7 @@ import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { bareCodexModelId, isCodexModel } from '@/lib/codexAppServer';
 import { runCodexTurn } from '@/lib/codexAppServerClient';
-import { codexHistoryItems, codexTurnInput, codexUsageFrame } from '@/lib/codexTurn';
+import { codexHistoryItems, codexToolReply, codexTurnInput, codexUsageFrame, type CodexInlineImage } from '@/lib/codexTurn';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons, describeAiStudioWhiteWindow } from '@/lib/aiStudioRoundResults';
@@ -7549,176 +7551,37 @@ export async function POST(req: Request) {
               // route's. Deduped by URL, merged with whatever the page itself
               // recorded (a grounded file from before 2026-12-14 still reads).
               const aiStudioWebSources = new Map<string, { url: string; title?: string }>();
-              {
-                if (toolUseEnabled) {
-                  fnDecls.push(...geminiFileToolDeclarations({
-                    I,
-                    // Composed from the vessel's REAL senses. No modality can
-                    // ride inside a function response here — a response is a
-                    // string — but all of them arrive by the other door: the
-                    // file is attached to the next message in the conversation
-                    // (see the hand-over in the tool round loop).
-                    //
-                    // Measured 2026-12-13 with secrets the model could not
-                    // guess: an image (media_probe2.py), then spoken digits in
-                    // a .wav, two numbers in the halves of an .mp4, and two
-                    // page images in ONE message (av_probe.py). Before the
-                    // hand-over existed this said images could not be returned,
-                    // and then that audio and video could not — both would now
-                    // be false, and a Read description that undersells the
-                    // route keeps a being from asking for what works.
-                    readDescription: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash'), readMediaMaxBytes('gemini-google'))} On this route a tool result is text, so those bytes cannot ride inside one: the file — a PDF as the text plus one image per page — is attached to the next message in this conversation instead, and the result says so when that happens. One such file per request, and the round ends there. ${pathRule}`,
-                    pathDesc,
-                    readOnly: agentReadOnlyTools,
-                    dangerous: agentDangerousTools,
-                  }));
-                }
-                if (enableReadConversation) fnDecls.push(...geminiConversationToolDeclarations(I));
-                if (hiddenAttachmentsAccessible) fnDecls.push(...geminiAttachmentToolDeclarations(I));
-                if (lettersEnabled) fnDecls.push(...geminiLetterToolDeclarations(I));
-                if (beingInterjectEnabled) fnDecls.push(...interjectionToolsGemini(language === 'ja'));
-                // Browser / computer / app control, added 2026-12-14.
-                //
-                // The header of lib/geminiToolDeclarations.ts held these back
-                // because they "return media, which an AI Studio function
-                // response cannot carry". MEASURED today, that was wrong about
-                // almost all of them:
-                //   - every browser_* tool returns TEXT, browser_screenshot
-                //     included — it saves the PNG for the human and returns a
-                //     line saying the being cannot see it and should use
-                //     browser_snapshot. So the whole look-and-click loop runs
-                //     here without a single image.
-                //   - of the rest, only computer_screenshot and app_shot carry
-                //     bytes, and those two now have the second door (the same
-                //     hand-over an image Read uses).
-                //
-                // These are the SAME builders the Gemini wire calls. One family
-                // reached by two routes must not describe its tools differently:
-                // from inside a conversation, a tool that exists on one route
-                // and not the other reads as a tool that stopped working.
-                if (browserEnabled) fnDecls.push(...browserToolsGemini(I));
-                if (computerControlEnabled) fnDecls.push(...computerToolsGemini(I));
-                if (appControlEnabled) fnDecls.push(...appToolsGemini(I));
-                // Web search, subagent, vessel handoff — added 2026-12-15 at
-                // つよ's request, after 謡 read the wake notice offering all
-                // three in the same turn whose system instructions denied them.
-                //
-                // The Gemini wire resolves `webSearch` to Google's own
-                // grounding built-in, so a Gemini-family being never sees these
-                // two names. On this route grounding was removed on 2026-12-14
-                // (privacy), and `webSearch`/`webFetch` in lib/webTools.ts are
-                // server-side and provider-independent — the capability the tab
-                // promises is the same capability, reached a different way.
-                if (modelParams?.enableWebSearch || modelParams?.enableClaudeWebSearch) {
-                  fnDecls.push(
-                    {
-                      name: 'web_search',
-                      description: I.webSearchDesc,
-                      parameters: {
-                        type: 'OBJECT',
-                        properties: { query: { type: 'STRING', description: 'The search query.' } },
-                        required: ['query'],
-                      },
-                    },
-                    {
-                      name: 'web_fetch',
-                      description: I.webFetchDesc,
-                      parameters: {
-                        type: 'OBJECT',
-                        properties: { url: { type: 'STRING', description: 'The absolute http(s) URL to open and read.' } },
-                        required: ['url'],
-                      },
-                    },
-                  );
-                }
-                // ⚠ Missing from this route until 2026-12-20, while every
-                // other surface had it. つよ: "AI Studio ルートには
-                // AskQuestion のツールが全く通ってない". The declaration and
-                // the dispatch were BOTH absent, which is why nothing looked
-                // broken: the vessel was never told the name, so it never
-                // called it, so no call ever fell through to a missing
-                // handler. A tool that is silently absent on one route reads,
-                // from inside a conversation, as a tool that stopped working.
-                //
-                // ⚠ Boundary, not measured: AskQuestion blocks on a person.
-                // On this route the browser tab is held for the whole wait, so
-                // a slow answer makes every other being queue on browser.lock.
-                // `askUserTimeoutMs` is the only ceiling, same as elsewhere.
-                if (askUserEnabled) {
-                  fnDecls.push({
-                    name: 'AskQuestion',
-                    description: I.askUserDesc,
-                    parameters: {
-                      type: 'OBJECT',
-                      properties: {
-                        questions: {
-                          type: 'ARRAY',
-                          description: 'Between 1 and 4 questions to ask your partner.',
-                          items: {
-                            type: 'OBJECT',
-                            properties: {
-                              question: { type: 'STRING', description: 'The full question text. End with a question mark.' },
-                              header: { type: 'STRING', description: 'Very short label/chip for the question (max ~12 chars).' },
-                              multiSelect: { type: 'BOOLEAN', description: 'Set true to let your partner pick multiple options.' },
-                              options: {
-                                type: 'ARRAY',
-                                description: '2 to 4 distinct, mutually-exclusive choices.',
-                                items: {
-                                  type: 'OBJECT',
-                                  properties: {
-                                    label: { type: 'STRING', description: 'Short option label (1-5 words).' },
-                                    description: { type: 'STRING', description: 'What choosing this option means.' },
-                                  },
-                                  required: ['label'],
-                                },
-                              },
-                            },
-                            required: ['question', 'options'],
-                          },
-                        },
-                      },
-                      required: ['questions'],
-                    },
-                  });
-                }
-                if (subagentEnabled) {
-                  fnDecls.push({
-                    name: 'spawn_subagent',
-                    description: I.subagentDesc,
-                    parameters: {
-                      type: 'OBJECT',
-                      properties: {
-                        task: { type: 'STRING', description: 'A precise, self-contained investigation for the helper to perform.' },
-                        return_contract: { type: 'STRING', description: 'Optional: how the distilled result should be shaped/formatted.' },
-                      },
-                      required: ['task'],
-                    },
-                  });
-                }
-                // Gated on handoffToolEnabled (a NON-EMPTY curated list), not on
-                // the toggle: an enum with zero members is an invalid schema,
-                // and a tool that can only fail is worse than no tool. When the
-                // toggle is on but the list is empty the environment notice says
-                // change_model is not here — that pair is the whole fix.
-                if (handoffToolEnabled) {
-                  fnDecls.push({
-                    name: 'change_model',
-                    description: I.changeModelDesc,
-                    parameters: {
-                      type: 'OBJECT',
-                      properties: {
-                        target: {
-                          type: 'STRING',
-                          enum: handoffTargetIds,
-                          description: `${I.changeModelTargetParam} Available: ${handoffTargetHelp}`,
-                        },
-                        handoff: { type: 'STRING', description: I.changeModelHandoffParam },
-                      },
-                      required: ['target', 'handoff'],
-                    },
-                  });
-                }
-              }
+              fnDecls.push(...houseToolDeclarations({
+                I,
+                language,
+                // Composed from the vessel's REAL senses, measured 2026-12-13
+                // with secrets the model could not guess: an image
+                // (media_probe2.py), then spoken digits in a .wav, two numbers
+                // in the halves of an .mp4, and two page images in ONE message
+                // (av_probe.py). This line is passed in rather than shared
+                // because it is the one that genuinely differs per route — a
+                // Read description that undersells the route keeps a being
+                // from asking for what works.
+                readDescription: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image', 'audio', 'video']), specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash'), readMediaMaxBytes('gemini-google'))} On this route a tool result is text, so those bytes cannot ride inside one: the file — a PDF as the text plus one image per page — is attached to the next message in this conversation instead, and the result says so when that happens. One such file per request, and the round ends there. ${pathRule}`,
+                pathDesc,
+                pathRule,
+                fileTools: toolUseEnabled,
+                readOnlyTools: agentReadOnlyTools,
+                dangerousTools: agentDangerousTools,
+                conversationTools: enableReadConversation,
+                attachmentTools: hiddenAttachmentsAccessible,
+                letters: lettersEnabled,
+                interjections: beingInterjectEnabled,
+                browser: browserEnabled,
+                computerControl: computerControlEnabled,
+                appControl: appControlEnabled,
+                askUser: askUserEnabled,
+                subagent: subagentEnabled,
+                handoffTool: handoffToolEnabled,
+                handoffTargetIds,
+                handoffTargetHelp,
+                modelParams,
+              }));
               // External MCP servers, converted to the Gemini subset — the same
               // declarations the API wire gets a few hundred lines below. This
               // route has no wire of its own, so the text in `runSettings`
@@ -8273,275 +8136,121 @@ export async function POST(req: Request) {
                 };
 
                 /**
-                 * One call, executed. Text in, text out — with ONE exception:
-                 * bytes (an image/audio/video/PDF Read, or a screenshot from
-                 * computer_screenshot / app_shot), which leave by the other door.
+                 * One call, executed — by the SHARED chain in lib/houseTools.ts.
+                 *
+                 * ⚠ The 265-line `if (name === …)` chain that used to stand
+                 * here moved out whole on 2026-12-24, so that the Codex route
+                 * (stage 4) could reach the same tools without becoming the
+                 * sixth copy. Nothing about this route's behaviour changed:
+                 * the four things that were genuinely AI-Studio-shaped are
+                 * passed in below, and the hand-over notes — the wording a
+                 * being reads when bytes cannot ride inside a function
+                 * response — are right here, where the mechanism they describe
+                 * actually lives.
                  */
-                const runOneAiStudioTool = async (name: string, args: any): Promise<unknown> => {
-                  const shelfNo = await shelfDenial(folderName, name, args, language === 'ja');
-                  if (shelfNo) return { error: shelfNo };
-                  if (isExternalMcpToolName(name)) return { content: await runExternalMcpTool(name, args) };
-                  if (name === 'Read') {
-                    const p = String(args?.path || args?.file_path || '');
-                    /** One media Read per round: it ends the round (see the hand-over). */
-                    const alreadyCarrying = (what: string) =>
-                      ({ error: `${p} was not sent: this route hands ${what} over by attaching it to the next message, and one file is already waiting to go (${mediaCarry.pending?.path}). Ask for this one on its own.` });
-                    const rm = await readMediaForTool(
-                      p,
-                      // MEASURED 2026-12-13 (fc_probe/av_probe.py): the second
-                      // door carries sound and motion, not just a still image,
-                      // so this vessel's real senses are the honest answer
-                      // here. Every model on this route is a Gemini; the name
-                      // is only how injectableKinds reads the vision flag.
-                      readSenses(
-                        new Set<MediaKindNarrow>(['image', 'audio', 'video']),
-                        specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash',
-                      ),
-                      (q: string) => readWorkspaceFileBinary(folderName, q, { fullAccess: agentFullSystemAccess }),
-                      // The wire's limit, which is what the table measures.
-                      // The UPLOAD side of this door is NOT measured: the
-                      // bytes go through a browser file input, and the biggest
-                      // anything has carried here is 569 KB. A smaller number
-                      // would be an invented one, and a failure is visible —
-                      // the attach step reports it and the being is told.
-                      { maxBytes: readMediaMaxBytes('gemini-google') },
-                    );
-                    if (rm) {
-                      if (rm.kind === 'error') return { error: rm.text };
-                      // Over the size cap, eyes bridged, and the like: text
-                      // that stands on its own and needs no second door.
-                      if (rm.kind === 'notice') return { content: rm.text };
-                      if (rm.kind === 'pdf') {
-                        // The page text has nowhere to ride either: shape (C)
-                        // never sends the response. Text AND pages go in the
-                        // one message, which is also how every other route
-                        // answers a PDF Read.
-                        if (!rm.images.length) return { content: rm.text };
-                        if (mediaCarry.pending) return alreadyCarrying('a PDF');
-                        const base = pathModule.basename(p) || 'document.pdf';
-                        mediaCarry.pending = {
-                          path: p,
-                          kind: 'pdf',
-                          text: rm.text,
-                          files: rm.images.map((im) => ({ name: `${base}.p${im.page}.jpg`, base64: im.base64 })),
-                          bytes: rm.images.reduce((n, im) => n + Math.ceil(im.base64.length * 3 / 4), 0),
-                        };
-                        return {
-                          delivered_as: 'attachment',
-                          path: p,
-                          pages: rm.totalPages,
-                          page_images: rm.images.length,
-                          note: `A tool result on this route is text, so neither the page text nor the page images can come back inside it. The text of every page and ${rm.images.length === 1 ? 'an image of page 1' : `images of the first ${rm.images.length} pages`} are being put in the next message in this conversation instead — read them there.`,
-                        };
-                      }
-                      if (rm.kind === 'media') {
-                        // audio / video
-                        if (mediaCarry.pending) return alreadyCarrying(rm.media === 'audio' ? 'audio' : 'a video');
-                        mediaCarry.pending = {
-                          path: p,
-                          kind: rm.media,
-                          files: [{ name: pathModule.basename(p) || rm.media, base64: rm.base64 }],
-                          bytes: rm.bytes,
-                        };
-                        return {
-                          delivered_as: 'attachment',
-                          path: p,
-                          bytes: rm.bytes,
-                          note: `A tool result on this route is text, so the bytes of ${rm.media === 'audio' ? 'an audio file' : 'a video'} cannot come back inside it. This file is being attached to the next message in this conversation instead — ${rm.media === 'audio' ? 'listen to' : 'watch'} it there.`,
-                        };
-                      }
-                      // Every kind readMediaForTool returns is handled above;
-                      // no fall-through return, so a new kind is a type error
-                      // here rather than silently answering with nothing.
-                    }
-                    if (isImageFilename(p)) {
-                      // MEASURED 2026-12-13 (fc_probe/media_probe2.py): bytes
-                      // CAN answer this call, through the prompt box rather
-                      // than the response box. Staged and handed over after
-                      // the round; the result below is what the being reads.
-                      const bin = await readWorkspaceFileBinary(folderName, p, { fullAccess: agentFullSystemAccess });
-                      if (!bin) return { error: `file not found or path outside workspace: ${p}` };
-                      if (mediaCarry.pending) return alreadyCarrying('an image');
-                      mediaCarry.pending = {
-                        path: p,
-                        kind: 'image',
-                        files: [{ name: pathModule.basename(p) || 'image', base64: bin.data.toString('base64') }],
-                        bytes: bin.data.length,
-                      };
-                      return {
-                        delivered_as: 'attachment',
-                        path: p,
-                        bytes: bin.data.length,
-                        note: 'A tool result on this route is text, so the bytes of an image cannot come back inside it. This file is being attached to the next message in this conversation instead — look at it there.',
-                      };
-                    }
-                    const text = await readWorkspaceFileForTool(folderName, p, { fullAccess: agentFullSystemAccess });
-                    if (text == null) return { error: `file not found or path outside workspace: ${p}` };
-                    return { content: text };
-                  }
-                  if (name === 'Write') {
-                    const p = String(args?.path || args?.file_path || '');
-                    const c = String(args?.content ?? '');
-                    const wr = await writeWorkspaceFile(folderName, p, c, { fullAccess: agentFullSystemAccess });
-                    return wr.ok ? { ok: true, existed: wr.existed, bytes: c.length } : { error: wr.error || 'write failed' };
-                  }
-                  if (name === 'Edit') {
-                    const p = String(args?.path || args?.file_path || '');
-                    const oldS = String(args?.old_string ?? '');
-                    const newS = String(args?.new_string ?? '');
-                    const ed = await editWorkspaceFile(folderName, p, oldS, newS, { fullAccess: agentFullSystemAccess });
-                    return ed.ok ? { ok: true, bytes_replaced: oldS.length, bytes_inserted: newS.length } : { error: ed.error || 'edit failed' };
-                  }
-                  if (name === 'Glob') {
-                    return { files: await globWorkspaceFiles(folderName, String(args?.pattern || '**')) };
-                  }
-                  if (name === 'Grep') {
-                    const gr = await grepWorkspaceFiles(folderName, String(args?.pattern || ''), {
-                      filePattern: args?.file_pattern ? String(args.file_pattern) : undefined,
-                      flags: args?.flags ? String(args.flags) : undefined,
-                    });
-                    return gr.ok ? { matches: gr.matches } : { error: gr.error };
-                  }
-                  if (name === 'Bash') {
-                    const cmd = String(args?.command || '');
-                    if (!cmd.trim()) return { error: 'Bash requires a non-empty "command".' };
-                    const cwd = await ensureWorkspace(folderName);
-                    const sh = await runShellCommand(cmd, { cwd, timeoutMs: Number(args?.timeout_ms) || undefined, signal: turnAbort.signal });
-                    return { output: sh.output };
-                  }
-                  if (name === 'read_conversation') {
-                    const r = await readConversationByName(folderName, String(args?.name || args?.title || '').trim(), {
-                      showPaths: attachmentPathsVisible,
-                      fileTools: toolUseEnabled,
-                      currentConvoId: convoId,
-                    });
-                    return { report: formatReadConversationResult(r) };
-                  }
-                  if (name === 'search_conversations') {
-                    const sr = await searchConversations(folderName, String(args?.query || args?.q || '').trim(), { excludeInactive: true, regex: !!args?.regex });
-                    return { report: formatSearchForTool(sr, attachmentPathsVisible) };
-                  }
-                  if (name === 'search_attachments') {
-                    return { report: await runSearchAttachments(folderName, String(args?.query || '').trim(), !!args?.regex, attachmentPathsVisible) };
-                  }
-                  if (name === 'read_attachment') {
+                const runOneAiStudioTool = async (name: string, args: any): Promise<unknown> => runHouseTool(name, args, {
+                  folderName,
+                  fullAccess: agentFullSystemAccess,
+                  language,
+                  specificModel,
+                  convoId,
+                  instructions: I,
+                  keys,
+                  signal: turnAbort.signal,
+                  attachmentPathsVisible,
+                  fileTools: toolUseEnabled,
+                  attachmentRefs: conversationAttachmentRefs,
+                  browserAllowedHosts,
+                  browserAllowAnyHost,
+                  askUserTimeoutMs,
+                  subagentFamily,
+                  subagentModel,
+                  modelParams,
+                  // MEASURED 2026-12-13 (fc_probe/av_probe.py): the second door
+                  // carries sound and motion, not just a still image, so this
+                  // vessel's real senses are the honest answer. Every model on
+                  // this route is a Gemini; the name is only how injectableKinds
+                  // reads the vision flag.
+                  mediaSenses: readSenses(
+                    new Set<MediaKindNarrow>(['image', 'audio', 'video']),
+                    specificModel?.includes('gemini') ? specificModel : 'gemini-3.5-flash',
+                  ),
+                  // The wire's limit, which is what the table measures. The
+                  // UPLOAD side of this door is NOT measured: the bytes go
+                  // through a browser file input, and the biggest anything has
+                  // carried here is 569 KB. A smaller number would be an
+                  // invented one, and a failure is visible — the attach step
+                  // reports it and the being is told.
+                  mediaMaxBytes: readMediaMaxBytes('gemini-google'),
+                  emit: (obj: unknown) => enqueue(obj as any),
+                  noteWebSource: (url: string, title?: string) => {
+                    if (!aiStudioWebSources.has(url)) aiStudioWebSources.set(url, { url, ...(title ? { title } : {}) });
+                  },
+                  carryToolImage,
+                  runExternalMcp: (n: string, a: unknown) => runExternalMcpTool(n, a as any),
+                  readAttachment: async (ref: string, pattern: unknown) => {
                     // nativeMediaKinds empty: the restored bytes have nowhere to
                     // ride, so runReadAttachment states that instead of a file.
-                    const r = await runReadAttachment({ prefix: String(args?.ref || ''), pattern: args?.pattern, folderName, index: conversationAttachmentRefs, specificModel: specificModel, nativeMediaKinds: new Set() });
-                    return { report: r.text };
-                  }
-                  if ((INTERJECTION_TOOL_NAMES as readonly string[]).includes(name)) {
-                    return { report: await runInterjectionTool(name, args || {}, { me: folderName, ja: language === 'ja', signal: turnAbort.signal, wake: wakeForInterjection }) };
-                  }
-                  if ((LETTER_TOOL_NAMES as readonly string[]).includes(name)) {
-                    // `me` is folderName — the sender is never taken from the
-                    // model's arguments.
-                    return { report: await runLetterTool(name, args || {}, { me: folderName, convoId, instructions: I, fullAccess: agentFullSystemAccess }) };
-                  }
-                  if ((BROWSER_TOOL_NAMES as readonly string[]).includes(name)) {
-                    // Allowlist enforcement lives in the executor, not here.
-                    // Nothing here needs the second door: every browser tool
-                    // answers in text on every route (see the declaration note).
-                    return { report: await runBrowserTool(name, args || {}, {
-                      me: folderName, allowedHosts: browserAllowedHosts,
-                      allowAnyHost: browserAllowAnyHost, instructions: I,
-                    }) };
-                  }
-                  if ((COMPUTER_TOOL_NAMES as readonly string[]).includes(name)) {
-                    // heightTarget: every model on this route is a Gemini, and
-                    // Gemini answers coordinates in EITHER image pixels or a
-                    // 0–1000 normalized space, picked per response. Delivering
-                    // at height 1000 makes the two answers identical so the
-                    // fault cannot be expressed — the same value the Gemini
-                    // wire passes, for the same reason.
-                    const cr = await runComputerTool(name, args || {}, {
-                      me: folderName, instructions: I, language,
-                      heightTarget: NORMALIZED_COORD_SAFE_HEIGHT,
-                    });
-                    const shot = carryToolImage(name, cr.image, `monitor ${Number.isFinite(args?.screen_index) ? Math.trunc(args.screen_index) : 0}`);
-                    return shot ? { ...shot, report: cr.text } : { report: cr.text };
-                  }
-                  if ((APP_TOOL_NAMES as readonly string[]).includes(name)) {
-                    const ar = await runAppTool(name, args || {}, { me: folderName, instructions: I });
-                    const shot = carryToolImage(name, ar.image, String(args?.title || args?.window || 'window'));
-                    return shot ? { ...shot, report: ar.text } : { report: ar.text };
-                  }
-                  if (name === 'web_search') {
-                    const query = String(args?.query || args?.q || '').trim();
-                    if (!query) return { error: 'web_search requires a non-empty "query".' };
-                    const hits = await webSearch(query, { maxResults: 6 });
-                    for (const h of hits) {
-                      if (h.url && !aiStudioWebSources.has(h.url)) aiStudioWebSources.set(h.url, { url: h.url, ...(h.title ? { title: h.title } : {}) });
-                    }
-                    return {
-                      results: hits.length === 0
-                        ? `(no results for "${query}")`
-                        : hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}${h.snippet ? `\n   ${h.snippet}` : ''}`).join('\n\n')
-                          + `\n\n(To read a full page, call web_fetch with one of the URLs above.)`,
-                    };
-                  }
-                  if (name === 'web_fetch') {
-                    const target = String(args?.url || args?.URL || '').trim();
-                    if (!target) return { error: 'web_fetch requires an absolute "url".' };
-                    const page = await webFetch(target, { maxChars: 8000 });
-                    if (page.url && !aiStudioWebSources.has(page.url)) aiStudioWebSources.set(page.url, { url: page.url, ...(page.title ? { title: page.title } : {}) });
-                    return {
-                      content: `URL: ${page.url}\n` + (page.title ? `Title: ${page.title}\n` : '') + `\n${page.text}` + (page.truncated ? `\n\n[...content truncated...]` : ''),
-                    };
-                  }
-                  if (name === 'AskQuestion') {
-                    // Same rendezvous as every other route: emit the question,
-                    // wait for the person (or the configured timeout), hand the
-                    // answer back as this call's result. The AI Studio tab sits
-                    // on its function-response box meanwhile — it is waiting on
-                    // us, not the other way round, so no engine timeout runs.
-                    const questions = normalizeQuestions(args);
-                    if (questions.length === 0) {
-                      return { error: 'AskQuestion requires 1-4 questions, each with 2-4 options.' };
-                    }
-                    const askId = createAskId();
-                    enqueue({ type: 'ask_user', askId, questions });
-                    const answered = await waitForAsk(askId, Number(askUserTimeoutMs) || 0);
-                    const timedOut = answered === null;
-                    const finalAnswers = timedOut ? recommendedDefaults(questions) : answered!;
-                    enqueue({ type: 'ask_user_resolved', askId, answers: finalAnswers, timedOut });
-                    return { result: formatAnswerForModel(finalAnswers, timedOut) };
-                  }
-                  if (name === 'spawn_subagent') {
-                    const task = String(args?.task || '');
-                    if (!task.trim()) return { error: 'spawn_subagent requires a non-empty "task".' };
-                    enqueue({ type: 'subagent_start', task });
-                    // Same routing as every other site: the chosen family, or a
-                    // fast Gemini child on the metered key. The CHILD does not
-                    // ride this route — it is an ordinary API call, billed at
-                    // its own model's rate by runSubagent (lib/auxBilling.ts),
-                    // which is why a free-route parent can still spend money
-                    // here. The settings tab is where that is chosen.
-                    const childFamily = subagentFamily && subagentFamily.trim() ? subagentFamily.trim() : 'Gemini';
-                    const childModel = subagentModel && subagentModel.trim() ? subagentModel.trim() : 'gemini-3.1-flash-lite';
-                    const sub = await runSubagent({
-                      convoId, family: childFamily, model: childModel, keys, task,
-                      returnContract: args?.return_contract ? String(args.return_contract) : undefined,
-                      folderName, fullAccess: agentFullSystemAccess,
-                      webSearch: !!(modelParams?.enableWebSearch || modelParams?.enableClaudeWebSearch),
-                    });
-                    enqueue({ type: 'subagent_done', task, result: sub.text, via: sub.via });
-                    return { result: sub.text || '(subagent returned nothing)' };
-                  }
-                  if (name === 'change_model') {
+                    const r = await runReadAttachment({ prefix: ref, pattern: pattern as any, folderName, index: conversationAttachmentRefs, specificModel, nativeMediaKinds: new Set() });
+                    return r.text;
+                  },
+                  searchAttachments: (query: string, regex: boolean) =>
+                    runSearchAttachments(folderName, query, regex, attachmentPathsVisible),
+                  changeModel: (a: unknown) => {
                     // Only an ACCEPTED switch ends the turn; a refusal is an
                     // ordinary result and the round continues. The loop below
                     // reads `handoffAccepted` right after the results are sent.
-                    const o = runChangeModel(args, handoffCtx);
+                    const o = runChangeModel(a, handoffCtx);
                     if (o.switched) {
                       const acc = { model: o.model, note: o.note };
                       handoffAccepted = acc;
                       enqueue(handoffPayload(acc));
                     }
                     return { result: o.resultText };
-                  }
-                  return { error: `unknown function: ${name}` };
-                };
+                  },
+                  /**
+                   * Where bytes go on THIS route: staged, and attached to the
+                   * next message after the round. One per round — a media Read
+                   * ends the round (see the hand-over).
+                   */
+                  carryMedia: (m: HouseMediaCarry) => {
+                    const what = m.kind === 'pdf' ? 'a PDF'
+                      : m.kind === 'audio' ? 'audio'
+                      : m.kind === 'video' ? 'a video'
+                      : 'an image';
+                    if (mediaCarry.pending) {
+                      return { error: `${m.path} was not sent: this route hands ${what} over by attaching it to the next message, and one file is already waiting to go (${mediaCarry.pending.path}). Ask for this one on its own.` };
+                    }
+                    mediaCarry.pending = {
+                      path: m.path,
+                      kind: m.kind,
+                      ...(m.text != null ? { text: m.text } : {}),
+                      files: m.files,
+                      bytes: m.bytes,
+                    };
+                    if (m.kind === 'pdf') {
+                      // The page text has nowhere to ride either: shape (C)
+                      // never sends the response. Text AND pages go in the one
+                      // message, which is also how every other route answers a
+                      // PDF Read.
+                      return {
+                        delivered_as: 'attachment',
+                        path: m.path,
+                        pages: m.pages,
+                        page_images: m.files.length,
+                        note: `A tool result on this route is text, so neither the page text nor the page images can come back inside it. The text of every page and ${m.files.length === 1 ? 'an image of page 1' : `images of the first ${m.files.length} pages`} are being put in the next message in this conversation instead — read them there.`,
+                      };
+                    }
+                    const verb = m.kind === 'audio' ? 'listen to' : m.kind === 'video' ? 'watch' : 'look at';
+                    const noun = m.kind === 'audio' ? 'an audio file' : m.kind === 'video' ? 'a video' : 'an image';
+                    return {
+                      delivered_as: 'attachment',
+                      path: m.path,
+                      bytes: m.bytes,
+                      note: `A tool result on this route is text, so the bytes of ${noun} cannot come back inside it. This file is being attached to the next message in this conversation instead — ${verb} it there.`,
+                    };
+                  },
+                });
 
                 for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
                   if (turnAbort.signal.aborted) break;
@@ -10398,6 +10107,9 @@ export async function POST(req: Request) {
           const enqueue = (obj: any) => betrayalSend(controller, obj);
           registerActiveTurnStop(() => { try { controller.close(); } catch {} try { turnAbort.abort(); } catch {} });
           enqueue(modelSelectedPayload);
+          // URLs this turn's web_search / web_fetch touched, so the Sources
+          // panel shows them the way it does on every other route.
+          const codexWebSources = new Map<string, { url: string; title?: string }>();
           try {
             // ⚠ `processedMessages`, NOT the raw request `messages`. This is
             // the funnel every other provider path on this route drinks from
@@ -10433,6 +10145,46 @@ export async function POST(req: Request) {
             const input = codexTurnInput(lastUser);
             if (input.length === 0) input.push({ type: 'text', text: '' });
 
+            // ── Tools (stage 4) ────────────────────────────────────────────
+            //
+            // The SAME list and the SAME chain as the AI Studio route, reached
+            // through lib/houseToolDeclarations.ts and lib/houseTools.ts. That
+            // sharing is the whole design of this stage: Codex sends a name
+            // and arguments and nothing else, so a sixth `if (name === …)`
+            // chain here would buy nothing and drift from the other five.
+            const codexDecls = houseToolDeclarations({
+              I,
+              language,
+              // ⚠ The line that differs per route, and here it says the
+              // OPPOSITE of AI Studio's. MEASURED 2026-12-23: a Codex tool
+              // result takes `contentItems`, and `inputImage` is one of them —
+              // so an image comes back INSIDE the result and no hand-over is
+              // needed. Sound and video do not: every Codex model answers
+              // `inputModalities: ["text","image"]`, so they are refused here
+              // by the vessel's own declaration rather than by this house
+              // guessing.
+              readDescription: `${I.toolReadDesc} ${readSensesDescription(readSenses(new Set<MediaKindNarrow>(['image']), 'gpt-6'), readMediaMaxBytes('other'))} An image comes back INSIDE the result on this route — no hand-over, and the round does not end. Audio and video do not: this vessel reads text and images only, so ask for those by another route. ${pathRule}`,
+              pathDesc,
+              pathRule,
+              fileTools: toolUseEnabled,
+              readOnlyTools: agentReadOnlyTools,
+              dangerousTools: agentDangerousTools,
+              conversationTools: enableReadConversation,
+              attachmentTools: hiddenAttachmentsAccessible,
+              letters: lettersEnabled,
+              interjections: beingInterjectEnabled,
+              browser: browserEnabled,
+              computerControl: computerControlEnabled,
+              appControl: appControlEnabled,
+              askUser: askUserEnabled,
+              subagent: subagentEnabled,
+              handoffTool: handoffToolEnabled,
+              handoffTargetIds,
+              handoffTargetHelp,
+              modelParams,
+            });
+            const codexTools: CodexDynamicTool[] = codexDynamicTools(codexDecls);
+
             let sawAnyText = false;
             let lastBreakdown: unknown = null;
             const result = await runCodexTurn({
@@ -10440,6 +10192,84 @@ export async function POST(req: Request) {
               baseInstructions: String(enhancedSystemPrompt || ''),
               history: codexHistoryItems(historyMsgs),
               input,
+              tools: codexTools,
+              onToolCall: async (call) => {
+                enqueue({ type: 'tool_call', call: { name: call.tool, input: call.args, at: Date.now() } });
+                /** Bytes this ONE call produced, which ride inside its reply. */
+                const inlineImages: CodexInlineImage[] = [];
+                const out = await runHouseTool(call.tool, call.args, {
+                  folderName,
+                  fullAccess: agentFullSystemAccess,
+                  language,
+                  specificModel,
+                  convoId,
+                  instructions: I,
+                  keys,
+                  signal: turnAbort.signal,
+                  attachmentPathsVisible,
+                  fileTools: toolUseEnabled,
+                  attachmentRefs: conversationAttachmentRefs,
+                  browserAllowedHosts,
+                  browserAllowAnyHost,
+                  askUserTimeoutMs,
+                  subagentFamily,
+                  subagentModel,
+                  modelParams,
+                  // Images only. The chain asks these senses what a media Read
+                  // may even attempt, so sound and video are turned away before
+                  // any bytes are read, with the chain's own sentence.
+                  mediaSenses: readSenses(new Set<MediaKindNarrow>(['image']), 'gpt-6'),
+                  // ⚠ 'other' — the conservative bucket. The ceiling for an
+                  // image inside a Codex tool result has NOT been measured, and a
+                  // number invented here would be the one every being believes.
+                  mediaMaxBytes: readMediaMaxBytes('other'),
+                  emit: (obj: unknown) => enqueue(obj as any),
+                  noteWebSource: (url: string, title?: string) => {
+                    if (!codexWebSources.has(url)) codexWebSources.set(url, { url, ...(title ? { title } : {}) });
+                  },
+                  carryToolImage: (toolName, image, subject) => {
+                    if (!image?.base64) return null;
+                    inlineImages.push({ name: `${toolName}-${subject}`.replace(/[^\w.-]+/g, '_'), dataUrl: `data:${image.mimeType};base64,${image.base64}` });
+                    return { delivered_as: 'in this result' };
+                  },
+                  runExternalMcp: (n: string, a: unknown) => runExternalMcpTool(n, a as any),
+                  readAttachment: async (ref: string, pattern: unknown) => {
+                    const r = await runReadAttachment({ prefix: ref, pattern: pattern as any, folderName, index: conversationAttachmentRefs, specificModel, nativeMediaKinds: new Set() });
+                    return r.text;
+                  },
+                  searchAttachments: (query: string, regex: boolean) =>
+                    runSearchAttachments(folderName, query, regex, attachmentPathsVisible),
+                  changeModel: (a: unknown) => {
+                    // ⚠ The switch is announced and the turn is NOT cut short.
+                    // On AI Studio the loop checks a flag between rounds and
+                    // stops there; here the provider is mid-turn and whether
+                    // `turn/interrupt` leaves a usable transcript behind has
+                    // NOT been measured. Letting the sentence finish is the
+                    // behaviour whose outcome is known.
+                    const o = runChangeModel(a, handoffCtx);
+                    if (o.switched) enqueue(handoffPayload({ model: o.model, note: o.note }));
+                    return { result: o.resultText };
+                  },
+                  carryMedia: (m: HouseMediaCarry) => {
+                    if (m.kind === 'image' || m.kind === 'pdf') {
+                      for (const f of m.files) inlineImages.push({ name: f.name, dataUrl: `data:image/${m.kind === 'pdf' ? 'jpeg' : 'png'};base64,${f.base64}` });
+                      return m.kind === 'pdf'
+                        ? { delivered_as: 'in this result', path: m.path, pages: m.pages, page_images: m.files.length, content: m.text }
+                        : { delivered_as: 'in this result', path: m.path, bytes: m.bytes };
+                    }
+                    // Unreachable while mediaSenses is images-only, and kept
+                    // rather than thrown: the day sound is measured on this
+                    // wire, the sense set changes and this is where it lands.
+                    return { error: `${m.path} was not sent: this vessel reads text and images only, so ${m.kind} cannot come back on this route.` };
+                  },
+                });
+                // ⚠ emitToolResult, NOT a hand-written frame: it is where the
+                // secrets are scrubbed before anything is written to the log
+                // (a `cat keys.json` answered in the clear would otherwise be
+                // recorded verbatim) and where the record is capped.
+                await emitToolResult(enqueue, call.tool, out, call.callId);
+                return codexToolReply(out, inlineImages);
+              },
               // ⚠ No `effort`: the model's own default is used (measured
               // 2026-12-24 — luna defaults to `medium`, astra to `low`). The
               // picker shows the levels a model advertises but nothing in this
@@ -10457,6 +10287,11 @@ export async function POST(req: Request) {
             if (result.status === 'failed' && result.message) {
               enqueue({ type: 'text', content: `${sawAnyText ? '\n' : ''}[Codex ended this turn: ${result.message}]` });
             }
+
+            // The Sources panel, the same frame every other route emits. A map
+            // that collected and was never read would look like a working
+            // feature from the code and show nothing on screen.
+            if (codexWebSources.size) enqueue({ type: 'web_sources', sources: [...codexWebSources.values()] });
 
             const usagePayload = codexUsageFrame(lastBreakdown as any);
             if (usagePayload) enqueue(usagePayload);

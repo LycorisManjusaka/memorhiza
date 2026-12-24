@@ -305,6 +305,96 @@ export function codexFrameFor(
   return null;
 }
 
+// ── Tools (stage 4) ─────────────────────────────────────────────────────────
+//
+// Codex asks US to run a tool. The declaration goes out on `thread/start` as
+// `dynamicTools`; the ask comes back as a SERVER→CLIENT REQUEST, `item/tool/call`,
+// carrying a name and arguments and nothing else — no wire shape of its own to
+// honour. That is why this route needed no sixth dispatcher: the names and the
+// arguments go straight into the shared chain (lib/houseTools.ts).
+//
+// MEASURED 2026-12-23 (codex_probe/, zero model tokens for the shapes, one
+// real turn for the round trip):
+//
+//   server → client   item/tool/call  { tool, arguments, callId, threadId,
+//                                       turnId, supportedResultFormat }
+//   client → server   { success: true, contentItems: [ {type:'inputText', …} ] }
+//
+// ⚠ `success` IS REQUIRED. Leaving it out failed twice with the reason only in
+// stderr (`failed to deserialize … missing field 'success'`) — the turn itself
+// just reported the tool as failed.
+//
+// ⚠ `arguments` arrives as a JSON STRING, not an object.
+
+/** One ask from Codex, or null when this notification is not one / not ours. */
+export function codexToolCallOf(
+  method: string,
+  params: unknown,
+  want: { threadId: string; turnId: string | null },
+): { callId: string; tool: string; args: Record<string, unknown> } | null {
+  if (method !== 'item/tool/call') return null;
+  const p = (params || {}) as {
+    tool?: unknown; arguments?: unknown; callId?: unknown;
+    threadId?: unknown; turnId?: unknown;
+  };
+  // Same filter as the deltas, and for the same reason: one app-server serves
+  // every being in this house, so an unfiltered handler would run one being's
+  // tool call inside another's turn — with that being's folder, that being's
+  // workspace, and no trace saying so.
+  if (String(p.threadId || '') !== want.threadId) return null;
+  if (want.turnId && String(p.turnId || '') !== want.turnId) return null;
+  const tool = String(p.tool || '');
+  const callId = String(p.callId || '');
+  if (!tool || !callId) return null;
+  let args: Record<string, unknown> = {};
+  if (typeof p.arguments === 'string') {
+    // A model can emit malformed JSON. An empty object reaches the chain,
+    // which answers with its own "requires a non-empty X" — a sentence the
+    // being can act on — rather than this layer inventing one.
+    try {
+      const parsed = JSON.parse(p.arguments || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
+    } catch { /* leave empty */ }
+  } else if (p.arguments && typeof p.arguments === 'object' && !Array.isArray(p.arguments)) {
+    args = p.arguments as Record<string, unknown>;
+  }
+  return { callId, tool, args };
+}
+
+/** Bytes a tool produced that CAN ride inside a Codex tool result. */
+export type CodexInlineImage = { name: string; dataUrl: string };
+
+/**
+ * The reply to one `item/tool/call`.
+ *
+ * ⚠ `inputImage` is the measured reason this route needs no hand-over. On AI
+ * Studio a function response is a string, so an image Read has to be attached
+ * to the NEXT message and the round ends; here the bytes ride inside the
+ * result, which is both simpler and one fewer thing for a being to be told
+ * about.
+ *
+ * ⚠ `inputAudio` EXISTS in the protocol and is NOT used. Every Codex model
+ * answers `inputModalities: ["text","image"]`, so sending sound would be
+ * declaring a sense the vessel has not claimed — the same mistake as sending a
+ * clip to a deaf model, which this house stops on every other route.
+ */
+export function codexToolReply(
+  result: unknown,
+  images: CodexInlineImage[] = [],
+): { success: boolean; contentItems: unknown[] } {
+  const text = typeof result === 'string' ? result : JSON.stringify(result ?? {});
+  const items: unknown[] = [{ type: 'inputText', text }];
+  for (const img of images) {
+    if (img.name) items.push({ type: 'inputText', text: `<attached_file name="${img.name}" />` });
+    items.push({ type: 'inputImage', imageUrl: img.dataUrl });
+  }
+  // `success` is about DELIVERY, not about whether the tool liked its
+  // arguments: a Read that cannot find a file still answers, and the being
+  // reads `{"error": …}` and tries again. Reporting that as success:false
+  // would make a routine miss look like a broken route.
+  return { success: true, contentItems: items };
+}
+
 // ── Usage ───────────────────────────────────────────────────────────────────
 
 /** Codex's `TokenUsageBreakdown`, as declared in the schema. */

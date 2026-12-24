@@ -124,8 +124,22 @@ test('route.ts: every Read handler goes through readMediaForTool, and every desc
   // Read. Its sense set is deliberately EMPTY (a function response there is a
   // string) and its description is composed from that empty set rather than
   // omitted — an uncomposed description is the thing this test exists to stop.
-  assert.equal(src.split('await readMediaForTool(').length - 1, 5);
-  assert.equal(src.split('${I.toolReadDesc} ${readSensesDescription(').length - 1, 5);
+  //
+  // ⚠ COUNTED ACROSS TWO FILES since 2026-12-24. The fifth Read did not go
+  // away: the AI Studio chain moved to lib/houseTools.ts so the Codex route
+  // could share it instead of becoming a sixth copy. The INVARIANT is
+  // unchanged — every Read handler in this house still goes through
+  // readMediaForTool — so the count follows the code rather than the file, and
+  // deleting one from either place still turns this red.
+  const shared = fs.readFileSync('src/lib/houseTools.ts', 'utf8');
+  const reads = (src.split('await readMediaForTool(').length - 1)
+    + (shared.split('await readMediaForTool(').length - 1);
+  assert.equal(reads, 5);
+  // SIX descriptions since 2026-12-24: Codex composes one too, from an
+  // images-only sense set. Five handlers and six descriptions is not a
+  // mismatch — Codex reaches the SHARED handler rather than owning one, which
+  // is the point of the move.
+  assert.equal(src.split('${I.toolReadDesc} ${readSensesDescription(').length - 1, 6);
   // no description left that promises only the base sentence
   assert.equal(src.split('${I.toolReadDesc} ${pathRule}').length - 1, 0);
 });
@@ -173,7 +187,15 @@ test('route.ts: every Read handler and every Read description passes the limit o
   // the count is two per loop. The API-key Claude loop is PDF only.
   // The number is not the point: if a fifth loop learns to carry sound, the
   // right fix is to raise this and say which loop, not to drop the check.
-  assert.equal(src.split('readMediaMaxBytes(').length - 1, 8);
+  // TEN since 2026-12-24: Codex is the fifth loop with a Read of its own, and
+  // it is the first whose answer is NOT text-only — `contentItems` carries
+  // `inputImage`, so a picture rides inside the result instead of through a
+  // hand-over. Its pair is a description and a handler like every other loop.
+  assert.equal(src.split('readMediaMaxBytes(').length - 1, 10);
+  // ⚠ And its bucket is the conservative one: the ceiling for an image inside
+  // a Codex tool result has NOT been measured, so it reads the default rather
+  // than a number somebody made up.
+  assert.equal(src.split("readMediaMaxBytes('other')").length - 1, 2);
   assert.equal(src.split("readMediaMaxBytes(useOpenCodeGo ? 'gemini-opencode' : 'gemini-google')").length - 1, 2);
   // AI Studio reaches Google directly — no OpenCode in front of it — so it
   // names the one wire it has rather than choosing between two.

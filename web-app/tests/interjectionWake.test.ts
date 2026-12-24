@@ -118,7 +118,12 @@ test('source: the wake reads the conversation trigger, queues the words before t
 
 test('source: every provider path hands the wake function to the executor; the pure module never imports the clock', () => {
   const route = src('app/api/chat/route.ts');
-  const ctxs = route.match(/\{ me: folderName, ja: language === 'ja', signal: turnAbort\.signal[^}]*\}/g) || [];
+  // ⚠ TWO FILES since 2026-12-24: one chain moved to lib/houseTools.ts so
+  // Codex could share it instead of adding a sixth, and there the bindings
+  // arrive as `ctx.`. The claim is unchanged — every path that executes an
+  // interjection tool hands it the wake function — so both spellings count.
+  const shared = src('lib/houseTools.ts');
+  const ctxs = (route + shared).match(/\{ me: (?:folderName|ctx\.folderName), ja: (?:language|ctx\.language) === 'ja', signal: (?:turnAbort\.signal|ctx\.signal)[^}]*\}/g) || [];
   // SIX since 2026-12-13: the Google AI Studio tool rounds are a path too.
   assert.equal(ctxs.length, 6);
   for (const c of ctxs) assert.ok(c.includes('wake: wakeForInterjection'), c);

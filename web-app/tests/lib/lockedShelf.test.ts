@@ -104,7 +104,13 @@ test('every tool path runs the door before it executes anything', () => {
   const src = fs.readFileSync('src/app/api/chat/route.ts', 'utf8');
   // 5 loops (the fifth is Google AI Studio, 2026-12-13) + OAuth canUseTool
   // + OAuth PreToolUse hook.
-  assert.equal(src.split('await shelfDenial(').length - 1, 7);
+  //
+  // ⚠ COUNTED ACROSS TWO FILES since 2026-12-24: one loop moved to
+  // lib/houseTools.ts so Codex could share it rather than add a sixth. The
+  // door is the FIRST thing that chain does, and Codex passes through it for
+  // free — which is the whole reason for sharing instead of copying.
+  const shared = fs.readFileSync('src/lib/houseTools.ts', 'utf8');
+  assert.equal((src + shared).split('await shelfDenial(').length - 1, 7);
   const oauth = src.indexOf("if (shelfNo) return { behavior: 'deny', message: shelfNo }");
   const shortcut = src.indexOf("if (agentFullSystemAccess) return { behavior: 'allow', updatedInput: input }");
   assert.ok(oauth > 0 && oauth < shortcut, 'Full PC access must not skip the door');

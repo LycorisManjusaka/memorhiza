@@ -268,7 +268,13 @@ test('every route that declares house tools also declares external ones', () => 
 test('every dispatcher can execute an external name', () => {
   // Five `if` chains, five insertions. A dispatcher without one does not refuse
   // the call — it falls through to the end of the chain and answers nothing.
-  const branches = ROUTE.match(/isExternalMcpToolName\(/g) || [];
+  //
+  // ⚠ COUNTED ACROSS TWO FILES since 2026-12-24: one of the five chains moved
+  // to lib/houseTools.ts so the Codex route could share it rather than add a
+  // sixth. The count follows the chains, not the file — and five is still the
+  // floor, because Codex reaching the shared chain does not add one.
+  const SHARED = fs.readFileSync(path.join(process.cwd(), 'src/lib/houseTools.ts'), 'utf-8');
+  const branches = (ROUTE + SHARED).match(/isExternalMcpToolName\(/g) || [];
   assert.ok(
     branches.length >= 5,
     `only ${branches.length} dispatcher branch(es) check for external names; expected one per non-OAuth route`,

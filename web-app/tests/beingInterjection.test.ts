@@ -188,9 +188,16 @@ test('all five provider paths define the tools behind the capability flag', () =
 });
 
 test('every hand-driven loop runs the tools, with the turn\'s Stop signal', () => {
-  const runs = route.match(/await runInterjectionTool\([^\n]*signal: turnAbort\.signal, wake: wakeForInterjection \}\)/g) || [];
+  // ⚠ COUNTED ACROSS TWO FILES since 2026-12-24. One of the five chains moved
+  // to lib/houseTools.ts (so Codex could share it rather than add a sixth),
+  // where the same signal arrives as `ctx.signal` — so the pattern allows
+  // either spelling, and the second assertion below pins the route end: the
+  // shared chain is handed THE TURN'S signal and not some other one.
+  const shared = fs.readFileSync(path.join(process.cwd(), 'src/lib/houseTools.ts'), 'utf8');
+  const runs = (route + shared).match(/await runInterjectionTool\([^\n]*signal: (?:turnAbort\.signal|ctx\.signal), wake: wakeForInterjection \}\)/g) || [];
   // FIVE since 2026-12-13: Google AI Studio drives its own tool rounds now.
   assert.equal(runs.length, 5);
+  assert.match(route, /signal: turnAbort\.signal,\n\s+attachmentPathsVisible,/);
   // OAuth: the SDK drives the loop; the handler context carries the same signal.
   assert.match(route, /const biCtx = \{ me: folderName, ja: language === 'ja', signal: turnAbort\.signal, wake: wakeForInterjection \};/);
 });

@@ -988,21 +988,27 @@ test('the Read description states what the second door actually carries', () => 
 
 test('audio and video are refused for the route reason, not by blaming the vessel', () => {
   const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
-  const i = src.indexOf('const alreadyCarrying =');
-  assert.ok(i > 0, 'the Read branch should exist');
-  const block = src.slice(i, src.indexOf("if (name === 'Write')", i));
-  // Three kinds, one door. Until 2026-12-13 audio and video were turned away
-  // here with "the door has never been measured with audio" — an honest
-  // refusal at the time, and now a stale one.
-  assert.equal((block.match(/mediaCarry\.pending = \{/g) || []).length, 3,
-    'a PDF, audio/video, and an image each stage onto the same hand-over');
+  // ⚠ SPLIT ACROSS TWO FILES since 2026-12-24, and the claims are unchanged.
+  // Where bytes GO is the route's business and stayed here (carryMedia);
+  // WHICH bytes there are is the shared chain's and moved to lib/houseTools.ts.
+  const i = src.indexOf('carryMedia: (m: HouseMediaCarry) => {');
+  assert.ok(i > 0, 'the AI Studio hand-over should exist');
+  const block = src.slice(i, src.indexOf('});', i));
+  // Three kinds, ONE door — and now one staging site rather than three, which
+  // is the point of the move: a fourth kind cannot forget to stage.
+  assert.equal((block.match(/mediaCarry\.pending = \{/g) || []).length, 1,
+    'a PDF, audio/video, and an image all stage through the same hand-over');
   assert.ok(!/never been measured with/.test(block), 'it has been measured now');
   // Every refusal names the route, never the vessel: the model here hears
   // audio fine — it is the function response that is a string.
   assert.ok(/a tool result on this route is text/i.test(block));
+  const shared = readFileSync(new URL('../src/lib/houseTools.ts', import.meta.url), 'utf8');
+  // All three kinds still reach the door.
+  assert.equal((shared.match(/return ctx\.carryMedia\(\{/g) || []).length, 3,
+    'pdf, audio/video and image each hand their bytes to the route');
   // A PDF with no rendered pages (eyes bridged, render failed) still answers
   // with its text rather than opening an empty hand-over.
-  assert.ok(/if \(!rm\.images\.length\) return \{ content: rm\.text \}/.test(block));
+  assert.ok(/if \(!rm\.images\.length\) return \{ content: rm\.text \}/.test(shared));
 });
 
 test('the carrier names the kind it is carrying, in both languages', () => {
@@ -1092,18 +1098,26 @@ test('the environment notice stops saying screen control is absent from this rou
 
 test('browser / computer / app reach this route through the same builders as the wire', () => {
   const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
-  const start = src.indexOf('const fnDecls: Record<string, unknown>[] = [];');
-  assert.ok(start > 0, 'the declaration assembly should exist');
-  const block = src.slice(start, src.indexOf('const soulSplit', start));
+  // ⚠ THE ASSEMBLY MOVED on 2026-12-24 to lib/houseToolDeclarations.ts, so the
+  // Codex route offers the SAME SET rather than a hand-copied one. Both claims
+  // this instrument makes still hold, and are now checked where each one lives:
+  // the builders in the shared list, the capability tabs at the call site that
+  // feeds it.
+  const block = readFileSync(new URL('../src/lib/houseToolDeclarations.ts', import.meta.url), 'utf8');
   // The SAME builders the Gemini wire calls. One family reached by two routes
   // must not describe its tools differently: from inside a conversation, a
   // tool that exists on one route and not the other reads as a tool that broke.
-  for (const b of ['browserToolsGemini(I)', 'computerToolsGemini(I)', 'appToolsGemini(I)']) {
+  for (const b of ['browserToolsGemini(o.I)', 'computerToolsGemini(o.I)', 'appToolsGemini(o.I)']) {
     assert.ok(block.includes(b), `${b} should be shared with the wire, not rewritten`);
   }
-  // Each stays behind its own capability tab.
-  for (const flag of ['browserEnabled', 'computerControlEnabled', 'appControlEnabled']) {
-    assert.ok(new RegExp(`if \\(${flag}\\)`).test(block), `${flag} should gate its group`);
+  // Each stays behind its own capability tab, and the tab is still read from
+  // THIS route's own switches.
+  for (const flag of ['browser', 'computerControl', 'appControl']) {
+    assert.ok(new RegExp(`if \\(o\\.${flag}\\)`).test(block), `${flag} should gate its group`);
+  }
+  const call = src.slice(src.indexOf('fnDecls.push(...houseToolDeclarations({'));
+  for (const pair of ['browser: browserEnabled', 'computerControl: computerControlEnabled', 'appControl: appControlEnabled']) {
+    assert.ok(call.includes(pair), `${pair} should still come from this route's capability tab`);
   }
 });
 

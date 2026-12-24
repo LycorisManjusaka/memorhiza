@@ -38,6 +38,7 @@ import {
   codexHashedBinRoot,
   describeCodexFailure,
   describeCodexMissing,
+  encodeCodexReply,
   encodeCodexRequest,
   mergeCodexRateLimits,
   parseCodexAccount,
@@ -53,7 +54,7 @@ import {
   type CodexRateLimits,
   type CodexStatus,
 } from './codexAppServer';
-import { codexFrameFor, codexThreadIdOf, codexTurnEnd } from './codexTurn';
+import { codexFrameFor, codexThreadIdOf, codexToolCallOf, codexTurnEnd } from './codexTurn';
 
 export type CodexResolve = {
   exe: string | null;
@@ -426,6 +427,16 @@ export async function runCodexTurn(opts: {
   input: unknown[];
   cwd?: string | null;
   signal?: AbortSignal;
+  /** Stage 4: what this conversation may call. Empty means no tools. */
+  tools?: unknown[];
+  /**
+   * Run one tool and answer. Only called when `tools` is non-empty.
+   *
+   * ⚠ It must never throw: a request Codex is waiting on has no timeout of its
+   * own here, so an unanswered one would hold the turn open until the partner
+   * pressed Stop. The caller's errors become an ordinary tool result instead.
+   */
+  onToolCall?: (call: { callId: string; tool: string; args: Record<string, unknown> }) => Promise<unknown>;
   onDelta: (kind: 'text' | 'thought', content: string) => void;
   onUsage: (breakdown: unknown) => void;
   onNotice: (text: string) => void;
@@ -437,6 +448,10 @@ export async function runCodexTurn(opts: {
     ephemeral: true,
     baseInstructions: opts.baseInstructions,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
+    // ⚠ Requires the `experimentalApi` capability, asked for at connect time
+    // (stage 1). Sent only when there is something to declare: an empty array
+    // would ask for the capability in order to offer nothing.
+    ...(opts.tools && opts.tools.length ? { dynamicTools: opts.tools } : {}),
   });
   const threadId = codexThreadIdOf(startRes);
   if (!threadId) {
@@ -457,7 +472,26 @@ export async function runCodexTurn(opts: {
   let wake: (() => void) | null = null;
   const bump = () => { const w = wake; wake = null; w?.(); };
 
-  const stop = subscribeCodexNotifications(conn, (method, params) => {
+  const stop = subscribeCodexNotifications(conn, (method, params, id) => {
+    // ⚠ A server→client REQUEST, not a notification: it carries an `id` and
+    // Codex blocks on the answer. Handled before anything else, and ALWAYS
+    // answered — including when the handler throws — because the only other
+    // way out of an unanswered request is the partner pressing Stop.
+    if (typeof id === 'number' && opts.onToolCall) {
+      const call = codexToolCallOf(method, params, { threadId, turnId });
+      if (call) {
+        void (async () => {
+          let result: unknown;
+          try {
+            result = await opts.onToolCall!(call);
+          } catch (e: any) {
+            result = { error: `the tool did not finish: ${String(e?.message || e)}` };
+          }
+          try { conn.child.stdin.write(encodeCodexReply(id, result)); } catch { /* the child is gone; die() ends the turn */ }
+        })();
+        return;
+      }
+    }
     if (method === CODEX_CONNECTION_LOST) {
       ended = { status: 'failed', message: String((params as { message?: unknown })?.message || 'the Codex app-server stopped') };
       bump();
