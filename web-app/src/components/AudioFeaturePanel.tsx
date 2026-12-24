@@ -10,6 +10,7 @@ import {
   type PyDepsStatus,
   type PyDepsJobView,
 } from '@/lib/audioPyGate';
+import EarSpeedRow from './EarSpeedRow';
 
 /**
  * One functional service → one button.
@@ -52,6 +53,14 @@ export interface AudioFeaturePanelProps {
   onChange: (next: any) => void;
   onStart: () => void;
   onStop: () => void;
+  /**
+   * Stop, then start again — one call, so the caller owns the ordering.
+   *
+   * Used by the GPU row after a cuBLAS install: `add_nvidia_dll_dirs` runs at
+   * engine import, so a process that started before the packages existed keeps
+   * running on the CPU with the DLLs on disk beside it.
+   */
+  onRestart: () => Promise<void> | void;
 }
 
 /**
@@ -430,6 +439,12 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
           </button>
         )}
       </div>
+
+      {/* Graphics card or CPU — beside the button that starts the ear, which is
+          where トカゲくん sent it on 2026-12-24 after a day of it being two
+          screens away in Preferences. It owns its own fetching and refreshing;
+          see EarSpeedRow for why each trigger is an event and not a clock. */}
+      <EarSpeedRow running={running} busy={busy} onRestart={props.onRestart} />
 
       {/* What this feature is made of, right now. Shown because a combination
           that a person cannot see is the thing this layer exists to replace —

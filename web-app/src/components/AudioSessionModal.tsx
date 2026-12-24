@@ -241,25 +241,44 @@ export default function AudioSessionModal({ onClose }: any) {
     }
   };
 
-  const featureAct = async (action: 'startFeature' | 'stopFeature') => {
+  const featureAct = async (
+    action: 'startFeature' | 'stopFeature',
+    opts?: { keepLog?: boolean },
+  ) => {
     setBusy('feature');
-    setLog([]);
+    if (!opts?.keepLog) setLog([]);
     try {
       const d = await (await fetch('/api/services', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, feature }),
       })).json();
-      if (d.results) setLog(d.results.map((x: any) => `${x.ok ? '✓' : '✗'} ${x.label}: ${x.message}`));
-      if (d.error) setLog([`✗ ${d.error}`]);
+      const lines = (d.results || []).map((x: any) => `${x.ok ? '✓' : '✗'} ${x.label}: ${x.message}`);
+      if (d.error) lines.push(`✗ ${d.error}`);
+      if (lines.length) setLog(prev => (opts?.keepLog ? [...prev, ...lines] : lines));
       applyFeature(d);
       if (action === 'startFeature') {
         setLog(prev => [...prev, t('audio.watching')]);
         watchStatuses(60);
       }
     } catch (e: any) {
-      setLog([`✗ ${e.message}`]);
+      setLog(prev => (opts?.keepLog ? [...prev, `✗ ${e.message}`] : [`✗ ${e.message}`]));
     }
     setBusy(null);
+  };
+
+  /**
+   * Stop, then start — composed from the one tested path rather than written a
+   * second time. The GPU row calls this after installing cuBLAS: the engine
+   * reads those DLLs at import, so an ear that was already up keeps running on
+   * the CPU until it is restarted.
+   *
+   * ⚠ The second leg keeps the first leg's log. Without that, a stop that
+   * failed would be erased by the start that failed because of it, and the
+   * only reading left would be the second symptom.
+   */
+  const featureRestart = async () => {
+    await featureAct('stopFeature');
+    await featureAct('startFeature', { keepLog: true });
   };
 
   const patch = (idx: number, changes: any) => {
@@ -309,6 +328,7 @@ export default function AudioSessionModal({ onClose }: any) {
             onChange={changeFeature}
             onStart={() => featureAct('startFeature')}
             onStop={() => featureAct('stopFeature')}
+            onRestart={featureRestart}
           />
         )}
 

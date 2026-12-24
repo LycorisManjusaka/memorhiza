@@ -334,13 +334,23 @@ async function runDownload(model: EarModel, cacheDir: string): Promise<void> {
 /**
  * Install the CUDA libraries the GPU path needs.
  *
- * ⚠ THE EAR MUST BE RESTARTED AFTERWARDS AND THIS CANNOT DO IT.
- * `add_nvidia_dll_dirs()` runs at engine import, so a process that started
- * before the packages existed keeps running on the CPU with the DLLs sitting
- * on disk beside it. Restarting the ear from here was considered and rejected:
- * an audio session is somebody's live microphone, and stopping it to apply a
- * speed-up would cut a conversation to fix a latency. The panel says the
- * sentence instead.
+ * ⚠ THE EAR MUST BE RESTARTED AFTERWARDS AND THIS STILL CANNOT DO IT — but
+ * something else now does. `add_nvidia_dll_dirs()` runs at engine import, so a
+ * process that started before the packages existed keeps running on the CPU
+ * with the DLLs sitting on disk beside it.
+ *
+ * ⚠ THE SECOND HALF OF THIS COMMENT WAS WRONG AND IS KEPT AS THE RETRACTION.
+ * It said: "Restarting the ear from here was considered and rejected: an audio
+ * session is somebody's live microphone, and stopping it to apply a speed-up
+ * would cut a conversation to fix a latency. The panel says the sentence
+ * instead." トカゲくん asked for the restart on 2026-12-24 and his reading was
+ * better: the ear being interrupted is one taking nine seconds per utterance,
+ * which is not a conversation anybody is having.
+ *
+ * It is still not done HERE, and that part was right. This endpoint knows
+ * nothing about which audio feature is configured or how to stop it; the
+ * session panel owns both. `EarSpeedRow` watches this job reach `done` and
+ * calls the session's stop-then-start, exactly once per install.
  */
 async function runCudaInstall(): Promise<void> {
   const keep = () => ({ startedAt: job()?.startedAt ?? Date.now() });

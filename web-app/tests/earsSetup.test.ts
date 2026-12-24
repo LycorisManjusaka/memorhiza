@@ -18,8 +18,13 @@ import { earsPanelVisible, earsSpeedRowVisible } from '@/lib/earsPanelGate';
  * `setInterval` must not be able to satisfy a test that an interval exists.
  */
 function panelCode(): string {
+  return componentCode('EarsSetupPanel.tsx');
+}
+
+/** Same stripping, for any component this file has an opinion about. */
+function componentCode(name: string): string {
   return fs.readFileSync(
-    path.resolve(process.cwd(), 'src', 'components', 'EarsSetupPanel.tsx'), 'utf8')
+    path.resolve(process.cwd(), 'src', 'components', name), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '');
 }
@@ -425,8 +430,9 @@ test('the install and the undo name the same packages', () => {
 test('every new string exists in both languages', () => {
   const i18n = fs.readFileSync(
     path.resolve(process.cwd(), 'src', 'lib', 'i18n.tsx'), 'utf8');
-  for (const key of ['gpuFast', 'cpuSlow', 'getCuda', 'noGpu', 'cudaDone',
-                     'cudaUndo', 'pyMismatch', 'cudaWait']) {
+  for (const key of ['gpuFast', 'cpuSlow', 'getCuda', 'noGpu', 'cudaUndo',
+                     'pyMismatch', 'cudaWait', 'speedUnknown', 'speedBooting',
+                     'cudaRestarting', 'cudaRestarted', 'cudaDoneIdle']) {
     const hits = [...i18n.matchAll(
       new RegExp(`'settings\\.ears\\.${key}':`, 'g'))].length;
     assert.equal(hits, 2, `settings.ears.${key} should be in en and ja, found ${hits}`);
@@ -469,7 +475,10 @@ test('the GPU-or-CPU row speaks when nothing is known yet', () => {
 });
 
 test('the row asks the tested function instead of deciding inside JSX', () => {
-  const panel = panelCode();
+  // ⚠ MOVED 2026-12-24, the day after. The row left Preferences for the audio
+  // session — see EarSpeedRow.tsx — so this now reads the component that holds
+  // it. The rule is unchanged; only the address is.
+  const panel = componentCode('EarSpeedRow.tsx');
   assert.ok(panel.includes('earsSpeedRowVisible(speed.code)'),
     'the row must route its visibility through the function that has tests');
 

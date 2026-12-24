@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { DownloadCloud, Loader2, AlertTriangle, Check, Zap, Turtle, HelpCircle } from 'lucide-react';
+import { DownloadCloud, Loader2, AlertTriangle, Check } from 'lucide-react';
 import { useT } from '@/lib/i18n';
-import { earsPanelVisible, earsSpeedRowVisible } from '@/lib/earsPanelGate';
+import { earsPanelVisible } from '@/lib/earsPanelGate';
 
 /**
  * Two buttons for the ears' speech models — one Japanese, one everything else.
@@ -55,18 +55,17 @@ export default function EarsSetupPanel() {
   }, [load]);
 
   /**
-   * ⚠ A row about a LIVE process, fetched once, is wrong for as long as the
-   * screen stays open — and the ears are started from THIS screen, so the
-   * ordinary order is: open Preferences → press the feature button → look. The
-   * first fetch happens before the ear exists, and without this the answer
-   * ("not known yet") would stay on screen until somebody thought to close
-   * Preferences and open it again. Nobody would guess that.
+   * ⚠ WRITTEN 2026-12-24 for the GPU/CPU row, which moved out the same day.
+   * It stays, for a smaller but real reason of its own: the prose right here
+   * tells a person to swap models by DELETING a folder on disk, and without
+   * this the panel would keep showing the check mark for a model that is gone
+   * until somebody thought to close Preferences and open it again.
    *
    * ⚠ Bounded by the modal, not by a timer: NexusApp renders SettingsModal as
    * `{isSettingsOpen && <SettingsModal/>}`, so this component only exists while
    * a person has the screen open, and the interval dies with it.
    *
-   * ⚠ Skips while the 2 s job poll owns the refresh, so an install does not
+   * ⚠ Skips while the 2 s job poll owns the refresh, so a download does not
    * get two fetches of the same endpoint racing to set the same state.
    */
   useEffect(() => {
@@ -109,13 +108,6 @@ export default function EarsSetupPanel() {
   const code = status.code as string;
   const running = code === 'running';
   const models: any[] = Array.isArray(data.models) ? data.models : [];
-  // From the running ears' own status ports, via describeEarSpeed — never from
-  // the disk. An older server that does not send this leaves the row out
-  // entirely rather than rendering a guess.
-  const speed = data.speed as {
-    code: string; deviceCompute: string; approxMb: number;
-    undo?: string; pythonMismatch?: string;
-  } | undefined;
 
   // The gate is a tested function, not an `if` here — see earsPanelGate.ts.
   if (!earsPanelVisible(code)) return null;
@@ -178,129 +170,25 @@ export default function EarsSetupPanel() {
         <span className="break-all">{sentence}</span>
       </div>
 
-      {/* GPU or CPU — the row トカゲくん asked for on 2026-12-24, after ドック's
-          company PC ran the ear on the CPU at ~9 s per utterance for a day. The
-          engine had printed the whole diagnosis, correctly, in its console:
+      {/* ⚠ THE GPU/CPU ROW MOVED OUT OF HERE on 2026-12-24, the day after it
+          arrived. It now lives in `EarSpeedRow`, rendered by
+          `AudioFeaturePanel` — beside the button that starts the ear. The
+          reasoning, and トカゲくん's two sentences that caused it, are in that
+          file's header.
 
-            "a normal user cannot even open cmd. They do not know what a command
-             line IS."
+          Kept as a comment rather than deleted silently, because the pointer is
+          the useful part: anyone reading this panel is looking at ear setup,
+          and "where did the speed go" has to have an answer here.
 
-          ⚠ RETRACTED, 2026-12-24, the same day. This comment said:
+          ⚠ The block that stood below said, among other things:
 
-            "NOTHING IS DRAWN WHEN NO EAR IS RUNNING ('unknown'), and that is
-             deliberate rather than a gap ... So the button appears after the
-             ear has answered, once, which is also when a person has a reason
-             to care."
+            "the install does NOT restart the ear ... Restarting from here was
+             rejected: an audio session is somebody's live microphone, and
+             cutting a conversation to fix a latency is the wrong trade."
 
-          トカゲくん updated both trees and reported: "これはどこにもない。更新
-          しても。" Measured: 316cb38 was in 3001's tree, Turbopack had rebuilt
-          (`gpuFast` in 18 compiled files), the ports matched, and the real
-          `describeEarSpeed` returned `slow-fixable` with the button against a
-          stub shaped like ドック's CPU ear. The chain was whole. No ear was
-          running, so the row drew nothing — as written.
-
-          The GUESS is still refused: whether this machine needs cuBLAS cannot
-          be answered from the disk (it reaches an ear from the CUDA Toolkit,
-          from pip, or not at all, and this desk is a live example of the first
-          — v12.8 on PATH, zero pip packages, GPU at full speed). But refusing
-          to guess and refusing to SPEAK are different refusals, and I shipped
-          the second while meaning the first. 'unknown' now says it is unknown
-          and what to do about it. Still no button: without an ear there is no
-          evidence of a GPU, and 630 MB fixes nothing on a machine without one.
-
-          ⚠ The lesson was already written one file away, by me, four days
-          earlier, in earsPanelGate.ts: "an unknown state shown is a question,
-          an unknown state hidden is this evening's defect again." I fixed that
-          gate at the panel level and built a new one at the row level inside
-          the same component.
-
-          ⚠ And the install does NOT restart the ear. add_nvidia_dll_dirs runs
-          at engine import, so a process that started before the packages
-          existed keeps running on the CPU with the DLLs on disk beside it.
-          Restarting from here was rejected: an audio session is somebody's live
-          microphone, and cutting a conversation to fix a latency is the wrong
-          trade. The sentence says it instead. */}
-      {speed && earsSpeedRowVisible(speed.code) && (
-        <div className="space-y-1">
-          {speed.code === 'unknown' ? (
-            <div className="flex items-start gap-1.5 text-[11px] opacity-70">
-              <HelpCircle size={13} className="mt-0.5 shrink-0" />
-              <span>{t('settings.ears.speedUnknown')}</span>
-            </div>
-          ) : (
-            <div className="flex items-start gap-1.5 text-[11px]">
-              {speed.code === 'fast'
-                ? <Zap size={13} className="mt-0.5 shrink-0 text-emerald-500" />
-                : <Turtle size={13} className="mt-0.5 shrink-0 text-amber-500" />}
-              <span>
-                {speed.code === 'fast' ? t('settings.ears.gpuFast') : t('settings.ears.cpuSlow')}
-                {speed.deviceCompute && (
-                  <code className="ml-1.5 opacity-60">{speed.deviceCompute}</code>
-                )}
-              </span>
-            </div>
-          )}
-
-          {speed.code === 'slow-fixable' && (
-            <button
-              onClick={() => start('cublas')}
-              disabled={!!busy || running}
-              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs border border-[var(--border)] hover:bg-[var(--hover)] disabled:opacity-50"
-            >
-              {running && data?.job?.model === 'cublas'
-                ? <Loader2 size={13} className="animate-spin" />
-                : <DownloadCloud size={13} />}
-              {t('settings.ears.getCuda')}
-              <span className="opacity-60">({speed.approxMb} MB)</span>
-            </button>
-          )}
-
-          {/* ⚠ Said before the wait, not during it. Measured 2026-12-24: pip
-              through a pipe prints one line per wheel when that wheel is done,
-              with no moving bar, so the only reading during the minutes in
-              between is a file name that changes. Telling a person that in
-              advance is what stops the wait from looking like a hang —
-              ふわふわ's 2026-12-20 complaint, met as far as this install can. */}
-          {running && data?.job?.model === 'cublas' && (
-            <div className="text-[11px] opacity-70">{t('settings.ears.cudaWait')}</div>
-          )}
-
-          {/* ⚠ Said plainly, because pip cannot help here and a download button
-              would spend ten minutes proving it. */}
-          {speed.code === 'slow-no-gpu' && (
-            <div className="text-[11px] opacity-70">{t('settings.ears.noGpu')}</div>
-          )}
-
-          {/* After a successful install: the one action left, which this
-              endpoint deliberately does not take on the person's behalf. */}
-          {data?.job?.model === 'cublas' && data?.job?.phase === 'done' && (
-            <div className="flex items-start gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
-              <Check size={13} className="mt-0.5 shrink-0" />
-              <span>{t('settings.ears.cudaDone')}</span>
-            </div>
-          )}
-
-          {/* ⚠ The interpreter the ear is running differs from the one pip
-              would be aimed at. Installing would then succeed and change
-              nothing — the 180W pyperclip shape of 2026-12-22, where the fix
-              landed in an environment the program never read. */}
-          {speed.pythonMismatch && (
-            <div className="flex items-start gap-1.5 text-[11px] text-amber-600 dark:text-amber-400">
-              <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-              <span className="break-all">
-                {t('settings.ears.pyMismatch')} <code>{speed.pythonMismatch}</code>
-              </span>
-            </div>
-          )}
-
-          {/* Undo, as text. See the route: not a button on purpose. */}
-          {speed.undo && (
-            <div className="text-[11px] opacity-50 break-all">
-              {t('settings.ears.cudaUndo')} <code>{speed.undo}</code>
-            </div>
-          )}
-        </div>
-      )}
+          That refusal was also reversed the same day, for a better reason than
+          I had: the ear being interrupted is one at nine seconds per utterance.
+          See EarSpeedRow. */}
 
       {/* Where the bytes land, so a person can delete them. Printed whenever
           this panel is visible at all: ふわふわ asked for it directly ("could
