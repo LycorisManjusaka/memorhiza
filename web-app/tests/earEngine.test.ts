@@ -27,6 +27,11 @@ const STDLIB = new Set([
   'argparse', 'asyncio', 'json', 'os', 'queue', 'sys', 'threading', 'time',
   'traceback', 'http', 'pathlib', 'wave', 'urllib', 'subprocess', 'io', 're',
   'typing', 'contextlib', 'shutil', 'tempfile', 'math',
+  // Standard library since 2.7. Added 2026-12-24 for add_nvidia_dll_dirs, which
+  // asks it where site-packages is so pip-installed CUDA libraries can be put on
+  // PATH. The scanner reported it as undeclared, which is this list's designed
+  // behaviour for an UNKNOWN name — the safe direction, and it fired correctly.
+  'sysconfig',
   // ⚠ Standard library up to 3.12 and REMOVED in 3.13 — but not a new
   // constraint and not something to pin here, because SpeechRecognition's own
   // metadata already carries `audioop-lts; python_version >= "3.13"` (read off
@@ -242,6 +247,151 @@ test('an unsupported compute type degrades instead of killing the ear', () => {
   // evidence anywhere on the machine.
   assert.match(load[0], /using \{dev\}\/\{ct\} instead of/, 'a degraded choice must be announced');
   assert.match(src, /"device_compute": self\.device_compute/, 'and published in the status');
+});
+
+// ── ドック's company PC, 2026-12-24 ─────────────────────────────────────────
+// A working microphone, a working level meter, phase "listening", and this once
+// per utterance for a whole session:
+//   transcribe: RuntimeError: Library cublas64_12.dll is not found or cannot be loaded
+// while the ladder had reported cuda ACCEPTED. Both were telling the truth.
+// Measured in the ear's own venv by listing the DLLs mapped into the process:
+//   after import faster_whisper  cudnn64_9.dll
+//   after WhisperModel(cuda)     cudnn64_9.dll          <- no cuBLAS
+//   after one transcribe()       + cublas64_12, cublaslt64_12
+// cuDNN ships inside the ctranslate2 wheel; cuBLAS comes from the CUDA Toolkit.
+// So CONSTRUCTION CANNOT FAIL ON ITS ABSENCE, and "it loaded" answers a
+// different question than "it runs".
+test('a candidate is not accepted until it has actually transcribed something', () => {
+  const src = fs.readFileSync(ENGINE, 'utf8');
+
+  const probe = src.match(/def prove_inference[\s\S]*?\n    for _ in segments:\n        pass/);
+  assert.ok(probe, 'prove_inference is gone — the ladder is back to trusting construction');
+
+  // ⚠ THE GENERATOR MUST BE DRAINED. transcribe() returns a lazy generator and
+  // does no work at all until it is consumed, so a probe that throws the result
+  // away would pass on every machine including the broken one. This is the
+  // instrument's own failure mode and it leaves no trace anywhere.
+  assert.match(
+    probe[0], /for _ in segments:\n        pass/,
+    'the probe no longer drains the generator: transcribe() is lazy, so nothing runs ' +
+    'and the check passes on exactly the machine it was written to catch',
+  );
+
+  // ⚠ vad_filter MUST STAY FALSE. With the VAD on, a second of digital silence
+  // is discarded before the encoder runs — no matrix multiply, no cuBLAS, and
+  // the probe passes while proving nothing.
+  assert.match(
+    probe[0], /vad_filter=False/,
+    'the probe turned the VAD on: silence would be filtered out before the encoder ' +
+    'runs, so the cuBLAS path is never touched',
+  );
+
+  // And the loader must USE it, with the two failures named differently: a load
+  // failure is about the precision this card supports, an inference failure is
+  // about a library that is not on the machine.
+  const loader = src.match(/def load_working_model[\s\S]*?\n    return None,/);
+  assert.ok(loader, 'load_working_model is gone');
+  assert.match(loader[0], /prove_inference\(model\)/, 'the loader no longer proves the candidate runs');
+  assert.match(loader[0], /refused at load/, 'the two failure kinds are no longer distinguished');
+  assert.match(loader[0], /loaded but failed at inference/, 'the inference failure has lost its own wording');
+});
+
+test('a missing CUDA library skips the remaining GPU rungs instead of hanging', () => {
+  // ⚠ NOT AN OPTIMISATION, AND THE FIRST VERSION OF TONIGHT'S FIX HAD THIS BUG.
+  // With cuBLAS unreachable the first cuda candidate loaded and raised at
+  // inference in ~3 s — and constructing a SECOND cuda model after that never
+  // returned: ten minutes, 30 threads, 2% CPU, killed. So walking the rest of
+  // the cuda rungs hangs the ear at startup, which is strictly worse for ドック
+  // than the per-utterance failure. With the skip: 23.2 s to a working
+  // cpu/int8, measured end to end against the real ladder.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const loader = src.match(/def load_working_model[\s\S]*?\n    return None,/);
+  assert.ok(loader, 'load_working_model is gone');
+  assert.match(
+    loader[0], /if dev in \("cuda", "auto"\) and cuda_library_missing:/,
+    'the skip is gone — the second cuda rung is reached again, which is the hang',
+  );
+  assert.match(loader[0], /names_missing_cuda_library\(str\(e\)\)/,
+    'the skip is no longer gated on the failure actually naming a missing library');
+
+  // ⚠ And the gate must stay NARROW. An out-of-memory on int8_float16 can
+  // succeed on int8, so "any cuda error skips cuda" would throw away the rung
+  // 式's Pascal card depends on. Both halves: a library name AND language about
+  // it not being loadable.
+  const fn = src.match(/def names_missing_cuda_library[\s\S]*?\n    return named and absent/);
+  assert.ok(fn, 'names_missing_cuda_library is gone');
+  assert.match(fn[0], /named and absent/,
+    'the match widened to the library name alone: an OOM mentioning cublas would now ' +
+    'skip the int8 rung that Pascal needs');
+});
+
+test('transcription failing on every utterance reaches the status, not just the console', () => {
+  // ⚠ ドック had to open the engine's own console window to find out his ear was
+  // dead. The status read phase "listening", device named, heard 0 —
+  // indistinguishable from a room where nobody spoke. The level meter worked the
+  // whole time, which made it look MORE alive, not less.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const branch = src.match(/except Exception as e:\n                # ⚠ A TRANSCRIBE FAILURE[\s\S]*?\n                continue/);
+  assert.ok(branch, 'the transcribe failure handler is gone');
+  assert.match(branch[0], /STATE\.set\(\s*\n?\s*phase="failed"/,
+    'a transcribe failure that repeats no longer reaches the status: a broken ear and a ' +
+    'quiet room are indistinguishable again');
+  assert.match(branch[0], /bad_transcribe\.hit\(detail\)/,
+    'the per-utterance line is not folded, or is not keyed on the failure text');
+
+  // ⚠ And the flag must be able to come back DOWN, from the branch that proves
+  // the model RAN — which includes a chunk that transcribed to nothing.
+  assert.match(src, /if fails:\n                if fails >= 3:/,
+    'a recovered ear stays labelled broken: the same lie with the sign flipped');
+  assert.match(src, /transcription recovered after/, 'and the recovery is not announced');
+});
+
+test('the console cannot kill the engine on a Japanese code page', () => {
+  // ⚠ Measured 2026-12-24 in this venv:
+  //   PYTHONIOENCODING=cp932  print("\u2014")    -> UnicodeEncodeError
+  //   PYTHONIOENCODING=cp932  print("こんにちは")  -> fine
+  // Japanese encodes in cp932; an em dash does not. log() writes to the console
+  // with a bare print, OUTSIDE the try that guards the file — and every em dash
+  // in this engine sits in a FAILURE message, so the hazard is invisible while
+  // things work and fires exactly when something has already gone wrong.
+  // `--help` was already dying of it, through argparse, which never touches log.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  assert.match(
+    src, /_stream\.reconfigure\(errors="replace"\)/,
+    'stdout is no longer tolerant of characters the console cannot encode: a diagnostic ' +
+    'message can kill the thing it was sent to diagnose',
+  );
+  // ⚠ Before anything can print. A guard installed after the first log line is a
+  // guard that was not there for the line most likely to need it.
+  const guard = src.indexOf('_stream.reconfigure');
+  const firstLog = src.indexOf('def log(');
+  assert.ok(guard > 0 && guard < firstLog,
+    'the console guard is installed after log() is defined — it must come first');
+});
+
+test('CUDA libraries installed by pip are put where ctranslate2 looks', () => {
+  // ⚠ MEASURED BOTH WAYS, 2026-12-24, and the official call is the one that
+  // FAILED:
+  //   os.add_dll_directory(.../nvidia/cublas/bin)  -> still fell to cpu/int8
+  //   PATH = .../nvidia/cublas/bin + PATH          -> cuda, 4s of audio in 0.11s
+  // add_dll_directory is what PyTorch calls, and it only affects loads that ask
+  // for the altered search path; ctranslate2 uses the plain LoadLibrary, which
+  // reads PATH. faster-whisper has no torch — deliberately, it is why this
+  // engine's dependency set is 183 MB — so nothing was doing either, and
+  // pip-installing nvidia-cublas-cu12 by itself changes nothing at all.
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  const fn = src.match(/def add_nvidia_dll_dirs[\s\S]*?\n    return added/);
+  assert.ok(fn, 'add_nvidia_dll_dirs is gone — a pip-installed cuBLAS would not be found');
+  assert.match(
+    fn[0], /os\.environ\["PATH"\] = str\(binn\) \+ os\.pathsep/,
+    'the directory is no longer prepended to PATH. add_dll_directory was measured ' +
+    'NOT to work here; PATH was measured to work',
+  );
+  // It must run before faster_whisper can be imported, and that import is inside
+  // main(), so module scope is early enough — but the call must exist at module
+  // scope, not be left defined and unused.
+  assert.match(src, /^_NVIDIA_DLL_DIRS = add_nvidia_dll_dirs\(\)$/m,
+    'the function is defined but never called: a pip-installed cuBLAS stays invisible');
 });
 
 test('an utterance that transcribed to nothing is reported, not swallowed', () => {

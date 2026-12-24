@@ -72,6 +72,92 @@ MODELS_DIR = Path(os.environ.get("MEMORHIZA_EAR_MODELS") or (DATA_DIR / "ear_mod
 LOG_FILE = DATA_DIR / "voicechanger" / "ear_engine_log.txt"
 
 
+def add_nvidia_dll_dirs() -> list:
+    """Make CUDA libraries installed BY PIP findable. Returns what it added.
+
+    ⚠ WHY THIS IS NOT DEAD CODE, MEASURED 2026-12-24.
+    ドック's company PC has a 3090 and no CUDA Toolkit, so cublas64_12.dll is
+    simply absent and the ear falls back to the CPU. Measured on this machine's
+    CPU, that fall-back does not keep up with speech: 4 s of audio takes 8.66 s
+    with the Japanese model (RTF 2.16) and 5.63 s with medium (RTF 1.41). The
+    engine queues chunks and never drops them, so an RTF above 1 is a backlog
+    that grows for as long as anyone is talking. Working, and still not an ear.
+
+    cuBLAS can come from pip — `nvidia-cublas-cu12`, 553 MB — and then it has to
+    be FOUND, which is the half that surprised me:
+
+        os.add_dll_directory(.../nvidia/cublas/bin)   -> still fell to cpu/int8
+        PATH = .../nvidia/cublas/bin + PATH           -> cuda, RTF 0.03x
+
+    add_dll_directory is the call PyTorch makes, and it is the one that failed:
+    it only affects loads that ask for the altered search path, and ctranslate2
+    uses the plain LoadLibrary, which reads PATH. faster-whisper has no torch —
+    that is deliberate, it is why this engine's dependency set is 183 MB — so
+    nothing was doing either.
+
+    ⚠ So pip-installing the package alone does nothing. The DLL lands in a
+    directory Windows is not looking in, the ear keeps running on the CPU, and
+    nothing anywhere says why. This function is the other half of that fix.
+
+    Harmless when the package is absent: the directory does not exist and
+    nothing is added. It does not download, install, or decide anything.
+    """
+    added = []
+    roots = []
+    try:
+        import sysconfig
+        for key in ("purelib", "platlib"):
+            p = sysconfig.get_paths().get(key)
+            if p:
+                roots.append(Path(p))
+    except Exception:
+        pass
+    for entry in sys.path:
+        if entry and entry.lower().endswith("site-packages"):
+            roots.append(Path(entry))
+    seen = set()
+    for root in roots:
+        nv = root / "nvidia"
+        if not nv.is_dir():
+            continue
+        for binn in sorted(nv.glob("*/bin")):
+            key = str(binn).lower()
+            if key in seen or not binn.is_dir():
+                continue
+            seen.add(key)
+            if not any(binn.glob("*.dll")):
+                continue
+            os.environ["PATH"] = str(binn) + os.pathsep + os.environ.get("PATH", "")
+            added.append(str(binn))
+    return added
+
+
+_NVIDIA_DLL_DIRS = add_nvidia_dll_dirs()
+
+
+# ⚠ THE CONSOLE MUST NOT BE ABLE TO KILL THE ENGINE, MEASURED 2026-12-24.
+# This window's stdout is the console's own code page, which on a Japanese
+# Windows is cp932. Japanese encodes fine there. An EM DASH does not:
+#
+#     PYTHONIOENCODING=cp932  print("—")  -> UnicodeEncodeError
+#     PYTHONIOENCODING=cp932  print("こんにちは") -> fine
+#
+# and `log()` writes to the console with a bare `print`, outside the try that
+# guards the file. Every em dash in this file sits in a FAILURE message, so the
+# hazard is invisible while things work and fires exactly when something has
+# gone wrong — a diagnostic that kills what it was sent to diagnose. `--help`
+# already died of it (argparse, which does not go through log at all).
+#
+# errors="replace" and not a rewrite of the text: the alternative is to police
+# every string in this file forever, and the next person to type an em dash
+# would not know they had armed anything. One unreadable character beats one
+# dead ear. The log FILE stays utf-8 and keeps the character intact.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 _CONSOLE_LOCK = threading.Lock()
 _BAR_PENDING = False   # a level bar is sitting unterminated on the current line
 
@@ -657,6 +743,205 @@ def compute_ladder(device: str, compute_type: str):
     return out
 
 
+def prove_inference(model) -> None:
+    """Run the model once. Raise exactly what a real utterance would raise.
+
+    ⚠ THE DEFECT THIS EXISTS FOR, MEASURED 2026-12-24 ON ドック'S REPORT.
+    His company PC ran this engine with a working microphone, a working level
+    meter, phase "listening" — and transcribed nothing, ever, logging
+    `transcribe: RuntimeError: Library cublas64_12.dll is not found or cannot
+    be loaded` once per utterance. compute_ladder had reported cuda ACCEPTED.
+
+    Both were telling the truth, because ctranslate2 does not load cuBLAS when a
+    model is constructed. Measured in this very venv by listing the DLLs mapped
+    into the process at four points:
+
+        after import faster_whisper   cudnn64_9.dll
+        after WhisperModel(cuda)      cudnn64_9.dll          <- no cuBLAS
+        after one transcribe()        cudnn64_9, cublas64_12, cublaslt64_12
+
+    cuDNN ships inside the ctranslate2 wheel; cuBLAS comes from the CUDA Toolkit
+    and is simply absent on a machine that never installed it. So construction
+    cannot fail on its absence, the ladder's "it loaded" answers a DIFFERENT
+    QUESTION than "it runs", and the engine falls into a loop that fails
+    identically forever while every status field reads healthy.
+
+    ⚠ This file's own header has said since 2026-12-20: "cuBLAS 12 and cuDNN 9
+    must exist — cuDNN ships inside the ctranslate2 wheel, cuBLAS does not and
+    comes from the CUDA Toolkit." The fact was written one screen above the
+    ladder that could not see it. Knowing a dependency is external is not the
+    same as checking for it, and a comment never checks anything.
+
+    ⚠ vad_filter MUST STAY FALSE. With the VAD on, a second of digital silence
+    is discarded before the encoder runs — no inference, no cuBLAS, and this
+    function would pass on exactly the machine it was written to catch. The
+    check has to reach the matrix multiply, which is what the DLL is for.
+
+    ⚠ THE GENERATOR MUST BE DRAINED. transcribe() returns a lazy generator and
+    does no work until it is consumed; dropping the result on the floor would
+    make this function always pass. That is the instrument's own failure mode,
+    and earEngine.test.ts pins it under "a candidate is not accepted until it
+    has actually transcribed something" — verified to fail when the drain is
+    removed, which is the only thing that says the pin works.
+    """
+    import numpy as np
+
+    # One second of silence at the model's own rate. Small enough to cost
+    # ~0.1 s on a GPU and ~0.4 s on a CPU, long enough to be a real forward pass.
+    segments, _info = model.transcribe(
+        np.zeros(16000, dtype=np.float32),
+        language=None,
+        beam_size=1,
+        vad_filter=False,
+    )
+    for _ in segments:
+        pass
+
+
+def names_missing_cuda_library(message: str) -> bool:
+    """Is this failure "a CUDA library is not on this machine"?
+
+    The one measured specimen, from ドック's company PC on 2026-12-24 and
+    reproduced here by removing the CUDA bin directory from PATH:
+
+        Library cublas64_12.dll is not found or cannot be loaded
+
+    ⚠ MATCHED ON THE SENTENCE, NOT ON THE LIBRARY NAME ALONE. "cublas" appears
+    in failures that are about the GPU rather than about the disk, and the
+    distinction decides whether the remaining cuda rungs are tried or skipped —
+    skipping them on an out-of-memory would throw away the int8 rung that 式's
+    Pascal card depends on. So both halves must be present: a library name AND
+    language about not being found or loadable.
+
+    ⚠ This is a STRING MATCH on another project's message and will go stale
+    without warning the day ctranslate2 rewords it. The cost of going stale is
+    bounded and known: the ladder goes back to hanging on the second cuda rung,
+    which is what it did before this existed. It is not a silent wrong answer.
+    """
+    low = message.lower()
+    named = any(lib in low for lib in ("cublas", "cudnn", "cudart", "cuda"))
+    absent = any(phrase in low for phrase in (
+        "is not found", "not found or cannot be loaded",
+        "cannot be loaded", "cannot open shared object",
+        "no such file", "could not load",
+    ))
+    return named and absent
+
+
+def load_working_model(whisper_model, name: str, device: str, compute_type: str):
+    """Walk the ladder and hand back the first candidate that LOADS AND RUNS.
+
+    Returns (model, (device, compute_type), attempts). `model` is None when
+    every candidate failed, and `attempts` then carries one line per candidate
+    saying which of the two steps it died at.
+
+    ⚠ A FUNCTION, NOT A LOOP INSIDE main(), AND THAT IS THE POINT.
+    This machine has no microphone (RDP session, "No Default Input Device
+    Available"), so the engine cannot be run end to end here at all — it dies
+    at the device stage, three stages before the one being fixed. The only
+    honest way to exercise the fix on the machine that cannot host it is for
+    the probe to call the SAME function production calls. A probe that
+    reassembles this loop would be checking a copy, and a copy agrees with the
+    original right up until the day someone edits one of them.
+    """
+    model = None
+    attempts: list = []
+    cuda_library_missing = ""
+    for dev, ct in compute_ladder(device, compute_type):
+        if dev in ("cuda", "auto") and cuda_library_missing:
+            # ⚠ NOT AN OPTIMISATION. MEASURED 2026-12-24, AND IT HANGS.
+            # With cuBLAS unreachable, the first cuda candidate loaded and then
+            # raised at inference in about three seconds — and constructing a
+            # SECOND cuda model after that never returned. Ten minutes, 30
+            # threads, 2% CPU: blocked, not working. Killed. So walking the rest
+            # of the cuda rungs would not merely waste time, it would hang the
+            # ear at startup — strictly worse for ドック than the per-utterance
+            # failure this function was written to fix.
+            #
+            # ⚠ And the rungs are pointless here on their own terms. Several
+            # cuda precisions are tried because a CARD may support one and not
+            # another (式's Pascal GTX 1060 takes int8 and refuses float16).
+            # A DLL that is not on the disk is not a fact about precision at
+            # all; every remaining cuda rung fails for the identical reason.
+            #
+            # ⚠ Narrow on purpose: only "this library could not be loaded".
+            # An out-of-memory on int8_float16 CAN succeed on int8, so a blanket
+            # "any cuda error skips cuda" would throw away the rungs that earn
+            # their place.
+            attempts.append(f"{dev}/{ct}: skipped: {cuda_library_missing}")
+            continue
+        try:
+            model = whisper_model(name, device=dev, compute_type=ct,
+                                  download_root=str(MODELS_DIR))
+        except Exception as e:
+            attempts.append(f"{dev}/{ct}: load: {type(e).__name__}: {e}")
+            log(f"  {dev}/{ct} refused at load — {type(e).__name__}: {e}")
+            # Same rule on this side. A load that died because cudart is absent
+            # says nothing about the next precision either.
+            if dev in ("cuda", "auto") and names_missing_cuda_library(str(e)):
+                cuda_library_missing = f"{type(e).__name__}: {e}"
+            continue
+        try:
+            # ⚠ The candidate is not accepted until it has RUN. See
+            # prove_inference: construction does not load cuBLAS, so without
+            # this the ladder hands back a device that fails on every
+            # utterance and reports itself healthy while doing it.
+            prove_inference(model)
+        except Exception as e:
+            # ⚠ "at inference", not "refused", and the distinction is the whole
+            # diagnosis: a load failure is about the precision this card
+            # supports, an inference failure is about a library that is not on
+            # the machine. A reader who sees both words knows which one to go
+            # install.
+            attempts.append(f"{dev}/{ct}: inference: {type(e).__name__}: {e}")
+            log(f"  {dev}/{ct} loaded but failed at inference"
+                f" — {type(e).__name__}: {e}")
+            if dev in ("cuda", "auto") and names_missing_cuda_library(str(e)):
+                cuda_library_missing = f"{type(e).__name__}: {e}"
+            # ⚠ Dropped on purpose. A model that cannot run must not be the
+            # value this returns if the ladder then runs out of candidates.
+            model = None
+            continue
+        if (dev, ct) != (device, compute_type):
+            # ⚠ Said out loud. cpu/int8 transcribes at roughly real time where
+            # cuda/float16 runs twenty times faster, so a silent fall-back
+            # would turn "the ears are slow" into a mystery. ふわふわ's 180W,
+            # 2026-12-21: float16 on its GPU raised "the target device or
+            # backend do not support efficient float16 computation", which is
+            # a fact about that machine, not about Memorhiza.
+            log(f"  using {dev}/{ct} instead of {device}/{compute_type}")
+            # ⚠ The reason, in the same breath as the fall-back. ドック's PC
+            # will now land on cpu/int8 and WORK — at roughly real time instead
+            # of twenty times faster — and the only thing standing between it
+            # and the GPU is one DLL. Printing the refusals here is what lets a
+            # person decide whether to go get it; without them the fall-back is
+            # just "the ears are slow on this machine" with no next step.
+            for a in attempts:
+                log(f"    skipped {a}")
+            if any("cublas" in a.lower() for a in attempts):
+                # ⚠ RETRACTED THE SAME DAY IT WAS WRITTEN, 2026-12-24, kept
+                # verbatim because the retraction is the lesson: "The ear works
+                # as it is — this only buys back GPU speed." I wrote that before
+                # measuring the CPU, and then measured it: 4 s of audio takes
+                # 8.66 s on the Japanese model here. Chunks are queued and never
+                # dropped, so that is a backlog growing for as long as anyone
+                # speaks. "Works" was true about the code and false about the ear.
+                log("    cuBLAS 12 is MISSING on this machine, and the CPU"
+                    " fall-back below may not keep up with speech: measured"
+                    " 2026-12-24 on one machine, 4s of audio took 8.7s with the"
+                    " Japanese model and 5.6s with medium. The backlog in the"
+                    " lines below is the number to watch.")
+                log("    cuBLAS does NOT ship with faster-whisper (cuDNN does);"
+                    " it comes from the CUDA Toolkit, or from pip:")
+                log(f"      {sys.executable} -m pip install nvidia-cublas-cu12")
+                log("    (553 MB. This engine puts pip-installed CUDA libraries"
+                    " on PATH itself at startup, so nothing else is needed"
+                    " afterwards — see add_nvidia_dll_dirs. Measured on a 3090"
+                    " with it present: 4s of audio in 0.11s.)")
+        return model, (dev, ct), attempts
+    return None, (device, compute_type), attempts
+
+
 def input_devices(pa, loopback: bool):
     """(index, name, rate) for everything this mode can capture from.
 
@@ -772,38 +1057,28 @@ def run(args) -> int:
         f" [{dev_index}] {dev_name}"
         + (f" at {capture_rate} Hz" if loopback else ""))
 
+    if _NVIDIA_DLL_DIRS:
+        # ⚠ Said out loud for the same reason the fall-back is: a machine whose
+        # GPU works only because of a pip package needs that in the record, or
+        # the day somebody uninstalls it the ear silently becomes four times
+        # slower than speech with nothing to point at.
+        for d in _NVIDIA_DLL_DIRS:
+            log(f"CUDA libraries from pip added to PATH: {d}")
+
     STATE.set(phase="loading", detail=f"loading {args.model}")
     log(f"loading {args.model} ({args.device}/{args.compute_type}) into {MODELS_DIR}")
     t0 = time.time()
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    model = None
-    attempts = []
-    for dev, ct in compute_ladder(args.device, args.compute_type):
-        try:
-            model = WhisperModel(
-                args.model, device=dev, compute_type=ct,
-                download_root=str(MODELS_DIR),
-            )
-        except Exception as e:
-            attempts.append(f"{dev}/{ct}: {type(e).__name__}: {e}")
-            log(f"  {dev}/{ct} refused — {type(e).__name__}: {e}")
-            continue
-        if (dev, ct) != (args.device, args.compute_type):
-            # ⚠ Said out loud. cpu/int8 transcribes at roughly real time where
-            # cuda/float16 runs twenty times faster, so a silent fall-back
-            # would turn "the ears are slow" into a mystery. ふわふわ's 180W,
-            # 2026-12-21: float16 on its GPU raised "the target device or
-            # backend do not support efficient float16 computation", which is
-            # a fact about that machine, not about Memorhiza.
-            log(f"  using {dev}/{ct} instead of {args.device}/{args.compute_type}")
-        STATE.set(device_compute=f"{dev}/{ct}")
-        break
+    model, chosen, attempts = load_working_model(
+        WhisperModel, args.model, args.device, args.compute_type)
     if model is None:
         detail = " | ".join(attempts) or "no candidate was tried"
         STATE.set(phase="failed", detail=detail)
         log("MODEL FAILED, every combination refused:\n  " + "\n  ".join(attempts))
         return 4
-    log(f"model ready in {time.time() - t0:.1f}s")
+    STATE.set(device_compute="{}/{}".format(*chosen))
+    log(f"model ready and proven to run in {time.time() - t0:.1f}s"
+        " (loaded, then transcribed one second of silence)")
 
     sender = Sender(args.url)
     sender.start()
@@ -882,6 +1157,8 @@ def run(args) -> int:
     audio_q: "queue.Queue" = queue.Queue()
     blanks = Folded()
     shorts = Folded()
+    bad_transcribe = Folded()
+    fails = 0
     empty_seen = 0
 
     def on_audio(_recognizer, audio) -> None:
@@ -982,8 +1259,49 @@ def run(args) -> int:
                 text = "".join(s.text for s in segments).strip()
                 took = time.time() - t
             except Exception as e:
-                log(f"transcribe: {type(e).__name__}: {e}")
+                # ⚠ A TRANSCRIBE FAILURE THAT REPEATS IS NOT A HICCUP.
+                # 2026-12-24, ドック's company PC: this line printed once per
+                # utterance for the whole session and the loop continued, so
+                # the status kept reading phase "listening", device named,
+                # heard 0 — indistinguishable from a room where nobody spoke.
+                # He had to open the engine's own console to find out that the
+                # ear was dead. The level meter worked the entire time, which
+                # made it look MORE alive, not less.
+                #
+                # Folded so a single transient failure stays one line, and the
+                # key is the exception text so a DIFFERENT failure appearing
+                # mid-run is still news.
+                detail = f"{type(e).__name__}: {e}"
+                fails += 1
+                run = bad_transcribe.hit(detail)
+                if run:
+                    log(f"transcribe: {detail}"
+                        + (f" ({run} in a row)" if run > 1 else ""))
+                # ⚠ Published, not just printed. The threshold is deliberately
+                # small: three consecutive failures with a working capture is
+                # already a broken ear, and nothing downstream can tell the
+                # difference between a broken ear and a quiet room unless this
+                # field says so.
+                if fails >= 3:
+                    STATE.set(
+                        phase="failed",
+                        detail=f"transcription failing on every utterance"
+                               f" ({fails} so far) — {detail}",
+                    )
                 continue
+
+            # ⚠ THE FAILED FLAG MUST BE ABLE TO COME BACK DOWN, and the reset
+            # belongs HERE rather than in the `heard` branch: a chunk that
+            # transcribed to nothing still proves the model RAN. Putting the
+            # reset further down would leave an ear that recovered into silence
+            # permanently labelled broken, which is the same lie as the one
+            # above with the sign flipped.
+            if fails:
+                if fails >= 3:
+                    log(f"transcription recovered after {fails} failures")
+                    STATE.set(phase="listening", detail="")
+                fails = 0
+                bad_transcribe.reset()
 
             if not text:
                 # ⚠ RETRACTED 2026-12-21, kept verbatim because it was the
