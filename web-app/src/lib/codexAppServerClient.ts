@@ -43,6 +43,7 @@ import {
   mergeCodexRateLimits,
   parseCodexAccount,
   parseCodexLine,
+  parseCodexLoginStart,
   parseCodexModels,
   parseCodexRateLimits,
   parseCodexVersion,
@@ -50,6 +51,7 @@ import {
   redactCodexIdentifiers,
   type CodexAccount,
   type CodexExeCandidate,
+  type CodexLoginStart,
   type CodexModel,
   type CodexRateLimits,
   type CodexStatus,
@@ -158,6 +160,17 @@ type Conn = {
   cliVersion: string | null;
   experimental: boolean;
   rateLimits: CodexRateLimits | null;
+  /**
+   * loginId of a sign-in the person has been handed a link for and has not
+   * finished yet.
+   *
+   * ⚠ Measured 2026-12-25: THIS process holds the 127.0.0.1:1455 callback
+   * listener (the listener's owning pid was this child's pid). Killing the
+   * server while somebody is on the OpenAI page kills the callback, and the
+   * browser lands on a dead port with no error on this side. So
+   * stopCodexAppServer refuses while this is set.
+   */
+  pendingLoginId: string | null;
   closed: boolean;
   closeReason: string | null;
 };
@@ -218,6 +231,13 @@ function wire(conn: Conn): void {
         conn.notices.push(parsed.method);
         if (parsed.method === 'account/rateLimits/updated') {
           conn.rateLimits = mergeCodexRateLimits(conn.rateLimits, parsed.params);
+        }
+        // The sign-in finished, one way or the other: the 1455 listener is
+        // gone, so the server may be stopped again. Cleared on FAILURE too —
+        // a flag that only cleared on success would make a cancelled sign-in
+        // pin this child process alive until the house restarted.
+        if (parsed.method === 'account/login/completed') {
+          conn.pendingLoginId = null;
         }
         fanOut(conn, parsed.method, parsed.params);
         continue;
@@ -318,6 +338,7 @@ async function start(): Promise<Conn> {
     cliVersion: null,
     experimental: false,
     rateLimits: null,
+    pendingLoginId: null,
     listeners: new Set(),
     closed: false,
     closeReason: null,
@@ -618,17 +639,60 @@ export async function readCodexStatusForLog(): Promise<CodexStatus> {
 }
 
 /**
+ * Begin a ChatGPT sign-in and hand back the link for a person to click.
+ *
+ * Returns `{ authUrl, loginId }`, or throws with a sentence. The measurement
+ * notes — including why Memorhiza does not open a browser itself, and why this
+ * cannot be done from the phone — are on `parseCodexLoginStart`.
+ */
+export async function startCodexLogin(): Promise<CodexLoginStart> {
+  const conn = await getCodexAppServer();
+  const started = parseCodexLoginStart(await callRaw(conn, 'account/login/start', { type: 'chatgpt' }));
+  if (!started) throw new Error('Codex did not return a sign-in link.');
+  conn.pendingLoginId = started.loginId;
+  return started;
+}
+
+/**
+ * Abandon a sign-in the person started and did not finish.
+ *
+ * ⚠ Clears the flag whatever the server answers, including `notFound`: the
+ * point of the flag is "is the 1455 listener still somebody's", and a cancel
+ * that the server has already forgotten means it is not.
+ */
+export async function cancelCodexLogin(loginId: string): Promise<string> {
+  const conn = await getCodexAppServer();
+  try {
+    const res = (await callRaw(conn, 'account/login/cancel', { loginId })) as Record<string, unknown>;
+    return typeof res?.status === 'string' ? res.status : 'canceled';
+  } finally {
+    if (conn.pendingLoginId === loginId) conn.pendingLoginId = null;
+  }
+}
+
+/** The loginId a person is mid-way through, or null. */
+export function pendingCodexLoginId(): string | null {
+  return G.__nx_codex_app_server?.pendingLoginId ?? null;
+}
+
+/**
  * Stop the resident server.
  *
  * ⚠ `taskkill /T /F` on Windows, because `child.kill()` would leave whatever
  * Codex started behind (this house has no process groups). The tree kill is
  * best-effort: it is spawned, not awaited, and its failure is not reported,
  * since the caller's question is "is the server gone", which `kill()` answers.
+ *
+ * ⚠ REFUSES while a sign-in is pending (measured 2026-12-25: this child owns
+ * the 127.0.0.1:1455 callback listener). Returns false when it refused, so a
+ * caller that needs the server gone can say why it is not.
  */
-export function stopCodexAppServer(): void {
-  const conn = G.__nx_codex_app_server;
+export function stopCodexAppServer(opts?: { force?: boolean }): boolean {
+  const live = G.__nx_codex_app_server;
+  if (live && !live.closed && live.pendingLoginId && !opts?.force) return false;
+  const conn = live;
   G.__nx_codex_app_server = null;
-  if (!conn || conn.closed) return;
+  if (!conn || conn.closed) return true;
   conn.closed = true;
   conn.closeReason = 'The Codex app-server was stopped.';
   for (const [, p] of conn.pending) {
@@ -649,4 +713,5 @@ export function stopCodexAppServer(): void {
       /* best effort */
     }
   }
+  return true;
 }

@@ -61,6 +61,8 @@ import { placeAnnouncedUser } from '@/lib/announcedUser';
 import { retiredModelLabel } from '@/lib/retiredModels';
 import { parseSnapshot, viewWindow, weekPace, WEEK_MS, type ClaudeUsageSnapshot, type WindowView } from '@/lib/claudeUsage';
 import { isOpenCodeModel, parseGoUsage, windowPace, monthWindowStart, type GoUsageSnapshot, openCodeGoHandoffRows } from '@/lib/opencodeGo';
+import { isCodexModel, codexGaugeWindow } from '@/lib/codexAppServer';
+import { useCodexStatus } from '@/lib/useCodexStatus';
 import { aiStudioHandoffRows, isAiStudioModel, aiStudioSoulPlacementOf, type AiStudioSoulPlacement } from '@/lib/aiStudioBridge';
 import { buildSoulExport, soulExportFilename } from '@/lib/soulExport';
 import { defaultSummaryHintForLang } from '@/lib/summaryHint';
@@ -2581,7 +2583,81 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       </div>
     );
   };
+  // Codex subscription allowances (5-hour / weekly). Shown ONLY while this
+  // conversation's vessel is on the `codex/` prefix.
+  //
+  // ⚠ The shared hook deliberately does not poll, because a timer there would
+  // start a child process for somebody who is not using this route. On this
+  // branch the process is already running — the turn itself uses it — so the
+  // asking is done here, on the same schedule as the Go gauge: on show, every
+  // 15s while a turn runs, once when it ends (the effect re-runs when
+  // `loading` flips), and every 5 min at rest.
+  //
+  // ⚠ DURING a turn the server already merges `account/rateLimits/updated`
+  // pushes into the resident connection, so what this fetch reads mid-turn is
+  // fresher than a plain read would be — but the browser still has to ask,
+  // because nothing pushes to the browser.
+  const isCodexRoute = isCodexModel(effSpecificModel);
+  const { status: codexStatus, reload: codexReloadUsage } = useCodexStatus({ enabled: isCodexRoute });
+  useEffect(() => {
+    if (!isCodexRoute) return;
+    let alive = true;
+    void codexReloadUsage();
+    const id = setInterval(() => { if (alive) void codexReloadUsage(); }, loading ? 15000 : 300000);
+    return () => { alive = false; clearInterval(id); };
+  }, [isCodexRoute, loading, codexReloadUsage]);
+  const renderCodexGauge = (mobile: boolean) => {
+    const rl = codexStatus?.rateLimits ?? null;
+    const five = viewWindow(codexGaugeWindow(rl?.primary), usageNow);
+    const week = viewWindow(codexGaugeWindow(rl?.secondary), usageNow);
+    // ⚠ The window START comes from the server's own `windowDurationMins`, not
+    // from subtracting seven days. Codex is the only route in this house that
+    // states the length (codexGaugeWindow).
+    const wStart = codexGaugeWindow(rl?.secondary)?.startsAt ?? null;
+    const wPace = week.state === 'live' && wStart !== null ? windowPace(week, usageNow, wStart) : null;
+    const hm = (ms: number) => new Date(ms).toLocaleTimeString([], houseOpts({ hour: '2-digit', minute: '2-digit' }));
+    const dt = (ms: number) => new Date(ms).toLocaleString([], houseOpts({ month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }));
+    const short = (v: WindowView) => (v.state === 'live' ? `${v.pct}%` : '—');
+    const line = (label: string, v: WindowView, fmt: (ms: number) => string) =>
+      v.state === 'live'
+        ? `${label}: ${v.pct}%` + (v.resetsAt ? ` (${t('chat.usage.resets').replace('{time}', fmt(v.resetsAt))})` : '')
+        : v.state === 'reset'
+          ? `${label}: ${t('chat.usage.wasReset').replace('{time}', fmt(v.resetsAt))}`
+          : `${label}: ${t('chat.usage.unknown')}`;
+    const tip = [
+      t('chat.codexUsage.title'),
+      line(t('chat.usage.five'), five, hm),
+      line(t('chat.usage.week'), week, dt),
+      ...(wPace ? [
+        t('chat.goUsage.weekPace').replace('{pct}', String(wPace.elapsedPct))
+          + t(wPace.ahead ? 'chat.goUsage.ahead' : 'chat.goUsage.under'),
+        ...(wPace.catchUpAt ? [t('chat.goUsage.catchUp').replace('{time}', dt(wPace.catchUpAt))] : []),
+      ] : []),
+      // Said rather than inferred: the server reports these, and when it says
+      // an allowance is spent the screen must not read as a percentage alone.
+      ...(rl?.reachedType ? [t('chat.codexUsage.reached').replace('{which}', rl.reachedType)] : []),
+      ...(rl && !rl.ordinaryUsageAllowed ? [t('chat.codexUsage.blocked')] : []),
+      t('chat.codexUsage.note'),
+    ].join('\n');
+    const pct = five.state === 'live' ? five.pct : 0;
+    const barColor = pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-400' : 'bg-violet-500';
+    return (
+      <div className={`flex flex-col items-end gap-1 cursor-default ${mobile ? 'w-full pb-1' : 'min-w-[150px]'}`} title={tip}>
+        <div className="flex h-2 w-full rounded-full overflow-hidden bg-muted/60 border border-border/50">
+          <div className={barColor} style={{ width: `${pct}%` }} />
+        </div>
+        <div className="text-[10px] uppercase tracking-wider text-muted-foreground flex items-center gap-2 font-semibold whitespace-nowrap">
+          <span>{t('chat.usage.five')} {short(five)}{five.state === 'live' && five.resetsAt ? ` · ${hm(five.resetsAt)}` : ''}</span>
+          <span className={wPace?.ahead ? 'text-red-500' : undefined}>
+            {t('chat.usage.week')} {short(week)}{wPace ? ` / ${Math.round(wPace.elapsedPct)}%` : ''}
+          </span>
+          {rl && !rl.ordinaryUsageAllowed ? <span className="text-red-500">!</span> : null}
+        </div>
+      </div>
+    );
+  };
   const renderUsageGauge = (mobile: boolean) => {
+    if (isCodexRoute) return renderCodexGauge(mobile);
     if (isGoRoute) return renderGoGauge(mobile);
     if (!deliveryCtx.isOAuthClaude) return null;
     const five = viewWindow(claudeUsage?.fiveHour, usageNow);

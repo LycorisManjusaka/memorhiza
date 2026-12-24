@@ -31,9 +31,10 @@ import { useKeyPresence, useOpenCodeRates } from '@/lib/useKeyPresence';
 import { goRateShortTag, goRateView } from '@/lib/openCodeRates';
 import {
   CODEX_PREFIX, bareCodexModelId, isCodexModel, codexServes, codexDefaultModel,
-  codexEmptyReason, type CodexModel,
+  codexEmptyReason, codexOffersSignIn, type CodexModel,
 } from '@/lib/codexAppServer';
-import { useCodexStatus } from '@/lib/useCodexStatus';
+import { useCodexStatus, CODEX_CHANGED_EVENT } from '@/lib/useCodexStatus';
+import { parseCodexLoginStart } from '@/lib/codexAppServer';
 
 // Colour for a marked row in a native <select>.
 //
@@ -246,7 +247,7 @@ function GoRoute({
  * this select would have been the same mistake one layer down.
  */
 function RouteModelSelect({
-  options, prefix, known, labelKey, noteKey, model, onModel, keep, t, rateTag, rateNote, emptyNote,
+  options, prefix, known, labelKey, noteKey, model, onModel, keep, t, rateTag, rateNote, emptyNote, extra,
 }: {
   options: readonly { id: string; label: string }[];
   prefix: string;
@@ -273,6 +274,8 @@ function RouteModelSelect({
    * トカゲくん walked into the third one today.
    */
   emptyNote?: string | null;
+  /** Shown under `emptyNote`, on the same "only while the list is empty" rule. */
+  extra?: React.ReactNode;
 }) {
   const offered = options.filter((m) => !keep || keep(prefix + m.id));
   return (
@@ -308,7 +311,120 @@ function RouteModelSelect({
       {emptyNote && !offered.length && (
         <p className="text-[10px] text-amber-500 mt-1 leading-relaxed">{renderRich(emptyNote)}</p>
       )}
+      {/* Put directly under the reason, not on another screen: this is where a
+          person finds out they are signed out, and sending them elsewhere to
+          fix it is the defect トカゲくん named on 2026-12-24 about the ear's
+          speed row ("起動してるのに基本設定を見なければならない"). */}
+      {!offered.length ? extra : null}
       <p className="model-help text-[10px] text-muted-foreground mt-1 leading-relaxed">{renderRich(t(noteKey))}</p>
+    </div>
+  );
+}
+
+/**
+ * Sign in to ChatGPT for the Codex route (Stage 2b, 2026-12-25).
+ *
+ * ⚠ A LINK, not a spawned browser. The callback goes to 127.0.0.1:1455 on THIS
+ * machine and the person is already in a browser on it — looking at this very
+ * screen. Opening a window from the server would put it on whichever desktop
+ * the Node process sits on, which in this house can be session 0 (Layer 3).
+ *
+ * ⚠ The link is `target="_blank"` with `rel="noopener noreferrer"` because it
+ * leaves this origin.
+ *
+ * ⚠ While waiting, this polls /api/codex/status — the one thing the shared
+ * hook refuses to do on a timer, for the good reason that a timer would start a
+ * child process for somebody not using this route. Here the process is already
+ * running (login/start started it) and the person is mid-action, so the poll is
+ * bounded on both ends: it stops the moment the account reads signed-in, and it
+ * gives up after POLL_LIMIT_MS rather than running until the tab closes.
+ */
+function CodexSignIn({ t, reload }: { t: (k: string) => string; reload: () => Promise<void> }) {
+  const POLL_MS = 5000;
+  const POLL_LIMIT_MS = 3 * 60 * 1000;
+  const [phase, setPhase] = React.useState<'idle' | 'starting' | 'waiting' | 'failed'>('idle');
+  const [link, setLink] = React.useState<{ authUrl: string; loginId: string } | null>(null);
+  const [why, setWhy] = React.useState<string | null>(null);
+
+  // Abandon a started-but-unfinished sign-in when this unmounts, so the
+  // app-server stops refusing to be stopped (pendingLoginId).
+  const linkRef = React.useRef(link);
+  linkRef.current = link;
+  React.useEffect(() => () => {
+    const cur = linkRef.current;
+    if (cur) {
+      void fetch('/api/codex/login', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ loginId: cur.loginId }),
+      }).catch(() => {});
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (phase !== 'waiting') return;
+    let alive = true;
+    const startedAt = Date.now();
+    const id = setInterval(() => {
+      if (!alive) return;
+      if (Date.now() - startedAt > POLL_LIMIT_MS) { clearInterval(id); return; }
+      void reload();
+    }, POLL_MS);
+    return () => { alive = false; clearInterval(id); };
+  }, [phase, reload]);
+
+  const start = async () => {
+    setPhase('starting');
+    setWhy(null);
+    try {
+      const r = await fetch('/api/codex/login', { method: 'POST' });
+      const body = await r.json();
+      const parsed = parseCodexLoginStart(body);
+      if (!parsed) {
+        setWhy(typeof body?.error === 'string' ? body.error : t('model.route.codexLogin.failed'));
+        setPhase('failed');
+        return;
+      }
+      setLink(parsed);
+      setPhase('waiting');
+      window.dispatchEvent(new Event(CODEX_CHANGED_EVENT));
+    } catch (e) {
+      setWhy((e as Error).message);
+      setPhase('failed');
+    }
+  };
+
+  if (phase === 'waiting' && link) {
+    return (
+      <div className="mt-2 flex flex-col gap-1">
+        <a
+          href={link.authUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[11px] px-2 py-1 rounded border border-violet-500/60 text-violet-400 hover:bg-violet-500/10 w-fit"
+        >
+          {t('model.route.codexLogin.open')}
+        </a>
+        <p className="text-[10px] text-muted-foreground leading-relaxed">
+          {renderRich(t('model.route.codexLogin.waiting'))}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      <button
+        type="button"
+        onClick={() => void start()}
+        disabled={phase === 'starting'}
+        className="text-[11px] px-2 py-1 rounded border border-border hover:bg-muted/60 w-fit disabled:opacity-50"
+      >
+        {t(phase === 'starting' ? 'model.route.codexLogin.starting' : 'model.route.codexLogin.button')}
+      </button>
+      {why ? <p className="text-[10px] text-amber-500 leading-relaxed">{why}</p> : null}
+      <p className="text-[10px] text-muted-foreground leading-relaxed">
+        {renderRich(t('model.route.codexLogin.thisMachine'))}
+      </p>
     </div>
   );
 }
@@ -363,15 +479,20 @@ export default function FamilyModelPicker({
   // family. Asked on the ChatGPT tab, and on any tab already saved on the
   // route, so a folder holding `codex/...` still shows what it holds.
   const familyHasCodex = (FAMILY_ROUTES[family] ?? []).some((r) => r.id === 'codex');
-  const { status: codexStatus, loading: codexLoading } = useCodexStatus({
+  const { status: codexStatus, loading: codexLoading, reload: codexReload } = useCodexStatus({
     enabled: familyHasCodex || onCodexRoute,
   });
   const codexModels = codexStatus?.models ?? [];
   // The reason is decided by a pure function (lib/codexAppServer.ts); this only
   // turns the key into a sentence, and carries the measured failure text
   // verbatim rather than paraphrasing it.
+  // ⚠ ONE call, read twice: the sentence and the sign-in button must agree
+  // about why the list is empty. Calling codexEmptyReason again for the button
+  // would be one answer to two questions — the shape caught in stage 2 when the
+  // raw and the parsed form spelt the same fact differently.
+  const codexEmptyWhy = codexEmptyReason(codexStatus, codexLoading);
   const codexEmptyNote = (() => {
-    const why = codexEmptyReason(codexStatus, codexLoading);
+    const why = codexEmptyWhy;
     if (!why) return null;
     if (why === 'failed' && codexStatus?.error) {
       return t('model.route.codexFailed').replace('{why}', codexStatus.error);
@@ -426,6 +547,11 @@ export default function FamilyModelPicker({
         labelKey="model.route.codexModelLabel" noteKey="model.route.codexNote"
         model={model} onModel={onModel} keep={ks} t={t}
         emptyNote={codexEmptyNote}
+        /* ⚠ Only for 'signed-out'. Offering sign-in when the program is not
+           installed, or when the read failed, would be a signpost pointing at
+           a road that is not there — the person would press it, get an error
+           from a different cause, and learn nothing. */
+        extra={codexOffersSignIn(codexEmptyWhy) ? <CodexSignIn t={t} reload={codexReload} /> : null}
       />
     ) : (
     <>

@@ -736,3 +736,118 @@ export function codexDefaultModel(models: readonly CodexModel[]): string | null 
   if (!models.length) return null;
   return (models.find((m) => m.isDefault) ?? models[0]).id;
 }
+
+/* ------------------------------------------------------------------ *
+ * The two allowances, as the indicator shows them (Stage 5)
+ * ------------------------------------------------------------------ */
+
+/**
+ * One window in the shape the gauge already speaks (lib/claudeUsage.ts:
+ * utilization is a FRACTION, resetsAt is epoch MILLISECONDS), plus the one
+ * field no other route in this house carries.
+ *
+ * ⚠ `windowDurationMins` is why this conversion exists rather than the gauge
+ * reading CodexWindow directly. The weekly pace line needs the window's START,
+ * and for Claude and OpenCode that has to be reconstructed by subtracting seven
+ * days from the reset — a guess that is right only while the window really is
+ * seven days. Codex states the length, so the start is `resetsAt − duration`
+ * and nothing is assumed. Measured 2026-12-24: 300 and 10080 minutes.
+ */
+export type CodexGaugeWindow = {
+  utilization: number;
+  /** Epoch ms, or null when the server did not say. */
+  resetsAt: number | null;
+  /** Epoch ms, or null when either end is unknown. */
+  startsAt: number | null;
+};
+
+export function codexGaugeWindow(w: CodexWindow | null | undefined): CodexGaugeWindow | undefined {
+  if (!w) return undefined;
+  // usedPercent is 0–100 on the wire; the gauge's viewWindow multiplies by 100.
+  const utilization = Math.max(0, Math.min(1, w.usedPercent / 100));
+  const resetsAt = w.resetsAt === null ? null : w.resetsAt * 1000;
+  const mins = w.windowDurationMins;
+  const startsAt = resetsAt !== null && mins > 0 ? resetsAt - mins * 60_000 : null;
+  return { utilization, resetsAt, startsAt };
+}
+
+/* ------------------------------------------------------------------ *
+ * Signing in (Stage 2b)
+ * ------------------------------------------------------------------ */
+
+export type CodexLoginStart = { authUrl: string; loginId: string };
+
+/**
+ * WHAT SIGNING IN ACTUALLY IS, measured 2026-12-25 against the real binary.
+ *
+ *   account/login/start {type:'chatgpt'}
+ *     -> { type:'chatgpt', loginId, authUrl }
+ *        authUrl = https://auth.openai.com/oauth/authorize?…
+ *                  &redirect_uri=http://127.0.0.1:1455/auth/callback
+ *   account/login/cancel {loginId} -> { status:'canceled' }
+ *   account/login/completed  (notification) -> { success, loginId, error }
+ *
+ * Three consequences, all measured rather than reasoned:
+ *
+ *  1. MEMORHIZA DOES NOT OPEN A BROWSER. The flow needs a browser on THIS
+ *     machine, and the person asking is already looking at Memorhiza in one.
+ *     So the authUrl is handed over as a link they click. Spawning a window
+ *     would put a window on a desktop that may be session 0, or may be
+ *     somebody else's (Layer 3: "Windows Pro の対話セッションはちょうど1つ").
+ *
+ *  2. THE APP-SERVER ITSELF HOLDS 127.0.0.1:1455 — measured: the listener's
+ *     owning pid was the app-server's own pid, it appeared on login/start and
+ *     vanished on login/cancel. So stopping the resident server mid-login
+ *     kills the person's browser flow. `stopCodexAppServer` refuses while a
+ *     login is pending for exactly that reason.
+ *
+ *  3. ⚠ IT CANNOT BE DONE FROM THE PHONE. The callback goes to 127.0.0.1 — a
+ *     browser on the phone reaching Memorhiza over the VPN would send the
+ *     callback to the PHONE's own localhost and the sign-in would never
+ *     complete, with no error anywhere. The screen says so in words.
+ *
+ * ⚠ RETRACTED, same day it was written: codexPresenceMeaning() above says the
+ * sign-in state "is shown where the sign-in BUTTON is (Preferences, Stage 2b)".
+ * It is not. The button is in the PICKER, next to the 'signed-out' note —
+ * because that is where a person discovers they are signed out, and sending
+ * them to another screen to fix it is the exact defect トカゲくん named on
+ * 2026-12-24 about the ear's speed row ("起動してるのに基本設定を見なければ
+ * ならない"). Preferences holds no Codex section at all.
+ */
+/**
+ * Whether the screen should offer to sign in, given why the model list is empty.
+ *
+ * ⚠ A pure function rather than a condition inside the JSX, for the reason the
+ * ear's speed row proved on 2026-12-24: a gate written in the markup cannot be
+ * tested without rendering, and the existing stray-gate test only looks at
+ * `return null`.
+ *
+ * Only for 'signed-out'. Offering sign-in when the program is not installed, or
+ * when the read failed, is a signpost pointing at a road that is not there —
+ * the person presses it, gets an error from a different cause, and learns
+ * nothing. 'empty-list' is signed in already, so sign-in would fix nothing.
+ */
+export function codexOffersSignIn(
+  why: ReturnType<typeof codexEmptyReason>,
+): boolean {
+  return why === 'signed-out';
+}
+
+export function parseCodexLoginStart(raw: unknown): CodexLoginStart | null {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const authUrl = typeof r.authUrl === 'string' ? r.authUrl.trim() : '';
+  const loginId = typeof r.loginId === 'string' ? r.loginId.trim() : '';
+  if (!authUrl || !loginId) return null;
+  // ⚠ This string becomes an href. A local program is not an adversary, but a
+  // `javascript:` or `data:` url in an href is a different kind of thing than a
+  // sign-in page, and the check costs one line. Measured origin is
+  // auth.openai.com; the ORIGIN is deliberately not hard-coded, because that is
+  // the other side's to change and a stale allow-list would break sign-in
+  // silently (lib/retiredModels.ts has the same reasoning for model ids).
+  try {
+    if (new URL(authUrl).protocol !== 'https:') return null;
+  } catch {
+    return null;
+  }
+  return { authUrl, loginId };
+}
