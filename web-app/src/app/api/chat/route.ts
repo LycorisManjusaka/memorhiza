@@ -427,7 +427,7 @@ import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { bareCodexModelId, isCodexModel } from '@/lib/codexAppServer';
 import { runCodexTurn } from '@/lib/codexAppServerClient';
-import { codexEnvironmentNotice, codexHistoryItems, codexTurnInput, codexUsageFrame } from '@/lib/codexTurn';
+import { codexHistoryItems, codexTurnInput, codexUsageFrame } from '@/lib/codexTurn';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons, describeAiStudioWhiteWindow } from '@/lib/aiStudioRoundResults';
@@ -10399,7 +10399,6 @@ export async function POST(req: Request) {
           registerActiveTurnStop(() => { try { controller.close(); } catch {} try { turnAbort.abort(); } catch {} });
           enqueue(modelSelectedPayload);
           try {
-            const lang: 'ja' | 'en' = (uiLang || language) === 'ja' ? 'ja' : 'en';
             const rawMsgs: any[] = Array.isArray(messages) ? messages : [];
 
             // The last user message is the turn's INPUT; everything before it
@@ -10412,18 +10411,17 @@ export async function POST(req: Request) {
             }
             const historyMsgs = cut >= 0 ? rawMsgs.slice(0, cut) : rawMsgs;
             const lastUser = cut >= 0 ? rawMsgs[cut] : null;
-            const lastText = typeof lastUser?.content === 'string'
-              ? lastUser.content
-              : Array.isArray(lastUser?.content)
-                ? lastUser.content.filter((p: any) => p?.type === 'text').map((p: any) => p.text).join('\n')
-                : '';
 
-            // ⚠ The notice is prepended to the TURN INPUT, not to
-            // baseInstructions. The soul owns baseInstructions; a notice mixed
-            // in there would be indistinguishable from the being's own
-            // self-description the next time anybody read it back.
-            const notice = codexEnvironmentNotice(lang);
-            const input = codexTurnInput(`${notice}\n\n${lastText}`.trim());
+            // The whole content, not a flattened string: codexTurnInput reads
+            // the text AND the pictures from the same value (2026-12-24 — an
+            // attached image used to be dropped here in silence).
+            //
+            // ⚠ An empty array is possible — a log that ends on an assistant
+            // turn after a Stop has no last user message — and whether
+            // `turn/start` accepts one has NOT been measured. So the previous
+            // behaviour is kept for that case rather than changed blind.
+            const input = codexTurnInput(lastUser?.content);
+            if (input.length === 0) input.push({ type: 'text', text: '' });
 
             let sawAnyText = false;
             let lastBreakdown: unknown = null;

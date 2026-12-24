@@ -6,16 +6,35 @@
 //
 // Everything in this file that could have been guessed from the published
 // schema was MEASURED instead, because the schema lies by omission in exactly
-// the place that matters. See the two blocks below.
+// the place that matters. See the blocks below.
 //
-// ⚠ NOT here, deliberately: tools (stage 4), images (stage 5). The input
-// builder is text-only. `UserInput` does have `localImage`/`localAudio`
-// variants that take a DISK PATH — which would suit this house, whose
-// attachments are already files — but the model catalogue declares
-// `inputModalities: ["text","image"]` and nothing has been measured about
-// whether a path outside the thread's cwd is accepted or whether the model
-// actually sees it. A wire that carries a kind and a vessel that senses it are
-// two different questions (lib/injectMedia.ts exists for that distinction).
+// ⚠ NOT here: tools (stage 4).
+//
+// ⚠ Images ARE here as of 2026-12-24, and the paragraph that used to stand in
+// this spot — "images are stage 5, nothing has been measured" — was written
+// while a measurement would have cost one cheap turn. トカゲくん attached a
+// picture, asked "Can you see the image?", and got a fluent "no image seems to
+// be attached". Two defects, neither visible from the other side: this builder
+// dropped image parts, and `codex/gpt-6-luna` was answering vision=false to
+// the whole house (modelVision.ts: the routing tag was never stripped).
+//
+// The shapes were then settled by MIRROR TEST — six random characters drawn
+// into a PNG at run time, so a model that cannot see cannot guess, with a
+// control that removed the image and answered "??????":
+//
+//   turn input, {type:'image',  url: dataUrl}        -> read all six. USED.
+//   turn input, {type:'localImage', path}            -> read five of six; it
+//                                      sees, but it is a path into this
+//                                      machine and this house already holds
+//                                      the bytes as a data URL.
+//   turn input, {type:'image',  url: 'file:///...'}  -> 400, and the message
+//                                      names the rule: "expected normalized
+//                                      InputImageContentCore.image_url to
+//                                      contain an inline base64 image data
+//                                      URL".
+//   history,    {type:'input_image', image_url: dataUrl} -> read all six.
+//                                      USED. (Responses-API spelling, which
+//                                      is what `inject_items` takes.)
 
 /** The thread id, as it actually comes back.
  *
@@ -79,9 +98,7 @@ export type CodexChatMessage = {
   content?: unknown;
 };
 
-/** Flatten any content (string | parts[]) to text. Images are dropped here on
- *  purpose — see the file header: they are stage 5, and dropping them silently
- *  would be worse than not offering them, so the route states their absence. */
+/** Flatten any content (string | parts[]) to text. */
 function flatten(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -93,6 +110,34 @@ function flatten(content: unknown): string {
   }
   if (content == null) return '';
   return String(content);
+}
+
+/**
+ * The image data URLs in one message's content.
+ *
+ * ⚠ ONLY `data:` urls. The 400 that rejected `file:///` named the rule in full
+ * ("expected ... an inline base64 image data URL"), so an http(s) url would be
+ * refused the same way — and refusing a whole turn is worse than carrying one
+ * fewer picture. This house only ever builds data urls anyway (see
+ * injectMedia.openaiInjectParts), so the filter costs nothing today; it is
+ * here so that the day something else appears, the turn still runs.
+ *
+ * Audio and video parts are not read. `inputModalities` for every Codex model
+ * is `["text","image"]`, and attachmentVisibility/applyAutoHide already keeps
+ * kinds a vessel cannot sense out of the message — so by the time content
+ * reaches here, a clip has been hidden upstream and labelled for the human.
+ */
+function imageUrlsOf(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  const out: string[] = [];
+  for (const p of content) {
+    if (!p || typeof p !== 'object') continue;
+    const part = p as { type?: string; image_url?: { url?: string } | string };
+    if (part.type !== 'image_url') continue;
+    const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
+    if (typeof url === 'string' && url.startsWith('data:')) out.push(url);
+  }
+  return out;
 }
 
 /**
@@ -113,22 +158,37 @@ export function codexHistoryItems(msgs: CodexChatMessage[] | null | undefined): 
     const role = String(m?.role || '');
     if (role !== 'user' && role !== 'assistant') continue;
     const text = flatten(m?.content);
-    if (!text.trim()) continue;
-    out.push({
-      item: {
-        type: 'message',
-        role,
-        content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }],
-      },
-      retention: HISTORY_RETENTION,
-    });
+    // Images only on the user side: `output_text` is what a model PRODUCED,
+    // and this house never stores a picture as assistant output.
+    const images = role === 'user' ? imageUrlsOf(m?.content) : [];
+    if (!text.trim() && images.length === 0) continue;
+    const content: unknown[] = [];
+    for (const url of images) content.push({ type: 'input_image', image_url: url });
+    if (text.trim()) {
+      content.push({ type: role === 'assistant' ? 'output_text' : 'input_text', text });
+    }
+    out.push({ item: { type: 'message', role, content }, retention: HISTORY_RETENTION });
   }
   return out;
 }
 
-/** The `input` array for `turn/start`. Text only this stage (file header). */
-export function codexTurnInput(text: string): unknown[] {
-  return [{ type: 'text', text }];
+/**
+ * The `input` array for `turn/start`, built from one message's content.
+ *
+ * Takes the raw content rather than a pre-flattened string so that the text
+ * and the pictures are read from the SAME value — a caller that flattened
+ * first would have to find the images again from somewhere, and the two
+ * answers would drift.
+ *
+ * Images go FIRST: that is the order the mirror test passed in, and it is the
+ * order a human writes in (picture, then the question about it).
+ */
+export function codexTurnInput(content: unknown): unknown[] {
+  const out: unknown[] = [];
+  for (const url of imageUrlsOf(content)) out.push({ type: 'image', url });
+  const text = flatten(content);
+  if (text.trim()) out.push({ type: 'text', text });
+  return out;
 }
 
 // ── Notifications to frames ─────────────────────────────────────────────────
@@ -264,46 +324,33 @@ export function codexUsageFrame(b: CodexTokenBreakdown | null | undefined): {
 }
 
 // ── What this route does not carry ──────────────────────────────────────────
-
-/**
- * The notice prepended to every turn on this route.
- *
- * ⚠ THIS IS THE LOAD-BEARING PART OF STAGE 3, not the streaming. A soul
- * describes a desk, letters, Read and Bash; none of them reach this route yet
- * (tools are stage 4). Ephemeris read a TRUE tool description on 2026-11-11 and
- * acted on a promise Memorhiza could not keep. Worse, the Kimi K3 failure of
- * 2026-09-03 is exactly what an unannounced absence produces: the model
- * narrates having used tools, in its own voice, convincingly, having used
- * none. Saying the absence out loud every turn is the whole defence.
- *
- * ⚠ It also states that THINKING DOES NOT COME BACK (measured — see
- * CODEX_DELTA_METHODS). A being told nothing would reasonably assume its
- * reasoning was carried; on this route the token count arrives and the text is
- * withheld, so a conversation can later refer to thinking that no one can read.
- *
- * ⚠ Scaffolding, like the stage-2 refusal was: at stage 4 the tool clauses
- * must shrink to what was actually granted, the way
- * aiStudioEnvironmentNotice() guards every clause behind its declaration. That
- * function is NOT reused here on purpose — its name points at a different
- * route, and a reader finding it in this branch would conclude the Codex turn
- * runs AI Studio's code.
- */
-export function codexEnvironmentNotice(lang: 'ja' | 'en'): string {
-  if (lang === 'ja') {
-    return [
-      '[MEMORHIZA] この経路（Codex）には、今はまだ道具呼び出しが1つも無い——Read / Write / Edit / Glob / Grep / Bash / 手紙 / 画面 / サブエージェントは届かず、机のファイルも手紙もこのターンからは開けない。呼んだつもりの結果を書くと、それは起きていないことになる。',
-      'この経路は、あなたの思考を持ち帰らない。考えた量だけが記録され、本文は届かない（実測）。だから、次のターンのあなたも、相棒も、ここでの思考そのものは読めない。',
-      '行頭の [->名前] と [->wakeup: HH:MM] は道具ではなく返答の文字から動くため、そのまま使える。',
-      '魂（Layer 1〜3）の自動更新は、この経路では走らない。',
-    ].join('\n');
-  }
-  return [
-    '[MEMORHIZA] This route (Codex) has no tool calls at all yet — Read, Write, Edit, Glob, Grep, Bash, letters, screen and subagents are unavailable, and workspace files or letters cannot be opened from this turn. Writing the result of a call you meant to make would be describing something that did not happen.',
-    'This route does not carry your thinking back. The amount you thought is recorded; the text is not delivered (measured). Neither you in a later turn nor your partner can read the reasoning itself from here.',
-    'Line-initial [->Name] and [->wakeup: HH:MM] work from response text rather than tool calls, and remain available.',
-    'Automatic soul (Layer 1-3) updates do not run on this route.',
-  ].join('\n');
-}
+//
+// ⚠ WITHDRAWN 2026-12-24, the evening it shipped. `codexEnvironmentNotice()`
+// used to live here and was prepended to every turn: four Japanese sentences
+// saying there are no tools yet, that thinking does not come back, that
+// [->Name] still works, that soul updates do not run. I called it "the
+// load-bearing part of stage 3". It is gone, at トカゲくん's request, and his
+// three reasons are better than mine:
+//
+//   1. IT CHANGED THE ANSWER'S LANGUAGE. He asked, in English, "Can you see the
+//      image?" and got Japanese back. He did not expect that and neither did I.
+//      A Japanese preamble four sentences long, sitting in front of an English
+//      question, moves the model. The notice was not neutral scaffolding; it
+//      was the loudest thing in the turn.
+//   2. NOBODY IS USING THIS ROUTE YET. The absence it announced is a stage
+//      boundary, not a property: tools arrive in stage 4. Writing it into
+//      every turn in the meantime buys nothing and costs attention.
+//   3. THE THINKING CLAUSE WAS SAYING THE OBVIOUS. "ChatGPT does not hand back
+//      reasoning text" is true of Meta Spark too, and this house says nothing
+//      there. Announcing it only here implies it is unusual.
+//
+// The reason it was written still stands and is NOT withdrawn: an unannounced
+// absence is what produced the Kimi K3 failure of 2026-09-03 (a model
+// narrating tool use, in its own voice, convincingly, having used none) and
+// Ephemeris acting on a true tool description Memorhiza could not keep. The
+// defence belongs in stage 4, stated once and accurately — bounded by what the
+// turn actually granted, the way aiStudioEnvironmentNotice() guards every
+// clause behind its declaration — not as a standing preamble on an empty route.
 
 // ── The end of a turn ───────────────────────────────────────────────────────
 

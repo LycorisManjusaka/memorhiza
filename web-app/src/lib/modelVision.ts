@@ -21,10 +21,47 @@
 // Measured 2026-12-04.
 import { bareModelId } from './opencodeGo';
 import { bareAiStudioModelId } from './aiStudioBridge';
+import { bareCodexModelId } from './codexAppServer';
 
-/** Strip every routing tag, in either order, so a lookup sees the bare id. */
+/** Strip every routing tag, in either order, so a lookup sees the bare id.
+ *
+ * ⚠ FOUR tags, not two — and the two added on 2026-12-24 were BOTH already
+ * failing in production, in exactly the way the header above describes.
+ *
+ *   `codex/gpt-6-luna`           -> vision false, while `gpt-6-luna` is true
+ *   `opencode/go/kimi-k3.2-flash` -> vision false, while `kimi-k3.2-flash` is true
+ *
+ * The first is mine, one day old (stage 2 of the Codex route invented the tag
+ * and nothing counted this function as a consumer). トカゲくん found it from the
+ * outside: he attached an image, Codex answered "no image is attached", and the
+ * attachment badge showed `目 gemini-3.5-flash-lite` — a model that CAN see,
+ * declared blind, so the picture went through the paid eyes bridge and the
+ * description did not reach this route either.
+ *
+ * The second is older and wider. `bareModelId()` strips `opencode/` and KEEPS
+ * `go/` on purpose: `go/kimi-k3.2-flash` is the id the Go endpoint is actually
+ * called with, so that function answers "what do I send", not "which weights
+ * are these". The tables below were written on the opposite assumption — the
+ * comment above the Go block says "Since bareModelId() strips the routing tag"
+ * — so the six ids measured on the Go lane on 2026-11-27 (2/2 each, mirrored
+ * halves) and `kimi-k3.2-flash` measured 2026-12-23 (4/4 mirror) have sat in
+ * the default-deny lane ever since. Two separate measurement sessions proved
+ * those models can see, and no caller could read the answer.
+ *
+ * A capability answer of "no" is not the conservative choice when the real
+ * answer is "yes": it spends money on the eyes bridge and it tells the being it
+ * is blind.
+ */
 function bareRouteId(id?: string | null): string {
-  return bareAiStudioModelId(bareModelId(id || '') || '');
+  const noRoute = bareAiStudioModelId(bareModelId(id || '') || '');
+  // Codex first: its tag is this house's own, and bareCodexModelId is the one
+  // place that knows the prefix (a second copy of the string here is how the
+  // two drift apart).
+  const noCodex = bareCodexModelId(noRoute);
+  // Then OpenCode's vendor segment. Stripped HERE rather than in bareModelId
+  // because the two functions answer different questions and only this one
+  // wants the weights.
+  return noCodex.replace(/^go\//, '');
 }
 
 export const VISION_CAPABLE_MODELS = new Set<string>([

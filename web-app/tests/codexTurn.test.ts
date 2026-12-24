@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   CODEX_DELTA_METHODS,
-  codexEnvironmentNotice,
   codexFrameFor,
   codexHistoryItems,
   codexThreadIdOf,
@@ -167,29 +166,92 @@ test('usage: cached is inside input, and reasoning is inside output', () => {
   assert.equal(codexUsageFrame({ inputTokens: 0, outputTokens: 0 }), null);
 });
 
-test('the environment notice names the two absences a being would otherwise assume', () => {
-  // ⚠ This is the load-bearing part of stage 3, not the streaming. Ephemeris
-  // read a TRUE tool description on 2026-11-11 and acted on a promise
-  // Memorhiza could not keep; the Kimi K3 failure of 2026-09-03 is what an
-  // unannounced absence produces — the model narrates tool use, in its own
-  // voice, convincingly, having used none.
-  for (const lang of ['ja', 'en'] as const) {
-    const n = codexEnvironmentNotice(lang);
-    assert.ok(n.includes('[MEMORHIZA]'), `${lang}: the notice must be marked as the house's`);
-    assert.ok(/Read/.test(n) && /Bash/.test(n), `${lang}: the missing tools must be named`);
-    // Thinking is not carried back — measured. A being told nothing would
-    // reasonably assume its reasoning survived.
-    assert.ok(
-      lang === 'ja' ? n.includes('思考') : /thinking/i.test(n),
-      `${lang}: the notice must say the thinking is not carried`,
-    );
-    // What DOES still work, so the absence does not read as total.
-    assert.ok(n.includes('[->'), `${lang}: line-initial routing still works and must be said`);
-  }
+test('nothing of this house is prepended to the turn input', () => {
+  // ⚠ WITHDRAWN 2026-12-24: a four-sentence Japanese preamble used to ride in
+  // front of every turn. トカゲくん asked "Can you see the image?" in English and
+  // got Japanese back — the preamble was the loudest thing in the turn and it
+  // moved the answer's language. This holds the withdrawal: the input a being
+  // sends must be the input that goes.
+  const src = read('src/app/api/chat/route.ts');
+  const branch = src.slice(src.indexOf('else if (isCodexModel('), src.indexOf('else if (useOpenCodeGo'));
+  assert.ok(branch.length > 500, 'the Codex branch must be found for this test to mean anything');
+  assert.ok(
+    !/codexTurnInput\(`/.test(branch),
+    'the turn input must be the message content, not a template with something prepended',
+  );
+  assert.ok(
+    !branch.includes('[MEMORHIZA]'),
+    'no house notice may be prepended to a Codex turn (withdrawn 2026-12-24)',
+  );
 });
 
-test('turn input is a text user-input item', () => {
+test('turn input carries the text and the pictures from one content value', () => {
   assert.deepEqual(codexTurnInput('hello'), [{ type: 'text', text: 'hello' }]);
+
+  // ⚠ The shape is `{type:'image', url}` with a data URL — MEASURED by mirror
+  // test 2026-12-24 (six random characters in a PNG, read back correctly; the
+  // no-image control answered "??????"). `file:///` is a 400 whose message
+  // names the rule: "expected ... an inline base64 image data URL".
+  const dataUrl = 'data:image/png;base64,AAAA';
+  assert.deepEqual(
+    codexTurnInput([
+      { type: 'text', text: 'what is this?' },
+      { type: 'image_url', image_url: { url: dataUrl } },
+    ]),
+    [{ type: 'image', url: dataUrl }, { type: 'text', text: 'what is this?' }],
+    'images come first, then the text',
+  );
+
+  // A picture with no words is a whole message in this house.
+  assert.deepEqual(
+    codexTurnInput([{ type: 'image_url', image_url: { url: dataUrl } }]),
+    [{ type: 'image', url: dataUrl }],
+  );
+
+  // Anything that is not an inline data URL would take the WHOLE turn down
+  // with a 400, so it is dropped and the turn still runs.
+  assert.deepEqual(
+    codexTurnInput([
+      { type: 'image_url', image_url: { url: 'file:///C:/x.png' } },
+      { type: 'image_url', image_url: { url: 'https://example.com/x.png' } },
+      { type: 'text', text: 'still asks' },
+    ]),
+    [{ type: 'text', text: 'still asks' }],
+  );
+
+  // Audio/video parts are not read here: every Codex model declares
+  // `inputModalities: ["text","image"]`.
+  assert.deepEqual(
+    codexTurnInput([
+      { type: 'input_audio', input_audio: { data: 'x', format: 'mp3' } },
+      { type: 'text', text: 'q' },
+    ]),
+    [{ type: 'text', text: 'q' }],
+  );
+});
+
+test('history carries user pictures as input_image and never assistant ones', () => {
+  // The Responses-API spelling, which is what `inject_items` takes — measured
+  // the same evening, same mirror, same control.
+  const dataUrl = 'data:image/png;base64,BBBB';
+  const items = codexHistoryItems([
+    { role: 'user', content: [{ type: 'text', text: 'look' }, { type: 'image_url', image_url: { url: dataUrl } }] },
+    { role: 'assistant', content: [{ type: 'image_url', image_url: { url: dataUrl } }, { type: 'text', text: 'I see' }] },
+    { role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl } }] },
+  ]) as any[];
+
+  assert.equal(items.length, 3);
+  assert.deepEqual(items[0].item.content, [
+    { type: 'input_image', image_url: dataUrl },
+    { type: 'input_text', text: 'look' },
+  ]);
+  // `output_text` is what a model PRODUCED; this house never stores a picture
+  // as assistant output, and an input_image on that side would be a claim the
+  // model made one.
+  assert.deepEqual(items[1].item.content, [{ type: 'output_text', text: 'I see' }]);
+  // A wordless picture is still a turn — the old builder skipped it entirely
+  // because it tested the flattened text.
+  assert.deepEqual(items[2].item.content, [{ type: 'input_image', image_url: dataUrl }]);
 });
 
 test('the connection-lost signal cannot be mistaken for a provider event', () => {
