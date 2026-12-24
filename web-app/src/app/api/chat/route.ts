@@ -428,6 +428,7 @@ import { isPdf, expandPdf, formatPdfText } from '@/lib/pdfExpand';
 import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { bareCodexModelId, isCodexModel } from '@/lib/codexAppServer';
+import { roadLabelSuffix } from '@/lib/roadLabel';
 import { runCodexTurn } from '@/lib/codexAppServerClient';
 import { codexHistoryItems, codexToolReply, codexTurnInput, codexUsageFrame, type CodexInlineImage } from '@/lib/codexTurn';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
@@ -3446,20 +3447,23 @@ function buildModelLabel(family: string, specificModel: string, thinking: boolea
   // Try to produce a clean "Claude Opus 4.7 Thinking" form. Falls back to
   // raw "<family> <specificModel>" if we don't recognize the pattern.
   let pretty = specificModel || '';
-  // DigitalOcean-served models keep their provider in the label — same bare
-  // model id exists on Z.AI at a different price, so the reader must be able
-  // to see which provider actually served this message.
-  if (pretty.startsWith('digitalocean/')) {
-    const suffixD = thinking ? ' Thinking' : '';
-    return family + ' ' + pretty.slice('digitalocean/'.length) + ' (DigitalOcean)' + suffixD;
-  }
+  // Which ROAD served this message, kept in the label because this house serves
+  // the same bare id on more than one of them, out of different wallets. The
+  // table and the reasoning live in lib/roadLabel.ts.
+  //
+  // ⚠ WAS A DIGITALOCEAN-ONLY SPECIAL CASE until 2026-12-25, with the reasoning
+  // spelled out for that one road and then three more roads added without it.
+  // The cost was a debugging session: a bare `gpt-6.2-sol` turn and a
+  // `codex/gpt-6.3-astra` turn produce byte-identical labels, so a ride that
+  // silently went to the metered OpenAI API was reported as "Codex で出力ゼロ".
+  const road = roadLabelSuffix(pretty);
   // Strip common prefixes like "moonshotai/" so labels stay tidy.
   if (pretty.includes('/')) pretty = pretty.split('/').pop()!;
   // OpenAI ids like "gpt-5.4-mini" read best with an uppercase "GPT" and the
   // original hyphens preserved — skip the generic title-casing below.
   if (/^gpt[-\d]/i.test(pretty)) {
     const suffixO = thinking ? ' Thinking' : '';
-    return `${family} ${pretty.replace(/^gpt/i, 'GPT')}${suffixO}`;
+    return `${family} ${pretty.replace(/^gpt/i, 'GPT')}${road}${suffixO}`;
   }
   // Capitalize first letter of each segment split on -/_/space.
   pretty = pretty
@@ -3492,9 +3496,9 @@ function buildModelLabel(family: string, specificModel: string, thinking: boolea
   const fam = (family || '').toLowerCase();
   if (fam.includes('gemini') && modelParams?.thinkingLevel) {
     const lvl = modelParams.thinkingLevel;
-    return `${family} ${pretty} Thinking (${lvl[0].toUpperCase() + lvl.slice(1)})`;
+    return `${family} ${pretty}${road} Thinking (${lvl[0].toUpperCase() + lvl.slice(1)})`;
   }
-  return `${family} ${pretty}${suffix}`;
+  return `${family} ${pretty}${road}${suffix}`;
 }
 
 function parseAllowedModels(raw: string): AllowedModel[] {
