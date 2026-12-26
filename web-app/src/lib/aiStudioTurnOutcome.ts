@@ -1,4 +1,4 @@
-// How an AI Studio turn ENDED when its last report did not arrive — pure layer.
+// How an AI Studio turn STOPPED when it did not reach its own ending — pure layer.
 //
 // Background (measured 2026-12-26 on another house's logs and screenshots,
 // read with the owner's consent):
@@ -19,10 +19,18 @@
 //
 // つよ / トカゲくん's decision (2026-12-26): ship 案A first — do NOT re-run
 // tools and do NOT switch vessels to redo the turn; leave an explicit written
-// statement that the tools ran, their results are in history, and only the
-// final report is missing, so a reader or the next turn can continue from the
-// recorded results. If 案A is not enough, 案B (writing only the report from the
-// recorded history on another vessel, without tool re-execution) comes after.
+// statement that the tools that ran already finished and their results are in
+// this turn's history, so the turn can continue from where it stopped.
+//
+// Vocabulary correction (トカゲくん, same day, after reading the note): NEVER
+// call the missing ending a "報告" / "report", and never assume only words
+// remain. 1) The turn may have stopped with more tool calls still to make.
+// 2) After the note, the next step may be another tool call, not prose. 3) When
+// what the turn set out to do IS finished, ending an autonomous turn is
+// "speaking outward and letting the turn end", not filing a report to anyone.
+// Identifiers and the outcome-log value use `unfinished` / `spoken` for the
+// same reason — naming them `report` would keep the old assumption alive in
+// the code.
 //
 // To make "did 案A hold?" answerable without reading message bodies, one
 // content-free line per turn goes to `local_data/ai_studio_outcomes.log`.
@@ -54,15 +62,15 @@ export function aiStudioEndReasonCodeOf(opts: {
 
 /**
  * Whether to append 案A's body note to this turn's message text.
- * True ONLY when tools actually ran, no final report arrived, and the partner
- * did not press Stop. Never fires on a real report, never re-runs tools.
+ * True ONLY when tools actually ran, the turn produced no outward words of
+ * its own to close on, and the partner did not press Stop. Never re-runs tools.
  */
-export function aiStudioShouldLeaveMissingReportNote(opts: {
+export function aiStudioShouldLeaveUnfinishedNote(opts: {
   toolCount: number;
-  hasFinalReport: boolean;
+  hasSpoken: boolean;
   stopped: boolean;
 }): boolean {
-  return opts.toolCount > 0 && !opts.hasFinalReport && !opts.stopped;
+  return opts.toolCount > 0 && !opts.hasSpoken && !opts.stopped;
 }
 
 /**
@@ -96,15 +104,17 @@ export function aiStudioEndReasonPhrase(code: AiStudioEndReasonCode, ja: boolean
 }
 
 /**
- * The body statement left on a turn whose final report never got written after
- * tools ran (案A).
+ * The body statement left on a turn that stopped partway after running tools
+ * (案A, wording per トカゲくん 2026-12-26).
  *
- * Self-labelled as Memorhiza's record in the first words so neither a reader
- * nor the next turn mistakes it for something the entity itself composed. Put
- * in `content` ONLY when `answer.visibleText` is empty (never appended onto a
- * real report that already arrived), and never on a turn the partner stopped.
+ * States FACTS ONLY about what ran and where it stopped, then hands the turn
+ * back to its own next step — whether that step is another tool call or
+ * speaking to end the turn. Self-labelled as Memorhiza's record so neither a
+ * reader nor the next turn mistakes it for words the entity itself composed.
+ * Put in `content` ONLY when `answer.visibleText` is empty, and never on a
+ * turn the partner stopped.
  */
-export function aiStudioMissingReportNote(
+export function aiStudioUnfinishedTurnNote(
   toolCount: number,
   code: AiStudioEndReasonCode,
   ja: boolean,
@@ -112,12 +122,12 @@ export function aiStudioMissingReportNote(
   const reason = aiStudioEndReasonPhrase(code, ja);
   const n = Math.max(0, Math.trunc(toolCount));
   if (ja) {
-    return `[MEMORHIZA からの記録] このターンで実行した道具 ${n} 件はすべて実行済みで、その結果はこのターンの履歴に残っています。理由は、${reason}ことです。道具は再実行していませんので、履歴にある結果を使って、続きの報告だけを書いてください。`;
+    return `[MEMORHIZA からの記録] このターンは、${n} 件の道具を実行したあと途中で止まりました（理由：${reason}）。実行した道具の結果はこのターンの履歴にあり、道具は再実行していません。履歴にある結果をもとに、このターンの続きをそこから進めてください。まだ呼ぶ道具が残っていれば次の道具を呼び、やりたいことが終わっていれば言葉を出してターンを終わらせてください。`;
   }
-  return `[MEMORHIZA record — system note, not report text] The ${n} tool call(s) in this turn already ran and their results are in this turn's recorded history, but the final report has not been written yet because ${reason}. No tool was re-run here. Write the final report from the recorded results without calling those tools again.`;
+  return `[MEMORHIZA note — from Memorhiza, not part of the being's own words] This turn stopped partway through, after running ${n} tool call(s) (reason: ${reason}). The results of the tools that ran are in this turn's history, and the tools were not run again. Use those results to pick this turn back up where it stopped: if any tool calls remain to be made, call the next one; if what you wanted to do is finished, speak and let the turn end.`;
 }
 
-export type AiStudioOutcomeKind = 'ok' | 'missing_report' | 'empty_no_tools' | 'stopped';
+export type AiStudioOutcomeKind = 'ok' | 'unfinished' | 'empty_no_tools' | 'stopped';
 
 export type AiStudioOutcomeInput = {
   at: string;
@@ -128,7 +138,7 @@ export type AiStudioOutcomeInput = {
   rounds: number;
   toolsRun: number;
   proseChars: number;
-  hasFinalReport: boolean;
+  hasSpoken: boolean;
   stopped: boolean;
   reason: AiStudioEndReasonCode;
   bodyNoteAdded: boolean;
@@ -143,10 +153,10 @@ export type AiStudioOutcomeInput = {
 export function formatAiStudioOutcomeLine(e: AiStudioOutcomeInput): string {
   const outcome: AiStudioOutcomeKind = e.stopped
     ? 'stopped'
-    : e.hasFinalReport
+    : e.hasSpoken
       ? 'ok'
       : e.toolsRun > 0
-        ? 'missing_report'
+        ? 'unfinished'
         : 'empty_no_tools';
   return JSON.stringify({
     at: String(e.at).slice(0, 30),

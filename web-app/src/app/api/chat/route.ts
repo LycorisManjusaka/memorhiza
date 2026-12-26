@@ -433,8 +433,8 @@ import { runCodexTurn } from '@/lib/codexAppServerClient';
 import { codexHistoryItems, codexToolReply, codexTurnInput, codexUsageFrame, type CodexInlineImage } from '@/lib/codexTurn';
 import {
   aiStudioEndReasonCodeOf,
-  aiStudioMissingReportNote,
-  aiStudioShouldLeaveMissingReportNote,
+  aiStudioShouldLeaveUnfinishedNote,
+  aiStudioUnfinishedTurnNote,
   formatAiStudioOutcomeLine,
   type AiStudioEndReasonCode,
 } from '@/lib/aiStudioTurnOutcome';
@@ -8909,18 +8909,21 @@ export async function POST(req: Request) {
                     : `What the screen was holding (verbatim): ${one}` });
                 }
               }
-              // 案A (つよ / トカゲくん 2026-12-26): when tools ran and the last
-              // report never arrived (and Stop was not pressed), leave an
-              // explicit statement in the message BODY as well — not only in
+              // 案A (つよ / トカゲくん 2026-12-26, wording corrected the same
+              // day): when tools ran and the turn stopped partway without
+              // speaking to end itself (and Stop was not pressed), leave an
+              // explicit record in the message BODY as well — not only in
               // `notices`, which by design stay out of outgoing history. The
-              // next turn then knows the tools already ran and must not be
-              // re-run. Never overwrites a real report, never re-runs tools.
-              if (aiStudioShouldLeaveMissingReportNote({
+              // turn then knows which tools already ran (do NOT re-run them)
+              // and continues from its own next step: another tool call if
+              // calls remain, or speaking to end the turn if its intent is
+              // done. Never assumes "only the report is left".
+              if (aiStudioShouldLeaveUnfinishedNote({
                 toolCount: aiStudioToolsRunTotal,
-                hasFinalReport: Boolean(answer.visibleText),
+                hasSpoken: Boolean(answer.visibleText),
                 stopped: res.error === 'stopped' || turnAbort.signal.aborted,
               })) {
-                const note = aiStudioMissingReportNote(aiStudioToolsRunTotal, aiStudioEndReason, noticeJa);
+                const note = aiStudioUnfinishedTurnNote(aiStudioToolsRunTotal, aiStudioEndReason, noticeJa);
                 enqueue({ type: 'text', content: `${aiStudioHadPreText ? '\n\n' : ''}${note}` });
                 aiStudioBodyNoteAdded = true;
               }
@@ -8947,7 +8950,7 @@ export async function POST(req: Request) {
                   rounds: aiStudioRoundsRun,
                   toolsRun: aiStudioToolsRunTotal,
                   proseChars: aiStudioProseChars,
-                  hasFinalReport: Boolean(answer.visibleText),
+                  hasSpoken: Boolean(answer.visibleText),
                   stopped: Boolean(turnAbort.signal.aborted || res.error === 'stopped'),
                   reason: aiStudioEndReason,
                   bodyNoteAdded: aiStudioBodyNoteAdded,
