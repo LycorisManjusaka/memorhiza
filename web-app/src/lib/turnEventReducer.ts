@@ -38,6 +38,7 @@
 //                          distinguishes a malformed frame (skip it) from an
 //                          API error (re-throw) by the message prefix.
 
+import { rebasePublicTimeline, showsPublicTurnTimeline } from '@/lib/publicTurnTimeline';
 import type { TurnAccState } from '@/lib/turnAccState';
 import {
   normaliseHandoff,
@@ -338,6 +339,7 @@ export function applyTurnEvent(
       // claudeThinkingBlocks is what would be REPLAYED to the model on the
       // next turn — leaving that one behind would preserve exactly the
       // contamination this feature exists to prevent.
+      acc.toolCalls = rebasePublicTimeline(acc.toolCalls, acc.currentText, '');
       acc.currentText = '';
       acc.currentThought = '';
       acc.claudeThinkingBlocks.length = 0;
@@ -350,7 +352,12 @@ export function applyTurnEvent(
     // A loop in the REPLY is cut before it is saved (つよ 2026-11-20): left
     // in the history, the being would read its own loop back next turn.
     // The thought stays as it was.
-    if (data.channel !== 'thought') { acc.currentText = trimLoopTail(acc.currentText); sink.requestFlush(); }
+    if (data.channel !== 'thought') {
+      const trimmed = trimLoopTail(acc.currentText);
+      acc.toolCalls = rebasePublicTimeline(acc.toolCalls, acc.currentText, trimmed);
+      acc.currentText = trimmed;
+      sink.requestFlush();
+    }
     const unit = typeof data.unit === 'string' ? data.unit : '';
     const ch = data.channel === 'thought' ? deps.t('notice.loop.thought') : deps.t('notice.loop.text');
     acc.notices.push(
@@ -367,7 +374,12 @@ export function applyTurnEvent(
     // Display-only: slimHistory is an allowlist that never names toolCalls, so
     // this never reaches any model.
     const toolCall = normaliseToolCall(data, acc.currentThought.length);
-    if (toolCall) acc.toolCalls.push(toolCall);
+    if (toolCall) {
+      if (showsPublicTurnTimeline(acc.chosenModelFamily)) {
+        toolCall.publicTextOffset = acc.currentText.length;
+      }
+      acc.toolCalls.push(toolCall);
+    }
   } else if (data.type === 'tool_result') {
     // What the call returned, already cut and redacted on the server
     // (lib/toolResultRecord). Calls in a round execute one at a time in the
@@ -385,6 +397,7 @@ export function applyTurnEvent(
     acc.currentThought += data.content;
     sink.phaseThinkingUnlessReplying();
   } else if (data.type === 'text') {
+    const previousText = acc.currentText;
     acc.currentText += data.content;
     // Read by the handoff-failure branch after the teardown: text on screen
     // means this vessel answered, however briefly.
@@ -410,6 +423,9 @@ export function applyTurnEvent(
     // continuously like the timestamp strip so the stored message — and
     // therefore TTS — never contains matches.
     acc.currentText = applyOutputFilter(acc.currentText, deps.settings);
+    if (showsPublicTurnTimeline(acc.chosenModelFamily)) {
+      acc.toolCalls = rebasePublicTimeline(acc.toolCalls, previousText, acc.currentText);
+    }
   } else if (data.type === 'thinking_signature') {
     acc.claudeThinkingBlocks.push({
       thinking: data.thinking as string,

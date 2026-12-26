@@ -101,6 +101,7 @@ import { createTurnAccState } from '@/lib/turnAccState';
 // turn stream they did not POST, and a second literal here would be a second
 // definition of what a turn's non-accumulating flags are.
 import { createTurnFlags } from '@/lib/runnerSink';
+import { rebasePublicTimeline } from '@/lib/publicTurnTimeline';
 import { type TurnEventSink } from '@/lib/turnEventReducer';
 import { parseHandoffModels } from '@/lib/modelHandoff';
 import type { CameraSignal } from '@/lib/cameraTypes';
@@ -4282,6 +4283,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
           ...m,
           content: acc.currentText,
           thoughtProcess: acc.currentThought,
+          ...(acc.chosenModelFamily ? { modelFamily: acc.chosenModelFamily } : {}),
           toolCalls: [...acc.toolCalls],
           notices: [...acc.notices],
           streaming: true,
@@ -5927,7 +5929,13 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   };
 
   const handleEdit = async (id: string, newContent: string) => {
-    setMessages(messages.map(m => m.id === id ? { ...m, content: newContent } : m));
+    setMessages(messages.map(m => m.id === id ? {
+      ...m,
+      content: newContent,
+      ...(Array.isArray(m.toolCalls) ? {
+        toolCalls: rebasePublicTimeline(m.toolCalls, m.content || '', newContent),
+      } : {}),
+    } : m));
     const newTokens = await fetchTokensForText(newContent, localAiName);
     setMessages(prev => prev.map(m => m.id === id ? { ...m, tokens: newTokens, textTokens: newTokens } : m));
     // Same reasoning as handleRerun — local history diverged from Anthropic's

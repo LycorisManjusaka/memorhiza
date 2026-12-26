@@ -53,6 +53,7 @@
  * The hop now runs here — see the pass chain below.
  */
 
+import { rebasePublicTimeline } from '@/lib/publicTurnTimeline';
 import { toolReplayCapable } from '@/lib/toolHistory';
 import { buildSlimHistory, type SlimHistoryMessage } from '@/lib/slimHistory';
 import { buildTurnRequestBody } from '@/lib/turnRequestBody';
@@ -1416,7 +1417,12 @@ export async function runTurnForQueue(
         // long thinking caused the next mix-in. Watchers see the before text
         // in the amber fold (anchorRewrite); the being sees only clean history.
         out = after !== null
-          ? { ...out, content: after, anchorRewrite: record }
+          ? {
+              ...out, content: after, anchorRewrite: record,
+              ...(Array.isArray(out.toolCalls) ? {
+                toolCalls: rebasePublicTimeline(out.toolCalls, before, after),
+              } : {}),
+            }
           : { ...out, anchorRewrite: record };
       }
       return { assistant: out };

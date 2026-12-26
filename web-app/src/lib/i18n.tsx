@@ -757,6 +757,8 @@ export const UI_STRINGS_EN: Record<string, string> = {
   // there is no thinking text, so the panel shows only the tool calls — the one
   // window into what an opaque model actually did.
   'bubble.thoughtProcess.toolsOnly': 'Tool activity (this model hides its thinking)',
+  'bubble.publicTimeline.title': 'Turn progress: replies and tool activity',
+  'bubble.publicTimeline.note': 'This model does not share its reasoning. The text shown here is what was actually said in the conversation.',
   'bubble.thinking.include': 'Include this thinking in context',
   'bubble.thinking.exclude': 'Exclude this thinking from context',
   'bubble.thinking.excludedBadge': 'EXCLUDED',
@@ -3145,6 +3147,8 @@ export const UI_STRINGS_JA: Record<string, string> = {
   // 思考テキストが無いのでツール呼び出しだけを表示する——不透明なモデルが
   // 実際に何をしたかを見られる唯一の窓。
   'bubble.thoughtProcess.toolsOnly': 'ツールの動き（このモデルは思考を見せません）',
+  'bubble.publicTimeline.title': 'ターンの進行：途中の言葉と道具の動き',
+  'bubble.publicTimeline.note': 'このモデルの思考は表示されません。ここに並ぶのは、会話に実際に出た言葉と道具の動きです。',
   'bubble.thinking.include': 'この思考を文脈に含める',
   'bubble.thinking.exclude': 'この思考を文脈から外す',
   'bubble.thinking.excludedBadge': '除外',

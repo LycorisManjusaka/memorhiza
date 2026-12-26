@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { Pencil, Trash2, Check, X, FileText, Image as ImageIcon, Music, Video, File, EyeOff, Eye, RefreshCw, Brain, Volume2, Loader2, Copy, Square, Pause, Play, Bookmark, Globe, Link2, CornerDownRight, Wrench, Scissors, MessageSquare, MoreHorizontal, Download, ImageOff, Anchor, ArrowRightLeft } from 'lucide-react';
+import { publicTimelineText, showsPublicTurnTimeline } from '@/lib/publicTurnTimeline';
 import { VESSEL_CHANGE_EVENT, vesselChangesOf } from '@/lib/vesselChange';
 import { format } from 'date-fns';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
@@ -1873,31 +1874,24 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
               </div>
             )}
             {(() => {
-              // The thinking panel now also carries the tool calls inline, in
-              // the order they happened (think → call → think). Two reasons it is
-              // the right home: the SSE stream already arrives time-ordered, and
-              // vessels that HIDE their thinking (ChatGPT, Meta Muse Spark) emit
-              // no thinking text at all — so the panel shows ONLY the tool calls,
-              // which is the one window into what an opaque model actually did.
-              //
-              // This is a pure VIEW-layer merge: thoughtProcess (replayed to the
-              // model via claudeThinkingBlocks) and toolCalls (display-only,
-              // dropped from slimHistory) stay separate structures end to end.
-              // Nothing mixed here is ever serialized — "continue this reply" and
-              // "reuse thinking" both send claudeThinkingBlocks only, never a
-              // tool chip. The 🔧 badge and the copy-all window below are left
-              // untouched; this is an addition, not a replacement.
-              const thinkingText = msg.thoughtProcess || '';
+              // Tools are interleaved with whichever text this panel displays.
+              // For ChatGPT and Meta that is a view of the public reply, not
+              // thinking. Only the offsets are stored; slimHistory omits them
+              // and neither the reply nor reusable thinking is changed here.
+              const publicTimeline = showsPublicTurnTimeline(msg.modelFamily);
               const calls: any[] = Array.isArray(msg.toolCalls) ? msg.toolCalls : [];
+              const thinkingText = publicTimeline
+                ? publicTimelineText(msg.content || '', calls, !!msg.streaming)
+                : msg.thoughtProcess || '';
               if (!thinkingText && calls.length === 0) return null;
-              // Order chips by where they landed in the thinking stream. Clamp to
+              // Order chips by where they landed in the displayed stream. Clamp to
               // the text bounds so a wiped/short buffer (betrayal redaction) can't
               // throw; stable on ties by original index, so same-offset chips
               // (hidden-thinking → all 0) keep arrival order. Missing offset
               // (old logs) → end of text, a graceful "all at the bottom".
               const ordered = calls
                 .map((c, i) => {
-                  const raw = Number(c?.thinkingOffset);
+                  const raw = Number(publicTimeline ? c?.publicTextOffset : c?.thinkingOffset);
                   const off = Number.isFinite(raw)
                     ? Math.max(0, Math.min(thinkingText.length, raw))
                     : thinkingText.length;
@@ -1949,14 +1943,14 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                 <details className={`border rounded-xl px-4 py-3 text-sm group/details max-w-full shadow-sm text-muted-foreground transition-colors ${msg.thinkingExcluded ? 'bg-muted/10 border-dashed border-border/60 opacity-60' : 'bg-muted/30 border-border open:bg-muted/50'}`}>
                   <summary className="font-semibold cursor-pointer flex items-center gap-2 select-none hover:text-foreground transition-colors outline-none">
                     <Brain size={16} className="text-indigo-400 shrink-0" />
-                    <span>{thinkingText ? t('bubble.thoughtProcess') : t('bubble.thoughtProcess.toolsOnly')}</span>
+                    <span>{t(publicTimeline ? 'bubble.publicTimeline.title' : thinkingText ? 'bubble.thoughtProcess' : 'bubble.thoughtProcess.toolsOnly')}</span>
                     {/* Reusable-thinking visibility toggle — mirrors attachment
                         exclusion. Shown only when the reuse toggle is on AND real
                         thinking text exists (a tools-only panel has nothing to
                         exclude from replay). Keyed on thoughtProcess, NOT
                         claudeThinkingBlocks, because OAuth stores thinking as
                         text only. */}
-                    {reuseThinking && thinkingText && (
+                    {!publicTimeline && reuseThinking && thinkingText && (
                       <>
                         <button
                           onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggleThinking?.(); }}
@@ -1972,6 +1966,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                     )}
                   </summary>
                   <div className="mt-3 pt-3 border-t border-border/50 text-[13px] leading-relaxed">
+                    {publicTimeline && <p className="mb-2 text-xs">{t('bubble.publicTimeline.note')}</p>}
                     {nodes}
                   </div>
                 </details>
