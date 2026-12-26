@@ -322,10 +322,81 @@ export function codexServerRequestRefusal(
 export type CodexDiagEntry =
   | { ev: 'tool'; turn: string; seq: number; tool: string; ms: number; replyChars: number; hasError: boolean; at: string }
   | { ev: 'refuse'; turn: string; method: string; scope: 'thread' | 'connection'; at: string }
+  | { ev: 'native'; turn: string; itemType: string; status: string; at: string }
   | {
       ev: 'end'; turn: string; status: string; ms: number; tools: number; events: number;
-      sinceEventMs: number | null; runningTool: string | null; runningMs: number | null; refused: number; at: string;
+      sinceEventMs: number | null; runningTool: string | null; runningMs: number | null; refused: number;
+      native?: number; at: string;
     };
+
+/**
+ * Config overrides for `thread/start` so Codex calls ONLY this house's
+ * `dynamicTools`, never its own built-in shell or user-home MCP servers.
+ *
+ * MEASURED 2026-12-26 (live `gpt-6.2-sol`, real house soul, paired control):
+ * - Without this, in production Cairn's four check turns (13:11-13:23) made
+ *   ZERO `item/tool/call` requests (`tools: 0` in `codex_tool_timing.log`).
+ *   Reproduced with history injected: Codex ran 4 built-in PowerShell commands
+ *   (`item/started:commandExecution`, `status: completed`) to read files, and
+ *   answered about what it had read. Those executions:
+ *     (a) never pass through `runHouseTool` — so `lockedShelf` and workspace
+ *         rules do not apply, and
+ *     (b) are NOT turned into `tool_call` frames by `codexFrameFor`, so
+ *         `toolCalls` stayed empty and the next turn inherited nothing. A
+ *         model that genuinely read a file last turn then truthfully said it
+ *         could not see the value, while an observer saw "did nothing, then
+ *         made things up".
+ * - `app-server` ALSO reads `~/.codex/config.toml` (which the user's desktop
+ *   app owns). That file enabled `[mcp_servers.node_repl]` (which starts
+ *   `cua_repl` too), 12 `[plugins.*]` entries, and `[windows] sandbox`. An
+ *   earlier check turn's model called `mcpToolCall` and then told the partner
+ *   "The workspace is read-only".
+ * - With `shell_tool: false` (+ unified_exec / code_mode off) and
+ *   `mcp_servers.node_repl.enabled: false`: `node_repl` and `cua_repl` stop
+ *   starting (`mcpServer/startupStatus/updated` measured), `commandExecution`
+ *   drops to 0, and `Write` + `Read` arrive as `item/tool/call`.
+ *   `codex_apps` (the built-in connector hub) still starts — it is neither an
+ *   `mcp_servers` entry nor disabled by `apps.codex_apps.enabled` — but emitted
+ *   ZERO `mcpToolCall` items in the follow-up turns; any native item that does
+ *   appear is logged as `ev: "native"` rather than hidden.
+ */
+export const CODEX_HOUSE_ONLY_CONFIG: Record<string, unknown> = {
+  mcp_servers: { node_repl: { enabled: false } },
+  features: {
+    shell_tool: false,
+    unified_exec: false,
+    code_mode: false,
+    code_mode_only: false,
+    plugins: false,
+    request_permissions_tool: false,
+  },
+  tools: {
+    web_search: false,
+    update_plan: { enabled: false },
+    experimental_request_user_input: { enabled: false },
+  },
+};
+
+/**
+ * `turn/start` sandbox + approval policy.
+ *
+ * MEASURED 2026-12-26: with neither sent, `thread/start` leaves Codex's default
+ * (read-only) sandbox in place, and the model's environment context says the
+ * workspace is read-only. With `shell_tool: false` the model still declined to
+ * call the house's `Write` tool on its own, saying: "Write は未実行。このターンは
+ * 読み取り専用で…". With `externalSandbox` (the sandbox is managed by the
+ * caller — which is true: `runHouseTool` enforces `fullAccess` and the shelf
+ * lock) or `dangerFullAccess`, `Write` then `Read` both ran as `item/tool/call`
+ * within 9s with zero approval requests. `externalSandbox` is chosen because it
+ * states the truth to the model without claiming unrestricted access.
+ * `approvalPolicy: 'never'` stops Codex from asking for approvals it would
+ * only be refused; anything that still arrives is declined and logged.
+ */
+export const CODEX_TURN_SANDBOX_POLICY: Record<string, unknown> = {
+  type: 'externalSandbox',
+  networkAccess: 'enabled',
+};
+export const CODEX_TURN_APPROVAL_POLICY = 'never';
 
 export function formatCodexDiagLine(e: CodexDiagEntry): string {
   if (e.ev === 'tool') {
@@ -341,6 +412,12 @@ export function formatCodexDiagLine(e: CodexDiagEntry): string {
       method: String(e.method).slice(0, 80), scope: e.scope === 'connection' ? 'connection' : 'thread',
     });
   }
+  if (e.ev === 'native') {
+    return JSON.stringify({
+      at: e.at, ev: 'native', turn: String(e.turn).slice(0, 12),
+      itemType: String(e.itemType).slice(0, 40), status: String(e.status).slice(0, 30),
+    });
+  }
   return JSON.stringify({
     at: e.at, ev: 'end', turn: String(e.turn).slice(0, 12), status: String(e.status).slice(0, 30),
     ms: Math.max(0, Math.trunc(e.ms)), tools: Math.max(0, Math.trunc(e.tools)), events: Math.max(0, Math.trunc(e.events)),
@@ -348,6 +425,7 @@ export function formatCodexDiagLine(e: CodexDiagEntry): string {
     runningTool: e.runningTool == null ? null : String(e.runningTool).slice(0, 60),
     runningMs: e.runningMs == null ? null : Math.max(0, Math.trunc(e.runningMs)),
     refused: Math.max(0, Math.trunc(e.refused)),
+    native: Math.max(0, Math.trunc(e.native || 0)),
   });
 }
 

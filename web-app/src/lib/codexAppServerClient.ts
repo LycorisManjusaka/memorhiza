@@ -59,6 +59,9 @@ import {
   type CodexStatus,
 } from './codexAppServer';
 import {
+  CODEX_HOUSE_ONLY_CONFIG,
+  CODEX_TURN_APPROVAL_POLICY,
+  CODEX_TURN_SANDBOX_POLICY,
   codexFrameFor,
   codexServerRequestRefusal,
   codexThreadIdOf,
@@ -511,6 +514,8 @@ export async function runCodexTurn(opts: {
     // (stage 1). Sent only when there is something to declare: an empty array
     // would ask for the capability in order to offer nothing.
     ...(opts.tools && opts.tools.length ? { dynamicTools: opts.tools } : {}),
+    // Only the house's tools — see CODEX_HOUSE_ONLY_CONFIG for the measurement.
+    config: CODEX_HOUSE_ONLY_CONFIG,
   });
   const threadId = codexThreadIdOf(startRes);
   if (!threadId) {
@@ -549,6 +554,7 @@ export async function runCodexTurn(opts: {
   let runningTool: string | null = null;
   let runningSince: number | null = null;
   let refusedCount = 0;
+  let nativeCount = 0;
   let diagEnded = false;
 
   const emitDiag = (entry: CodexDiagEntry) => {
@@ -570,6 +576,7 @@ export async function runCodexTurn(opts: {
       runningTool,
       runningMs: runningSince == null ? null : Math.max(0, now - runningSince),
       refused: refusedCount,
+      native: nativeCount,
       at: new Date(now).toISOString(),
     });
   };
@@ -580,7 +587,8 @@ export async function runCodexTurn(opts: {
       refusedCount += 1;
       const mName = String((params as { method?: unknown })?.method || 'unknown').slice(0, 80);
       emitDiag({ ev: 'refuse', turn: turnTag, method: mName, scope: 'connection', at: new Date().toISOString() });
-      opts.onNotice(`Codex requested "${mName}", which this client does not provide; it was answered so no turn waits on it.`);
+      // No onNotice here: this request was already answered, so nobody has
+      // anything to do. Logged to codex_tool_timing.log only (トカゲくん, 2026-12-26).
       return;
     }
     if (method === CODEX_CONNECTION_LOST) {
@@ -645,8 +653,22 @@ export async function runCodexTurn(opts: {
       writeRefusal(conn.child, id, method);
       refusedCount += 1;
       emitDiag({ ev: 'refuse', turn: turnTag, method, scope: 'thread', at: new Date().toISOString() });
-      opts.onNotice(`Codex asked for "${String(method).slice(0, 60)}", which this route does not run; it was answered so the turn would not wait.`);
+      // Deliberately no onNotice: the request has been declined and answered,
+      // nothing is waiting on the partner. (Removed 2026-12-26 — the amber
+      // strip showed English jargon for an event that needed no action.)
       return;
+    }
+
+    // Built-in items should never run under CODEX_HOUSE_ONLY_CONFIG. If one
+    // does, it runs OUTSIDE runHouseTool (and outside the shelf lock and
+    // toolCalls recording) — never let that happen silently.
+    if (method === 'item/started' && pThread === threadId) {
+      const item = (params as { item?: { type?: unknown } } | null)?.item;
+      const it = String(item?.type || '');
+      if (it === 'commandExecution' || it === 'fileChange' || it === 'mcpToolCall' || it === 'collabToolCall') {
+        nativeCount += 1;
+        emitDiag({ ev: 'native', turn: turnTag, itemType: it, status: 'started', at: new Date().toISOString() });
+      }
     }
 
     if (method === 'turn/started') {
@@ -678,6 +700,8 @@ export async function runCodexTurn(opts: {
       // one here (see CODEX_DELTA_METHODS) and is sent anyway: asking costs
       // nothing, and the day it starts answering, the frames are already wired.
       summary: 'auto',
+      approvalPolicy: CODEX_TURN_APPROVAL_POLICY,
+      sandboxPolicy: CODEX_TURN_SANDBOX_POLICY,
     });
     turnId = ((turnRes as { turn?: { id?: unknown } } | null)?.turn?.id as string) || turnId;
     want.turnId = turnId;
