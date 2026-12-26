@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   aiStudioEndReasonCodeOf,
-  aiStudioShouldLeaveUnfinishedNote,
   aiStudioUnfinishedTurnNote,
   formatAiStudioOutcomeLine,
 } from '@/lib/aiStudioTurnOutcome';
@@ -27,17 +26,6 @@ test('aiStudioEndReasonCodeOf: Stop wins over walls, quota wins over blank', () 
   assert.equal(aiStudioEndReasonCodeOf({ stopped: false, quotaHit: false, blank: true, pendingCalls: 0, hasSaidOrError: false }), 'blank');
   assert.equal(aiStudioEndReasonCodeOf({ stopped: false, quotaHit: false, blank: false, pendingCalls: 0, hasSaidOrError: true }), 'error');
   assert.equal(aiStudioEndReasonCodeOf({ stopped: false, quotaHit: false, blank: false, pendingCalls: 0, hasSaidOrError: false }), 'none');
-});
-
-test('aiStudioShouldLeaveUnfinishedNote fires ONLY when a turn stopped after tools without speaking, never on Stop', () => {
-  // The measured shape: 5/5 tool results recorded, turn stopped before the entity spoke.
-  assert.equal(aiStudioShouldLeaveUnfinishedNote({ toolCount: 5, hasSpoken: false, stopped: false }), true);
-  // The turn already spoke outward on its own:
-  assert.equal(aiStudioShouldLeaveUnfinishedNote({ toolCount: 5, hasSpoken: true, stopped: false }), false);
-  // Partner pressed Stop:
-  assert.equal(aiStudioShouldLeaveUnfinishedNote({ toolCount: 5, hasSpoken: false, stopped: true }), false);
-  // No tools ran:
-  assert.equal(aiStudioShouldLeaveUnfinishedNote({ toolCount: 0, hasSpoken: false, stopped: false }), false);
 });
 
 test('aiStudioUnfinishedTurnNote: no "報告"/"report", no "only words remain" assumption, names both next steps', () => {
@@ -111,8 +99,6 @@ test('route.ts AI Studio branch wiring invariants (comment-stripped code only)',
   const e = src.indexOf('if (useOpenCodeGo) {', s);
   assert.ok(s > 0 && e > s, 'AI Studio branch found');
   const branch = src.slice(s, e);
-  assert.ok(!/人間|human/i.test(branch.slice(branch.indexOf('aiStudioUnfinishedTurnNote(') - 400, branch.indexOf('aiStudioUnfinishedTurnNote(') + 500)), 'no forbidden vocab near body note');
-
   // 1. Per-round reset happens at the TOP of each round, before the first break check.
   const loopIdx = branch.indexOf('for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {');
   assert.ok(loopIdx > 0);
@@ -127,15 +113,12 @@ test('route.ts AI Studio branch wiring invariants (comment-stripped code only)',
   }
 
   // 2. Tool count and model-prose count tracked (and prose counter NEVER incremented for our note).
-  assert.ok(branch.includes('aiStudioToolsRunTotal += results.length;'), 'counts executed tool results');
+  assert.ok(branch.includes('checkpoint.record(c, text);'), 'counts executed tool results');
   assert.equal(branch.split('aiStudioProseChars +=').length - 1, 2, 'prose counter increments only at pre.visibleText and answer.visibleText, not the [MEMORHIZA] note');
 
-  // 3. Body note uses text frame (goes into saved content + next-turn history), guarded by the pure predicate.
-  const noteCallIdx = branch.indexOf('aiStudioUnfinishedTurnNote(');
-  assert.ok(noteCallIdx > 0);
-  assert.ok(branch.slice(noteCallIdx - 600, noteCallIdx).includes('aiStudioShouldLeaveUnfinishedNote('), 'guarded by pure predicate');
-  assert.ok(branch.slice(noteCallIdx, noteCallIdx + 250).includes("enqueue({ type: 'text'"), 'emitted on the text channel so it reaches content');
-
+  assert.ok(!branch.includes('aiStudioUnfinishedTurnNote('));
+  assert.equal(branch.split("enqueue({ type: 'text',").length - 1, 2);
+  assert.equal(branch.split('await resumeOnQuota(').length - 1, 3);
   // 4. Shared reason code + single quotaHit value + content-free outcome log.
   assert.ok(branch.includes('aiStudioEndReason = aiStudioEndReasonCodeOf('));
   assert.ok(branch.includes('formatAiStudioOutcomeLine(') && branch.includes("'ai_studio_outcomes.log'"));

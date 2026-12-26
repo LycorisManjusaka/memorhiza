@@ -148,12 +148,14 @@ test('the route only keeps a tab for an audio session, and forgets it on anythin
   assert.ok(keepIdx > 0, 'the tab is recorded somewhere');
   const cond = src.slice(src.lastIndexOf('if (', keepIdx), keepIdx);
   for (const needed of ['res.ok', 'appended || tabKept', 'aligned',
-                        '!aiStudioBlankAnswer', '!aiStudioWireAnswer', 'lastId']) {
+                        '!aiStudioBlankAnswer', '!aiStudioWireAnswer', '!aiStudioAnsweredVessel', 'lastId']) {
     assert.ok(cond.includes(needed), `the tab must not be recorded without ${needed}`);
   }
   // The audio session is the only reason announced to the conversation; the
   // tool rounds keep the tab for the length of one turn and say nothing.
-  assert.match(src, /if \(res\.ok && res\.kept && liveWanted\) \{/);
+  const announce = src.indexOf('Audio session is on, so the Google AI Studio browser');
+  assert.ok(announce > keepIdx && announce < src.indexOf('await endAiStudioLive(', keepIdx));
+  assert.ok(src.slice(keepIdx, announce).includes('if (!appended)'));
   assert.match(src, /\} else \{\s*await endAiStudioLive\(MEMORHIZA_DATA_DIR, being\);\s*\}/);
 });
 

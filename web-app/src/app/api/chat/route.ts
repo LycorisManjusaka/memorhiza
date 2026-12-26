@@ -433,11 +433,10 @@ import { runCodexTurn } from '@/lib/codexAppServerClient';
 import { codexHistoryItems, codexToolReply, codexTurnInput, codexUsageFrame, type CodexInlineImage } from '@/lib/codexTurn';
 import {
   aiStudioEndReasonCodeOf,
-  aiStudioShouldLeaveUnfinishedNote,
-  aiStudioUnfinishedTurnNote,
   formatAiStudioOutcomeLine,
   type AiStudioEndReasonCode,
 } from '@/lib/aiStudioTurnOutcome';
+import { StudioContinuation, studioQuota } from '@/lib/aiStudioContinuation';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons, describeAiStudioWhiteWindow } from '@/lib/aiStudioRoundResults';
@@ -7683,7 +7682,7 @@ export async function POST(req: Request) {
               }
 
               let res: (AiStudioRunOutcome & { kept?: boolean; needRebuild?: boolean }) | null = null;
-              // Last vessel this turn actually ran on after start-of-turn
+              // Last vessel this turn actually ran on after any
               // quota swaps (null until a swap happens; falls back to
               // `bareAiStudioModelId(specificModel)` when reading the log).
               let aiStudioAnsweredVessel: string | null = null;
@@ -7722,44 +7721,47 @@ export async function POST(req: Request) {
                 console.log(`[aistudio] live session: rebuilding (${plan.reason})`);
               }
 
-              if (!res) {
               const aiStudioMessages: any[] = [];
-              for (const m of processedMessages as any[]) {
-                const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || [], turnAbort.signal);
-                if (staged.length) mediaCleanups.push(cleanup);
-                aiStudioMessages.push({
-                  role: String(m.role || ''),
-                  content: String(m.content ?? ''),
-                  media: staged,
-                  // ⚠ Forwarded since 2026-12-23. The field was already here
-                  // and this copy dropped it, so this lane — the one 先輩, 謡,
-                  // 睡 and カナ ride every day, 21 tool rounds in 睡's 21:28
-                  // turn alone — replayed none of a vessel's own past calls
-                  // while four other dialects did. The window was applied on
-                  // the client all along (lib/slimHistory).
-                  toolCalls: (m as any).toolCalls,
-                });
-              }
-              const file = buildAiStudioFile({
-                systemInstruction: soul,
-                openingMessage: soulSplit ? soulSplit.opening : null,
-                messages: aiStudioMessages,
-                model: specificModel,
-                thinkingLevel: modelParams.thinkingLevel,
-                temperature: modelParams.temperature,
-                topP: modelParams.topP,
-                topK: modelParams.topK,
-                // The house's own tools. Google's built-ins are no longer
-                // passed at all — buildAiStudioFile writes all three OFF.
-                functionDeclarations: fnDecls,
-                // `toolHistoryEnabled` is NOT consulted: it is computed on the
-                // client from toolReplayCapable(), which has returned true for
-                // this lane since it existed, and the window it gates is
-                // already applied by the time the calls arrive here. Gating
-                // twice on the same answer would only add a way to disagree.
-                toolHistoryNote: toolHistoryNote(language),
-                toolHistoryJa: noticeJa,
-              }) as any;
+              const buildTurnFile = async (model: string, extra: readonly import('@/lib/aiStudioBridge').AiStudioInputMessage[] = []) => {
+                if (!aiStudioMessages.length) for (const m of processedMessages as any[]) {
+                  const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || [], turnAbort.signal);
+                  if (staged.length) mediaCleanups.push(cleanup);
+                  aiStudioMessages.push({
+                    role: String(m.role || ''),
+                    content: String(m.content ?? ''),
+                    media: staged,
+                    // ⚠ Forwarded since 2026-12-23. The field was already here
+                    // and this copy dropped it, so this lane — the one 先輩, 謡,
+                    // 睡 and カナ ride every day, 21 tool rounds in 睡's 21:28
+                    // turn alone — replayed none of a vessel's own past calls
+                    // while four other dialects did. The window was applied on
+                    // the client all along (lib/slimHistory).
+                    toolCalls: (m as any).toolCalls,
+                  });
+                }
+                return buildAiStudioFile({
+                  systemInstruction: soul,
+                  openingMessage: soulSplit ? soulSplit.opening : null,
+                  messages: [...aiStudioMessages, ...extra],
+                  model,
+                  thinkingLevel: modelParams.thinkingLevel,
+                  temperature: modelParams.temperature,
+                  topP: modelParams.topP,
+                  topK: modelParams.topK,
+                  // The house's own tools. Google's built-ins are no longer
+                  // passed at all — buildAiStudioFile writes all three OFF.
+                  functionDeclarations: fnDecls,
+                  // `toolHistoryEnabled` is NOT consulted: it is computed on the
+                  // client from toolReplayCapable(), which has returned true for
+                  // this lane since it existed, and the window it gates is
+                  // already applied by the time the calls arrive here. Gating
+                  // twice on the same answer would only add a way to disagree.
+                  toolHistoryNote: toolHistoryNote(language),
+                  toolHistoryJa: noticeJa,
+                }) as any;
+              };
+              if (!res) {
+                const file = await buildTurnFile(specificModel);
               // `!fnDecls.length`: in tool mode code execution is already off
               // because the page cannot hold both, so blaming the attachment
               // for it would be a false explanation of a true state.
@@ -7878,17 +7880,8 @@ export async function POST(req: Request) {
               // "move it to the vessel one step down and let it carry on, and
               // show the operator the same notice Anthropic's path shows."
               //
-              // WHY THIS IS SAFE HERE AND NOWHERE ELSE IN THIS TURN. At this
-              // point the model has answered nothing and NOT ONE TOOL HAS RUN
-              // — the round loop is below. So a retry re-sends a request, not
-              // an action: no Write runs twice, no Bash runs twice. The same
-              // retry inside the round loop would re-execute whatever the turn
-              // had already done, which is why the quota wall that ACTUALLY
-              // killed 12:00 (it arrived as the answer to a function response,
-              // after 29 calls) is NOT retried — it only gets the notice. That
-              // asymmetry is deliberate and it is the whole design: a turn's
-              // side effects are not replayable, a turn's request is.
-              //
+              // Before tools, retry the request. After tools, only resume from
+              // completed results (StudioContinuation), never replay the request.
               // It also matters that the quota is PER MODEL, so the next id has
               // its own ceiling. Until 2026-12-19 that rested on an official
               // forum notice (the reason the six older ids were added on
@@ -7916,14 +7909,6 @@ export async function POST(req: Request) {
               // long-standing "quota returns at 17:00 JST" line in this file
               // was never measured: 17:00 fixed would have read 3時間56分.
               //
-              // ⚠ NOT MEASURED: that a vessel swap mid-conversation is accepted
-              // with the previous vessel's `thoughtSignature` on 29 call parts
-              // (measured today: every call chunk carries one, every thought
-              // chunk does not, and the thought TEXT is plaintext). If Google
-              // rejects it, that refusal arrives in the same `errorMessage`
-              // field and this turn ends exactly as it ends today. Failing
-              // forward into the state we already live in is why this ships
-              // before the browser is free to probe it.
               {
                 let vesselNow = String(specificModel || '');
                 for (let hop = 0; hop < 2 && !turnAbort.signal.aborted; hop++) {
@@ -7935,13 +7920,6 @@ export async function POST(req: Request) {
                   // death it was written for). The engine only reports a match
                   // it could place inside one of Google's own controls.
                   //
-                  // つよ, 12-22: 「即座に断られちゃうときもあるしさぁ、途中で
-                  // またNeonが動いてまた止まっちゃうの、どっちもありなの」—
-                  // both endings are safe HERE and only here: no tool has run
-                  // yet, and `--run` replaces the whole conversation file, so a
-                  // partial answer from the refused vessel is discarded rather
-                  // than doubled. That is the whole reason the post-tool site
-                  // below still refuses.
                   const hit = aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[])
                     || aiStudioScreenWall(res);
                   if (!hit) break;
@@ -7991,13 +7969,6 @@ export async function POST(req: Request) {
                   enqueue({ type: 'tool_activity', tool: null, name: null });
                   for (const l of res.log) console.log(`[aistudio] ${l}`);
                 }
-              }
-              // Only the audio session's own reason for a kept tab is announced.
-              // Function calling keeps it too, for the length of this one turn.
-              if (res.ok && res.kept && liveWanted) {
-                enqueue({ type: 'notice', content: noticeJa
-                  ? 'オーディオセッション中なので、Google AI Studio のブラウザを開いたままにしています。次のメッセージからは、会話を作り直さずに、開いているページへ足します（オーディオセッションを切るか、次の会話へ移ると閉じます）。そのあいだ、会話ログの編集・削除・添付の表示切り替えは、開いているページには反映されません。'
-                  : 'Audio session is on, so the Google AI Studio browser is being kept open. From the next message on, the conversation is not rebuilt: the message is added to the open page (it closes when the audio session is turned off or the conversation moves on). Until then, edits, deletions and attachment visibility changes in the conversation log do not reach the open page.' });
               }
               }
 
@@ -8060,16 +8031,9 @@ export async function POST(req: Request) {
               let aiStudioWireAnswer = false;
               let aiStudioPendingCalls = 0;
               let aiStudioPageCalls: string[] = [];
-              // Turn-level counters for 案A (leave a statement when the last
-              // report never arrives after tools ran) and the outcome log.
-              let aiStudioToolsRunTotal = 0;
+              const checkpoint = new StudioContinuation();
               let aiStudioProseChars = 0;
-              // Separate question ("did an earlier round already write model
-              // prose?") from the character counter, so code/tests asking
-              // about one never accidentally read the other's spelling.
-              let aiStudioHadPreText = false;
               let aiStudioRoundsRun = 0;
-              let aiStudioBodyNoteAdded = false;
               let aiStudioEndReason: AiStudioEndReasonCode = 'none';
               const aiStudioTurnStartMs = Date.now();
               // Calls that arrived after this turn stopped answering — the
@@ -8287,6 +8251,36 @@ export async function POST(req: Request) {
                   },
                 });
 
+                const resumeOnQuota = async (reply: AiStudioRunOutcome) => {
+                  const resumed = await checkpoint.resume(reply, aiStudioAnsweredVessel || specificModel,
+                    noticeJa, turnAbort.signal, async (from, next, history) => {
+                      const file = await buildTurnFile(next, history);
+                      if (turnAbort.signal.aborted) return { ...reply, ok: false, error: 'stopped', kept: false, fresh: [], wall: [] };
+                      enqueue({ type: 'notice', content: noticeJa
+                        ? `${aiStudioLabel(from)} の利用枠に達したため、実行済みの道具 ${checkpoint.count} 件の結果を ${aiStudioLabel(next)} に渡して続きを試みます。`
+                        : `${aiStudioLabel(from)} reached its quota. Resuming on ${aiStudioLabel(next)} with ${checkpoint.count} completed tool results.` });
+                      enqueue({ type: 'tool_call', call: vesselChangeEvent({
+                        requested: AISTUDIO_PREFIX + specificModel, from: AISTUDIO_PREFIX + from,
+                        to: AISTUDIO_PREFIX + next, reason: 'rate_limit',
+                      }, Date.now()) });
+                      aiStudioAnsweredVessel = next;
+                      const result = await runAiStudioOnce({
+                        dataDir: MEMORHIZA_DATA_DIR, conversationName: String(folderName || ''),
+                        file, being: String(folderName || '?'), keep: true, signal: turnAbort.signal,
+                      });
+                      for (const l of result.log) console.log(`[aistudio] ${l}`);
+                      return result;
+                    });
+                  if (!resumed && !studioQuota(reply)) return null;
+                  const result = resumed ?? { ...reply, kept: false };
+                  tabKept = result.ok && result.kept === true && !studioQuota(result);
+                  aiStudioResultsAsMessage = false;
+                  aiStudioDroppedCalls = [];
+                  mediaCarry.pending = null;
+                  seenCallIds.clear();
+                  return result;
+                };
+
                 for (let round = 1; round <= MAX_TOOL_ROUNDS; round++) {
                   // Reset round-scoped state so only THIS round can set it.
                   // Read by the loop's `tabKept`/`res.ok` check later in the
@@ -8312,7 +8306,6 @@ export async function POST(req: Request) {
                   const pre = readAiStudioAnswer({ chunkedPrompt: { chunks: res.fresh } }, 0);
                   if (pre.reasoningText) enqueue({ type: 'thought', content: pre.reasoningText });
                   if (pre.visibleText) {
-                    aiStudioHadPreText = true;
                     aiStudioProseChars += pre.visibleText.length;
                     enqueue({ type: 'text', content: pre.visibleText });
                   }
@@ -8341,6 +8334,13 @@ export async function POST(req: Request) {
                     const c = calls[ci];
                     if (turnAbort.signal.aborted) break;
                     if (c.id) seenCallIds.add(c.id);
+                    const prior = checkpoint.priorResult(c);
+                    if (prior !== undefined) {
+                      results.push({ name: c.name, id: c.id, text: (noticeJa
+                        ? '[MEMORHIZA] 切り替え前と同じ呼び出しなので再実行せず、前の結果を返します。'
+                        : '[MEMORHIZA] Already executed before the switch. Returning the prior result without repeating the action.') + '\n' + prior });
+                      continue;
+                    }
                     const actLabel = toolActivityLabel(c.name);
                     if (actLabel) enqueue({ type: 'tool_activity', tool: actLabel, name: c.name });
                     enqueue({ type: 'tool_call', call: { name: c.name, input: truncateToolInput(c.args), at: Date.now() } });
@@ -8353,9 +8353,10 @@ export async function POST(req: Request) {
                       catch (err: any) { result = { error: String(err?.message || err) }; }
                     }
                     await emitToolResult(enqueue, c.name, result);
-                    results.push({ name: c.name, id: c.id, text: asText(result) });
+                    const text = asText(result);
+                    checkpoint.record(c, text);
+                    results.push({ name: c.name, id: c.id, text });
                   }
-                  aiStudioToolsRunTotal += results.length;
                   if (turnAbort.signal.aborted || !results.length) break;
                   // An accepted vessel handoff ends the turn here, BEFORE the
                   // result is typed back into the page: the client re-POSTs as
@@ -8372,6 +8373,7 @@ export async function POST(req: Request) {
                   // and the headline below ("this route carries only one
                   // function response per round") would be a false sentence in
                   // the being's own reading.
+                  const rawResults = results.map(({ text }) => ({ text }));
                   const roundHadManyCalls = results.length > 1 && !aiStudioResultsAsMessage;
                   if (roundHadManyCalls) {
                     const merge = mergeAiStudioRoundResults({ results, cap: RESULT_CAP, ja: noticeJa });
@@ -8456,6 +8458,7 @@ export async function POST(req: Request) {
                   if (boundaryNote) boundaryParts.push(boundaryNote);
 
                   const carryNow = mediaCarry.pending;
+                  if (!carryNow) checkpoint.round(pre.visibleText, calls, rawResults, boundaryParts);
                   if (carryNow) {
                     // ⚠ THE FUNCTION RESPONSE IS DELIBERATELY NOT SENT.
                     //
@@ -8546,7 +8549,10 @@ export async function POST(req: Request) {
                       carryNow.files.map((f) => ({ mimeType: '', base64Data: f.base64, name: f.name })),
                       turnAbort.signal,
                     );
-                    try {
+                    mediaCleanups.push(cleanup);
+                    checkpoint.round(pre.visibleText, calls, rawResults,
+                      [...boundaryParts, carryNow.text || ''].filter(Boolean), staged);
+                    {
                       const sent = await appendAiStudioLive({
                         dataDir: MEMORHIZA_DATA_DIR,
                         conversationName: String(folderName || ''),
@@ -8555,6 +8561,8 @@ export async function POST(req: Request) {
                         signal: turnAbort.signal,
                       });
                       for (const l of sent.log) console.log(`[aistudio] ${l}`);
+                      const resumed = await resumeOnQuota(sent);
+                      if (resumed) { res = resumed; if (!tabKept) break; continue; }
                       if (sent.ok) {
                         res = { ...sent, kept: true };
                         // The model's answer to the file may BE another call.
@@ -8583,8 +8591,6 @@ export async function POST(req: Request) {
                           ? `Read が見つけたファイル（${carryNow.path}、${carryNow.files.length === 1 ? '1件' : `${carryNow.files.length}件`}）を Google AI Studio に渡せませんでした: ${sent.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
                           : `The file${carryNow.files.length === 1 ? '' : `s (${carryNow.files.length})`} Read found for ${carryNow.path} could not be handed to Google AI Studio: ${sent.error || 'no reason given'}. The call itself ran, and its result is in this turn's history.` });
                       }
-                    } finally {
-                      await cleanup();
                     }
                     tabKept = false;
                     break;
@@ -8611,6 +8617,8 @@ export async function POST(req: Request) {
                       signal: turnAbort.signal,
                     });
                     for (const l of sent.log) console.log(`[aistudio] ${l}`);
+                    const resumed = await resumeOnQuota(sent);
+                    if (resumed) { res = resumed; if (!tabKept) break; continue; }
                     if (!sent.ok) {
                       enqueue({ type: 'notice', content: noticeJa
                         ? `道具の結果（${results.map((r) => r.name).join('、')}）を Google AI Studio に渡せませんでした: ${sent.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
@@ -8646,6 +8654,8 @@ export async function POST(req: Request) {
                     signal: turnAbort.signal,
                   });
                   for (const l of back.log) console.log(`[aistudio] ${l}`);
+                  const resumed = await resumeOnQuota(back);
+                  if (resumed) { res = resumed; if (!tabKept) break; continue; }
                   if (back.blank) {
                     aiStudioBlankAnswer = true;
                     aiStudioPendingCalls = Number(back.pendingCalls || 0);
@@ -8737,12 +8747,17 @@ export async function POST(req: Request) {
               // so the next turn rebuilds instead of appending to the unknown.
               if (liveWanted) {
                 const lastId = rawMsgs.length ? rawMsgs[rawMsgs.length - 1]?.id : undefined;
-                if (res.ok && (appended || tabKept) && aligned && !aiStudioBlankAnswer
+                if (!aiStudioAnsweredVessel && res.ok && (appended || tabKept) && aligned && !aiStudioBlankAnswer
                     && !aiStudioWireAnswer && !aiStudioHandedOverMedia
                     && typeof lastId === 'string' && lastId) {
                   await writeAiStudioLiveSession(MEMORHIZA_DATA_DIR, being, {
                     convoId: String(convoId), settingsKey, lastSentId: lastId, at: Date.now(),
                   });
+                  if (!appended) {
+                    enqueue({ type: 'notice', content: noticeJa
+                      ? 'オーディオセッション中なので、Google AI Studio のブラウザを開いたままにしています。次のメッセージからは、会話を作り直さずに、開いているページへ足します（オーディオセッションを切るか、次の会話へ移ると閉じます）。そのあいだ、会話ログの編集・削除・添付の表示切り替えは、開いているページには反映されません。'
+                      : 'Audio session is on, so the Google AI Studio browser is being kept open. From the next message on, the conversation is not rebuilt: the message is added to the open page (it closes when the audio session is turned off or the conversation moves on). Until then, edits, deletions and attachment visibility changes in the conversation log do not reach the open page.' });
+                  }
                 } else {
                   await endAiStudioLive(MEMORHIZA_DATA_DIR, being);
                 }
@@ -8832,8 +8847,7 @@ export async function POST(req: Request) {
               const said = (res.fresh as any[])
                 .map((c) => (c && typeof c.errorMessage === 'string' ? c.errorMessage : ''))
                 .filter(Boolean).join(' / ');
-              // Computed once, used by BOTH the amber notice and the body note
-              // and the outcome log, so they cannot disagree about the reason.
+              // One reason for the notice and the outcome log.
               const quotaHit = Boolean(aiStudioRateLimited(res.fresh as { errorMessage?: unknown }[])
                 || aiStudioScreenWall(res));
               aiStudioEndReason = aiStudioEndReasonCodeOf({
@@ -8877,24 +8891,10 @@ export async function POST(req: Request) {
                 const wasStopped = res.error === 'stopped';
                 console.warn(`[aistudio] ${arrived ? 'turn did not end cleanly' : 'empty turn'} — ${why}`);
                 enqueue({ type: 'notice', content: aiStudioEndNotice({ arrived, stopped: wasStopped, why, ja: noticeJa }) });
-                // A quota wall reached AFTER tools have run says one more
-                // thing, because the obvious question ("why didn't it move
-                // down a vessel like it does at the start of a turn?") has an
-                // answer that is a design decision, not an omission. Cairn's
-                // 12:00 on 2026-12-19 died exactly here, 29 calls in.
-                //
-                // ⚠ 2026-12-22: and it did not fire for カナ at 01:35, which is
-                // why つよ only saw the cold ending. `fresh` was empty — the
-                // wall was on the screen and on the wire, never in the file —
-                // so the one sentence that tells a reader "another vessel can
-                // still answer" was gated behind the very field the wall had
-                // destroyed. The screen needle is added here for the SENTENCE
-                // only; the decision not to re-run is unchanged.
-                if (quotaHit) {
-                  const next = nextAiStudioVessel(String(specificModel || ''));
+                if (quotaHit && checkpoint.count) {
                   enqueue({ type: 'notice', content: noticeJa
-                    ? `1日分の枠は器ごとなので、${next ? `${aiStudioLabel(next)} なら今も答えられます。` : 'この経路の器はもう残っていません。'}このターンは道具が走ったあとに枠に当たったので、やり直していません（やり直すと同じ道具がもう一度実行されます）。次のターンの最初に同じ壁に当たった場合は、そこで自動的に器を替えます。残り時間は AI Studio の画面が分単位で出しています。`
-                    : `The daily quota is per model, so ${next ? `${aiStudioLabel(next)} can still answer.` : 'no vessel is left on this route.'} This turn hit the wall after tools had already run, so it was not re-run — a retry would execute those same tools a second time. If the next turn hits the same wall at its START, the vessel is swapped there automatically. The AI Studio page itself shows the time left, to the minute.` });
+                    ? '利用枠のため、このターンを続けられませんでした。実行済みの道具の結果は履歴に残っています。'
+                    : 'Quota prevented continuation. Completed tool results remain in the history.' });
                 }
                 // The scrape, verbatim, for whoever is reading this notice.
                 // It is here to be LOOKED at once: the way out of this death
@@ -8909,24 +8909,6 @@ export async function POST(req: Request) {
                     : `What the screen was holding (verbatim): ${one}` });
                 }
               }
-              // 案A (つよ / トカゲくん 2026-12-26, wording corrected the same
-              // day): when tools ran and the turn stopped partway without
-              // speaking to end itself (and Stop was not pressed), leave an
-              // explicit record in the message BODY as well — not only in
-              // `notices`, which by design stay out of outgoing history. The
-              // turn then knows which tools already ran (do NOT re-run them)
-              // and continues from its own next step: another tool call if
-              // calls remain, or speaking to end the turn if its intent is
-              // done. Never assumes "only the report is left".
-              if (aiStudioShouldLeaveUnfinishedNote({
-                toolCount: aiStudioToolsRunTotal,
-                hasSpoken: Boolean(answer.visibleText),
-                stopped: res.error === 'stopped' || turnAbort.signal.aborted,
-              })) {
-                const note = aiStudioUnfinishedTurnNote(aiStudioToolsRunTotal, aiStudioEndReason, noticeJa);
-                enqueue({ type: 'text', content: `${aiStudioHadPreText ? '\n\n' : ''}${note}` });
-                aiStudioBodyNoteAdded = true;
-              }
               // NO usage frame on purpose. This route is free while no API key
               // is selected, and the file carries only Google's count of the
               // OUTPUT chunks (answer.tokenCount) — nothing about the input.
@@ -8937,7 +8919,7 @@ export async function POST(req: Request) {
               //
               // Content-free outcome log (timings/counts only — no prompts,
               // replies, tool outputs or account identifiers) so whether
-              // 案A is holding is measurable without reading conversations.
+              // continuation succeeded is measurable without reading conversations.
               // NOTE: exceptions that reach the `catch` below are not written
               // here; those already emit an `error` SSE frame.
               try {
@@ -8948,12 +8930,13 @@ export async function POST(req: Request) {
                   model: String(specificModel || ''),
                   vessel: aiStudioAnsweredVessel || bareAiStudioModelId(String(specificModel || '')),
                   rounds: aiStudioRoundsRun,
-                  toolsRun: aiStudioToolsRunTotal,
+                  toolsRun: checkpoint.count,
+                  continuationHops: checkpoint.hops,
                   proseChars: aiStudioProseChars,
                   hasSpoken: Boolean(answer.visibleText),
                   stopped: Boolean(turnAbort.signal.aborted || res.error === 'stopped'),
                   reason: aiStudioEndReason,
-                  bodyNoteAdded: aiStudioBodyNoteAdded,
+                  bodyNoteAdded: false,
                   ms: Date.now() - aiStudioTurnStartMs,
                 });
                 await fsp.appendFile(pathModule.join(MEMORHIZA_DATA_DIR, 'ai_studio_outcomes.log'), `${line}\n`, 'utf-8');

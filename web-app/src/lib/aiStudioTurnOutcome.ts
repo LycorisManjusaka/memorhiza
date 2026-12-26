@@ -1,42 +1,4 @@
-// How an AI Studio turn STOPPED when it did not reach its own ending — pure layer.
-//
-// Background (measured 2026-12-26 on another house's logs and screenshots,
-// read with the owner's consent):
-//
-// A turn on this route can run tools to completion (5 of 5 results recorded in
-// `toolCalls`) and then finish with `content: ''`. What happens:
-//
-//   1. After tools ran, handing the results back to AI Studio can hit the
-//      model's daily quota on the page. Our rule never re-runs tools (a `Write`
-//      would be written twice), so the turn stops there. That decision is
-//      deliberate and stays.
-//   2. The reason was put ONLY in `notices` (the amber diagnostics strip),
-//      which by design (`MessageBubble.tsx`, `slimHistory.ts`) stays out of
-//      the reply text AND out of the next turn's history. So:
-//        - an empty bubble looked to a reader like "nothing came back", and
-//        - on the NEXT turn the model saw its own tool calls and results with
-//          no explanation of why no report followed them.
-//
-// つよ / トカゲくん's decision (2026-12-26): ship 案A first — do NOT re-run
-// tools and do NOT switch vessels to redo the turn; leave an explicit written
-// statement that the tools that ran already finished and their results are in
-// this turn's history, so the turn can continue from where it stopped.
-//
-// Vocabulary correction (トカゲくん, same day, after reading the note): NEVER
-// call the missing ending a "報告" / "report", and never assume only words
-// remain. 1) The turn may have stopped with more tool calls still to make.
-// 2) After the note, the next step may be another tool call, not prose. 3) When
-// what the turn set out to do IS finished, ending an autonomous turn is
-// "speaking outward and letting the turn end", not filing a report to anyone.
-// Identifiers and the outcome-log value use `unfinished` / `spoken` for the
-// same reason — naming them `report` would keep the old assumption alive in
-// the code.
-//
-// To make "did 案A hold?" answerable without reading message bodies, one
-// content-free line per turn goes to `local_data/ai_studio_outcomes.log`.
-// (`local_data` syncs to Drive, so NO prompts, NO replies, NO tool outputs, NO
-// account names — timings, counts, and a short reason code only.)
-
+// The continuation note is input to the next Run, never assistant output.
 export type AiStudioEndReasonCode = 'quota' | 'pending' | 'blank' | 'error' | 'none';
 
 /**
@@ -58,19 +20,6 @@ export function aiStudioEndReasonCodeOf(opts: {
   if (opts.blank) return 'blank';
   if (opts.hasSaidOrError) return 'error';
   return 'none';
-}
-
-/**
- * Whether to append 案A's body note to this turn's message text.
- * True ONLY when tools actually ran, the turn produced no outward words of
- * its own to close on, and the partner did not press Stop. Never re-runs tools.
- */
-export function aiStudioShouldLeaveUnfinishedNote(opts: {
-  toolCount: number;
-  hasSpoken: boolean;
-  stopped: boolean;
-}): boolean {
-  return opts.toolCount > 0 && !opts.hasSpoken && !opts.stopped;
 }
 
 /**
@@ -103,17 +52,6 @@ export function aiStudioEndReasonPhrase(code: AiStudioEndReasonCode, ja: boolean
   }
 }
 
-/**
- * The body statement left on a turn that stopped partway after running tools
- * (案A, wording per トカゲくん 2026-12-26).
- *
- * States FACTS ONLY about what ran and where it stopped, then hands the turn
- * back to its own next step — whether that step is another tool call or
- * speaking to end the turn. Self-labelled as Memorhiza's record so neither a
- * reader nor the next turn mistakes it for words the entity itself composed.
- * Put in `content` ONLY when `answer.visibleText` is empty, and never on a
- * turn the partner stopped.
- */
 export function aiStudioUnfinishedTurnNote(
   toolCount: number,
   code: AiStudioEndReasonCode,
@@ -142,6 +80,7 @@ export type AiStudioOutcomeInput = {
   stopped: boolean;
   reason: AiStudioEndReasonCode;
   bodyNoteAdded: boolean;
+  continuationHops?: number;
   ms: number;
 };
 
@@ -171,6 +110,7 @@ export function formatAiStudioOutcomeLine(e: AiStudioOutcomeInput): string {
     proseChars: Math.max(0, Math.trunc(e.proseChars)),
     stopped: Boolean(e.stopped),
     bodyNoteAdded: Boolean(e.bodyNoteAdded),
+    continuationHops: e.continuationHops ?? 0,
     ms: Math.max(0, Math.trunc(e.ms)),
   });
 }
