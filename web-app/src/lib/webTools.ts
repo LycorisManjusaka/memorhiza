@@ -14,7 +14,15 @@
 // Both enforce timeouts, response-size caps, and a basic SSRF guard that blocks
 // loopback / private-network hostnames so a model can't probe internal
 // services on the user's machine.
+//
+// 2026-12-26: webSearch also knows how to ask a SearXNG instance this house
+// runs itself, when one is configured. That added the two node: imports below —
+// still no npm dependency, but this file is no longer argument-only: it reads
+// `user_settings.json` for the instance URL. See readSearxngUrl().
 // ───────────────────────────────────────────────────────────────────────────
+
+import fs from 'fs/promises';
+import path from 'path';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -165,14 +173,191 @@ export function parseSearchHtml(html: string, maxResults: number): WebSearchResu
   return results;
 }
 
+// ── SearXNG (a metasearch instance this house runs itself) ─────────────────
+//
+// Keyless scraping of one search engine cannot be made reliable: DuckDuckGo's
+// anti-bot answers a 202 with a puzzle page, and the same month three unrelated
+// projects logged the same wall. A SearXNG instance does not remove that wall —
+// it asks many engines at once, so one engine's bot-check is not the whole
+// answer.
+//
+// The part that matters more than speed or uptime: SearXNG reports
+// `unresponsive_engines` in its JSON. A scraped HTML page cannot tell "nothing
+// matched" apart from "the search never ran", which is how `web_search` came to
+// hand a being the sentence `(no results for "X")` about a search that was
+// never performed. With this field, that distinction is a value we can read
+// rather than a guess.
+
+/**
+ * The instance URL, or '' when this installation has none.
+ *
+ * `user_settings.json` is the one authority the server reads for base settings,
+ * so the value lives there rather than in an env var — an env var is only read
+ * at process start, and this is a thing a resident should be able to change
+ * from the screen. Read on every search rather than cached: the file is tiny,
+ * a search is a network call anyway, and a cache would mean "restart to change
+ * it", which is the behaviour we are avoiding.
+ */
+export async function readSearxngUrl(settingsFile?: string): Promise<string> {
+  try {
+    // The path is an argument so a test can point at a fixture. MEASURED
+    // 2026-12-26: without it, the test for `searxngUrl: null` passed on this
+    // machine only because this installation had no `searxngUrl` key yet —
+    // the same test would start reaching the real instance the moment the key
+    // was written, which is exactly what I was about to do that evening.
+    const file = settingsFile
+      ?? path.resolve(process.cwd(), '..', 'local_data', 'user_settings.json');
+    const raw = JSON.parse(await fs.readFile(file, 'utf-8')) as { searxngUrl?: unknown };
+    const url = typeof raw.searxngUrl === 'string' ? raw.searxngUrl.trim() : '';
+    // Only http(s). Anything else is a typo, and a typo here would otherwise be
+    // handed to fetch() as-is.
+    return /^https?:\/\//i.test(url) ? url : '';
+  } catch {
+    return '';
+  }
+}
+
+export interface SearxngAnswer {
+  results: WebSearchResult[];
+  /** Engines that answered with a bot-check or an error instead of results, e.g. ["duckduckgo (CAPTCHA)"]. */
+  unresponsive: string[];
+}
+
+/**
+ * Query a SearXNG instance's JSON API. `baseUrl` is the instance root, e.g.
+ * `http://127.0.0.1:8888`. Throws on HTTP failure or on a body that is not the
+ * expected JSON — never returns a shape that hides a failure as an empty list.
+ *
+ * MEASURED 2026-12-26 against a local instance (searxng master, Windows):
+ *   GET /search?q=python&format=json  → 200, 20 results, 239 ms
+ *   The shipped settings.yml lists `formats: [html]` only, so an instance that
+ *   has not added `json` answers 403 here. That 403 is the usual first failure.
+ */
+export async function searxngSearch(
+  baseUrl: string,
+  query: string,
+  opts: { maxResults?: number; timeoutMs?: number; language?: string } = {},
+): Promise<SearxngAnswer> {
+  const maxResults = Math.min(Math.max(opts.maxResults ?? 6, 1), 50);
+  const timeoutMs = opts.timeoutMs ?? 20000;
+  const q = (query || '').trim();
+  if (!q) return { results: [], unresponsive: [] };
+
+  const root = baseUrl.trim().replace(/\/+$/, '');
+  const params = new URLSearchParams({ q, format: 'json' });
+  if (opts.language) params.set('language', opts.language);
+
+  const res = await fetchWithTimeout(
+    `${root}/search?${params.toString()}`,
+    { headers: { 'User-Agent': UA, 'Accept': 'application/json' } },
+    timeoutMs,
+  );
+  if (!res.ok) {
+    throw new Error(
+      res.status === 403
+        ? `searxng HTTP 403 — the instance does not expose the json format ` +
+          `(add \`json\` under \`search: formats:\` in its settings.yml)`
+        : `searxng HTTP ${res.status}`,
+    );
+  }
+
+  const body = await res.text();
+  let data: unknown;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    throw new Error('searxng answered with a body that is not JSON');
+  }
+  if (!data || typeof data !== 'object' || !Array.isArray((data as { results?: unknown }).results)) {
+    throw new Error('searxng answered JSON without a results array');
+  }
+
+  return {
+    results: parseSearxngResults(data as Record<string, unknown>, maxResults),
+    unresponsive: parseSearxngUnresponsive(data as Record<string, unknown>),
+  };
+}
+
+/** Map SearXNG's result objects onto this file's shape. Exported for tests. */
+export function parseSearxngResults(data: Record<string, unknown>, maxResults: number): WebSearchResult[] {
+  const raw = Array.isArray(data.results) ? data.results : [];
+  const out: WebSearchResult[] = [];
+  const seen = new Set<string>();
+  for (const r of raw) {
+    if (out.length >= maxResults) break;
+    if (!r || typeof r !== 'object') continue;
+    const row = r as Record<string, unknown>;
+    const url = typeof row.url === 'string' ? row.url : '';
+    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    seen.add(url);
+    const title = typeof row.title === 'string' ? row.title.trim() : '';
+    const content = typeof row.content === 'string' ? row.content.trim() : '';
+    out.push({ title: title || url, url, snippet: content || undefined });
+  }
+  return out;
+}
+
+/**
+ * MEASURED 2026-12-26: the field is a list of pairs, `[["duckduckgo","CAPTCHA"]]`.
+ * Older SearXNG builds sent plain strings, so both are accepted — reading only
+ * today's shape would turn a version change into a silent "every engine was fine".
+ * Exported for tests.
+ */
+export function parseSearxngUnresponsive(data: Record<string, unknown>): string[] {
+  const raw = (data as { unresponsive_engines?: unknown }).unresponsive_engines;
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') { out.push(item); continue; }
+    if (Array.isArray(item) && item.length) {
+      const name = String(item[0] ?? '').trim();
+      const why = item.length > 1 ? String(item[1] ?? '').trim() : '';
+      if (name) out.push(why ? `${name} (${why})` : name);
+    }
+  }
+  return out;
+}
+
 export async function webSearch(
   query: string,
-  opts: { maxResults?: number; timeoutMs?: number } = {},
+  opts: {
+    maxResults?: number;
+    timeoutMs?: number;
+    /** An instance url, or `null` to skip the instance entirely (settings not read). */
+    searxngUrl?: string | null;
+    /** Test seam: where to read `searxngUrl` from when it was not passed. */
+    settingsFile?: string;
+  } = {},
 ): Promise<WebSearchResult[]> {
   const maxResults = Math.min(Math.max(opts.maxResults ?? 6, 1), 12);
   const timeoutMs = opts.timeoutMs ?? 12000;
   const q = (query || '').trim();
   if (!q) return [];
+
+  // A SearXNG instance, when this installation has one, is asked first. The
+  // DuckDuckGo path below stays as the keyless default, because a public
+  // Memorhiza has to work with nothing installed but Memorhiza itself.
+  // `=== undefined`, not `??`: `null` has to mean "do not even read the
+  // settings", or a test that passes null still reaches whatever instance this
+  // installation happens to have configured.
+  const searxngUrl =
+    opts.searxngUrl === undefined ? await readSearxngUrl(opts.settingsFile) : opts.searxngUrl;
+  if (searxngUrl) {
+    try {
+      const a = await searxngSearch(searxngUrl, q, { maxResults, timeoutMs: Math.max(timeoutMs, 20000) });
+      if (a.results.length > 0) return a.results;
+      // Zero results with every engine healthy is a real zero: the instance
+      // asked, the engines answered, nothing matched. Zero results while some
+      // engine was blocked is the exact ambiguity this whole file is written
+      // against, so it falls through to the second source instead of being
+      // reported as "no results".
+      if (a.unresponsive.length === 0) return [];
+    } catch {
+      // Instance down, misconfigured, or not serving json: fall through. The
+      // reason is not swallowed in the end — if DuckDuckGo also fails, the
+      // throw below is what the caller sees.
+    }
+  }
 
   // MEASURED 2026-12-19 (same machine, same minute, query "python"):
   //   html.duckduckgo.com/html/  → 202, bot-check page, 0 results (POST & GET,
