@@ -71,21 +71,37 @@ export const CODEX_EXPERIMENTAL_CAPABILITY = 'experimentalApi';
  */
 export const CODEX_CONNECTION_LOST = 'memorhiza.connectionLost';
 
+/**
+ * Synthetic slash-free event for a server→client request that this client
+ * refused (or could not run) rather than leaving unanswered. Carries the
+ * method name in `params.method` so a turn can say what it refused.
+ */
+export const CODEX_SERVER_REQUEST_REFUSED = 'memorhiza.serverRequestRefused';
+
 /** One request, encoded for the wire (trailing newline included). */
 export function encodeCodexRequest(id: number, method: string, params?: unknown): string {
   return `${JSON.stringify({ jsonrpc: CODEX_JSONRPC, id, method, params: params ?? {} })}\n`;
 }
 
-/** One reply, encoded for the wire. Server→client requests exist from Stage 4. */
-export function encodeCodexReply(id: number, result: unknown): string {
+/**
+ * One reply, encoded for the wire. `RequestId` in Codex's own schema is
+ * `string | number` (measured from `generate-ts` 2026-12-26), so a reply must
+ * echo whichever shape came in.
+ */
+export function encodeCodexReply(id: number | string, result: unknown): string {
   return `${JSON.stringify({ jsonrpc: CODEX_JSONRPC, id, result })}\n`;
 }
 
+/** JSON-RPC error reply. Answering with an error still releases a waiting request. */
+export function encodeCodexError(id: number | string, code: number, message: string): string {
+  return `${JSON.stringify({ jsonrpc: CODEX_JSONRPC, id, error: { code, message } })}\n`;
+}
+
 export type CodexLine =
-  | { kind: 'response'; id: number; result: unknown }
-  | { kind: 'error'; id: number; code: number; message: string }
+  | { kind: 'response'; id: number | string; result: unknown }
+  | { kind: 'error'; id: number | string; code: number; message: string }
   | { kind: 'notification'; method: string; params: unknown }
-  | { kind: 'request'; id: number; method: string; params: unknown }
+  | { kind: 'request'; id: number | string; method: string; params: unknown }
   | { kind: 'unparsable'; text: string };
 
 /**
@@ -106,20 +122,23 @@ export function parseCodexLine(line: string): CodexLine | null {
   } catch {
     return { kind: 'unparsable', text: t };
   }
-  const hasId = typeof o.id === 'number';
+  // RequestId = string | number (schema). A string id that fell through to
+  // `unparsable` would be dropped on the floor with no reply and hang the
+  // caller forever.
+  const hasId = typeof o.id === 'number' || typeof o.id === 'string';
   if (hasId && typeof o.method === 'string') {
-    return { kind: 'request', id: o.id as number, method: o.method, params: o.params ?? {} };
+    return { kind: 'request', id: o.id as number | string, method: o.method, params: o.params ?? {} };
   }
   if (hasId && o.error && typeof o.error === 'object') {
     const e = o.error as Record<string, unknown>;
     return {
       kind: 'error',
-      id: o.id as number,
+      id: o.id as number | string,
       code: typeof e.code === 'number' ? e.code : 0,
       message: typeof e.message === 'string' ? e.message : JSON.stringify(e),
     };
   }
-  if (hasId && 'result' in o) return { kind: 'response', id: o.id as number, result: o.result };
+  if (hasId && 'result' in o) return { kind: 'response', id: o.id as number | string, result: o.result };
   if (typeof o.method === 'string') {
     return { kind: 'notification', method: o.method, params: o.params ?? {} };
   }

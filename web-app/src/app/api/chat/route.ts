@@ -10194,11 +10194,19 @@ export async function POST(req: Request) {
             const result = await runCodexTurn({
               model: codexModel,
               baseInstructions: String(enhancedSystemPrompt || ''),
-              history: codexHistoryItems(historyMsgs),
+              history: codexHistoryItems(historyMsgs, {
+                language,
+                knownToolNames: new Set(codexTools.map((t) => t.name)),
+              }),
               input,
               tools: codexTools,
               onToolCall: async (call) => {
-                enqueue({ type: 'tool_call', call: { name: call.tool, input: call.args, at: Date.now() } });
+                // `toolUseId` is REQUIRED here: emitToolResult below passes
+                // `call.callId` as `id`, and attachToolResult drops an id-keyed
+                // result when no recorded call carries that `toolUseId`
+                // (measured in ナビゲーター's log 2026-12-26: 0 of 17 results
+                // saved, while AI Studio and Claude saved all of theirs).
+                enqueue({ type: 'tool_call', call: { name: call.tool, input: call.args, toolUseId: call.callId, at: Date.now() } });
                 /** Bytes this ONE call produced, which ride inside its reply. */
                 const inlineImages: CodexInlineImage[] = [];
                 const out = await runHouseTool(call.tool, call.args, {
@@ -10298,6 +10306,13 @@ export async function POST(req: Request) {
               },
               onUsage: (b) => { lastBreakdown = b; },
               onNotice: (text) => { try { enqueue({ type: 'notice', content: text }); } catch {} },
+              // Timings and counts only — no commands, paths or message text
+              // (local_data is synced to Drive). Separates "Bash never
+              // returned" from "all tools returned and Codex went silent".
+              onDiag: (line) => {
+                void fsp.appendFile(pathModule.join(MEMORHIZA_DATA_DIR, 'codex_tool_timing.log'), `${line}\n`, 'utf-8')
+                  .catch(() => { /* logging must never fail a turn */ });
+              },
             });
 
             if (result.status === 'failed' && result.message) {

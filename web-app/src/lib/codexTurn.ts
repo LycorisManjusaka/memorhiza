@@ -43,6 +43,14 @@
 //                                      USED. (Responses-API spelling, which
 //                                      is what `inject_items` takes.)
 
+import {
+  TOOL_HISTORY_ARG_CAP,
+  capArguments,
+  replayResultTexts,
+  replayableCalls,
+  toolHistoryNote,
+} from '@/lib/toolHistory';
+
 /** The thread id, as it actually comes back.
  *
  * ⚠ MEASURED 2026-12-24, and it contradicts the obvious reading. `thread/start`
@@ -112,9 +120,11 @@ export type CodexMediaFile = {
  * shipped a broken route on 2026-12-24 — see `imageUrlsOf` below.
  */
 export type CodexChatMessage = {
+  id?: string;
   role?: string;
   content?: unknown;
   mediaFiles?: CodexMediaFile[] | null;
+  toolCalls?: unknown;
 };
 
 /** Flatten any content (string | parts[]) to text. */
@@ -188,15 +198,68 @@ function imagesOf(m: CodexChatMessage | null | undefined): { name: string; url: 
  * interpret, and this house's logs do contain empty assistant turns (a stop
  * before any output).
  */
-export function codexHistoryItems(msgs: CodexChatMessage[] | null | undefined): unknown[] {
+export function codexHistoryItems(
+  msgs: CodexChatMessage[] | null | undefined,
+  opts?: { language?: string; knownToolNames?: ReadonlySet<string> },
+): unknown[] {
   const out: unknown[] = [];
-  for (const m of msgs || []) {
+  const list = msgs || [];
+  for (let msgIdx = 0; msgIdx < list.length; msgIdx++) {
+    const m = list[msgIdx];
     const role = String(m?.role || '');
     if (role !== 'user' && role !== 'assistant') continue;
     const text = flatten(m?.content);
     // Images only on the user side: `output_text` is what a model PRODUCED,
     // and this house never stores a picture as assistant output.
     const images = role === 'user' ? imagesOf(m) : [];
+
+    // Past tool calls, replayed as Responses-API function_call / output pairs.
+    //
+    // ⚠ MEASURED 2026-12-26 on the real binary (`thread/inject_items`):
+    //   - bare pair with NO assistant text message is accepted and read —
+    //     the model quoted the planted code back word for word.
+    //   - `function_call` + `function_call_output` items take the SAME
+    //     `{ item, retention: 'default' }` wrapper as `message` items.
+    //   - until this change an assistant turn that called tools and wrote
+    //     nothing after them (`content: ''`) hit the `continue` below and was
+    //     erased from history ENTIRELY — so the next turn's Codex believed it
+    //     had never touched those files.
+    //
+    // Uses the house's measured replay rules from lib/toolHistory.ts (same
+    // arg cap, same placeholder and one-time note wording — a placeholder
+    // saying "no result came back" was measured to invite confabulation, see
+    // TOOL_HISTORY_PLACEHOLDER's comment). Every call is emitted PAIRED with
+    // an output so no function_call is left unanswered. `m.toolCalls` arrives
+    // here through slimHistory's allowlist, which already applies the toggle
+    // and the one-turn window; messages without toolCalls produce byte-for-byte
+    // what this builder produced before.
+    if (role === 'assistant') {
+      const all = replayableCalls(m);
+      const calls = opts?.knownToolNames
+        ? all.filter((c) => opts.knownToolNames!.has(String(c.name)))
+        : all;
+      if (calls.length) {
+        const note = toolHistoryNote(opts?.language);
+        const outputs = replayResultTexts(calls, note);
+        for (let ci = 0; ci < calls.length; ci++) {
+          const callId = `call_h${msgIdx}_${ci}`;
+          out.push({
+            item: {
+              type: 'function_call',
+              name: String(calls[ci].name),
+              arguments: capArguments(calls[ci].input, TOOL_HISTORY_ARG_CAP),
+              call_id: callId,
+            },
+            retention: HISTORY_RETENTION,
+          });
+          out.push({
+            item: { type: 'function_call_output', call_id: callId, output: outputs[ci] },
+            retention: HISTORY_RETENTION,
+          });
+        }
+      }
+    }
+
     if (!text.trim() && images.length === 0) continue;
     const content: unknown[] = [];
     for (const img of images) {
@@ -209,6 +272,83 @@ export function codexHistoryItems(msgs: CodexChatMessage[] | null | undefined): 
     out.push({ item: { type: 'message', role, content }, retention: HISTORY_RETENTION });
   }
   return out;
+}
+
+/**
+ * How to answer a server→client request this client will not run.
+ *
+ * Measured on the real binary (2026-12-26) by forcing an approval prompt with
+ * `approvalPolicy: 'untrusted'`, `sandbox: 'read-only'`:
+ *   - `{ decision: 'decline' }` -> turn `completed`, and the model reports the
+ *     command was declined and moves on in its own words.
+ *   - JSON-RPC `-32601`         -> turn `completed` too, with the model saying
+ *     "the approval request failed" (an infrastructure error, not a refusal).
+ * So typed decline is used where the schema has an explicit decline field, and
+ * `-32601` for the rest — both release the request instead of hanging it.
+ *
+ * Never auto-ACCEPTs an approval: answering `accept` here would run a command
+ * outside the sandbox that nobody in this house approved.
+ */
+export function codexServerRequestRefusal(
+  method: string,
+): { result: unknown } | { rpcError: { code: number; message: string } } {
+  switch (method) {
+    case 'item/commandExecution/requestApproval':
+    case 'item/fileChange/requestApproval':
+      return { result: { decision: 'decline' } };
+    case 'mcpServer/elicitation/request':
+      return { result: { action: 'decline', content: null } };
+    default: {
+      const clean = String(method || 'unknown').replace(/[\r\n]/g, ' ').slice(0, 80);
+      return { rpcError: { code: -32601, message: `Method not supported by this client: ${clean}` } };
+    }
+  }
+}
+
+/**
+ * One line of the Codex turn diagnostic log (`local_data/codex_tool_timing.log`).
+ *
+ * WHY THIS FILE EXISTS. 2026-12-26, ナビゲーター on Codex Sol: 17 tool calls,
+ * 16 finished within ~64s, then 24 minutes of silence until Stop — and the log
+ * could NOT tell "tool 17's Bash never returned" from "all 17 returned and the
+ * model then went quiet", because Codex tool results were not being saved and
+ * nothing recorded when a tool finished. Timing fields only: NO command text,
+ * NO arguments, NO file paths, NO result bodies, NO identifiers beyond a random
+ * per-turn tag (`local_data` is synced to Drive).
+ *
+ * Fields are PICKED one by one, never spread from `e` — so even a caller that
+ * attaches an extra field by mistake cannot write message content into the log.
+ */
+export type CodexDiagEntry =
+  | { ev: 'tool'; turn: string; seq: number; tool: string; ms: number; replyChars: number; hasError: boolean; at: string }
+  | { ev: 'refuse'; turn: string; method: string; scope: 'thread' | 'connection'; at: string }
+  | {
+      ev: 'end'; turn: string; status: string; ms: number; tools: number; events: number;
+      sinceEventMs: number | null; runningTool: string | null; runningMs: number | null; refused: number; at: string;
+    };
+
+export function formatCodexDiagLine(e: CodexDiagEntry): string {
+  if (e.ev === 'tool') {
+    return JSON.stringify({
+      at: e.at, ev: 'tool', turn: String(e.turn).slice(0, 12), seq: Math.trunc(e.seq),
+      tool: String(e.tool).slice(0, 60), ms: Math.max(0, Math.trunc(e.ms)),
+      replyChars: Math.max(0, Math.trunc(e.replyChars)), hasError: Boolean(e.hasError),
+    });
+  }
+  if (e.ev === 'refuse') {
+    return JSON.stringify({
+      at: e.at, ev: 'refuse', turn: String(e.turn).slice(0, 12),
+      method: String(e.method).slice(0, 80), scope: e.scope === 'connection' ? 'connection' : 'thread',
+    });
+  }
+  return JSON.stringify({
+    at: e.at, ev: 'end', turn: String(e.turn).slice(0, 12), status: String(e.status).slice(0, 30),
+    ms: Math.max(0, Math.trunc(e.ms)), tools: Math.max(0, Math.trunc(e.tools)), events: Math.max(0, Math.trunc(e.events)),
+    sinceEventMs: e.sinceEventMs == null ? null : Math.max(0, Math.trunc(e.sinceEventMs)),
+    runningTool: e.runningTool == null ? null : String(e.runningTool).slice(0, 60),
+    runningMs: e.runningMs == null ? null : Math.max(0, Math.trunc(e.runningMs)),
+    refused: Math.max(0, Math.trunc(e.refused)),
+  });
 }
 
 /** The label every other send site in this house puts in front of an

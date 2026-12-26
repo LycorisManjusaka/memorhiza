@@ -33,11 +33,13 @@ import {
   CODEX_CLIENT_NAME,
   CODEX_CONNECTION_LOST,
   CODEX_EXPERIMENTAL_CAPABILITY,
+  CODEX_SERVER_REQUEST_REFUSED,
   codexExeFileName,
   codexExeOverride,
   codexHashedBinRoot,
   describeCodexFailure,
   describeCodexMissing,
+  encodeCodexError,
   encodeCodexReply,
   encodeCodexRequest,
   mergeCodexRateLimits,
@@ -56,7 +58,15 @@ import {
   type CodexRateLimits,
   type CodexStatus,
 } from './codexAppServer';
-import { codexFrameFor, codexThreadIdOf, codexToolCallOf, codexTurnEnd } from './codexTurn';
+import {
+  codexFrameFor,
+  codexServerRequestRefusal,
+  codexThreadIdOf,
+  codexToolCallOf,
+  codexTurnEnd,
+  formatCodexDiagLine,
+  type CodexDiagEntry,
+} from './codexTurn';
 
 export type CodexResolve = {
   exe: string | null;
@@ -156,7 +166,7 @@ type Conn = {
    * including other beings'. Filtering by thread and turn id is the listener's
    * job (lib/codexTurn.ts does it); this set only fans out.
    */
-  listeners: Set<(method: string, params: unknown, id?: number) => void>;
+  listeners: Set<(method: string, params: unknown, id?: number | string) => void>;
   cliVersion: string | null;
   experimental: boolean;
   rateLimits: CodexRateLimits | null;
@@ -198,10 +208,19 @@ const READ_TIMEOUT_MS = 20_000;
  * would be "the other being's turn went silent", which points at the model.
  * A listener's own failure stays the listener's.
  */
-function fanOut(conn: Conn, method: string, params: unknown, id?: number): void {
+function fanOut(conn: Conn, method: string, params: unknown, id?: number | string): void {
   for (const fn of conn.listeners) {
     try { fn(method, params, id); } catch { /* a listener's fault is not the wire's */ }
   }
+}
+
+function writeRefusal(child: ChildProcessWithoutNullStreams, id: number | string, method: string): void {
+  const r = codexServerRequestRefusal(method);
+  try {
+    child.stdin.write('rpcError' in r
+      ? encodeCodexError(id, r.rpcError.code, r.rpcError.message)
+      : encodeCodexReply(id, r.result));
+  } catch { /* the child is gone; die() ends any turn in flight */ }
 }
 
 function wire(conn: Conn): void {
@@ -215,6 +234,8 @@ function wire(conn: Conn): void {
       const parsed = parseCodexLine(line);
       if (!parsed) continue;
       if (parsed.kind === 'response' || parsed.kind === 'error') {
+        // Our own outgoing ids are always numbers (callRaw / initialize).
+        if (typeof parsed.id !== 'number') continue;
         const p = conn.pending.get(parsed.id);
         if (!p) continue;
         conn.pending.delete(parsed.id);
@@ -243,13 +264,28 @@ function wire(conn: Conn): void {
         continue;
       }
       if (parsed.kind === 'request') {
-        // Server→client requests start at Stage 4 (item/tool/call). Stage 3
-        // declares no tools, so anything arriving here is unexpected and is
-        // recorded rather than silently dropped — and handed to listeners, so
-        // a turn can SAY it was asked for something it cannot do instead of
-        // leaving the provider waiting on a reply that never comes.
+        // Server→client requests: Codex BLOCKS on an answer to `id` and has
+        // no timeout here. Measured 2026-12-26 (`ServerRequest.ts`, 10 methods):
+        // 8 of the 10 are NOT `item/tool/call` (approval prompts, user input,
+        // MCP elicitation, token refresh, attestation). Until today anything
+        // other than a matched `item/tool/call` fell through with NO reply and
+        // could hold a turn open until Stop was pressed.
+        //
+        // Requests WITHOUT a threadId (account/chatgptAuthTokens/refresh,
+        // attestation/generate) belong to the CONNECTION, not to one turn:
+        // answer exactly once here on the shared socket. Fanning them out to
+        // N turns would write N answers for one id.
+        const p = parsed.params as { threadId?: unknown } | null | undefined;
+        const hasThread = typeof p?.threadId === 'string' && p.threadId.length > 0;
         if (conn.notices.length > 50) conn.notices.shift();
-        conn.notices.push(`REQUEST ${parsed.method} (unanswered: no tools declared yet)`);
+        conn.notices.push(`REQUEST ${parsed.method}`);
+        if (!hasThread) {
+          writeRefusal(conn.child, parsed.id, parsed.method);
+          if (conn.notices.length > 50) conn.notices.shift();
+          conn.notices.push(`REQUEST ${parsed.method} refused at connection scope`);
+          fanOut(conn, CODEX_SERVER_REQUEST_REFUSED, { method: parsed.method, scope: 'connection' });
+          continue;
+        }
         fanOut(conn, parsed.method, parsed.params, parsed.id);
         continue;
       }
@@ -407,7 +443,7 @@ export async function codexCall(method: string, params?: unknown): Promise<unkno
  */
 export function subscribeCodexNotifications(
   conn: Conn,
-  fn: (method: string, params: unknown, id?: number) => void,
+  fn: (method: string, params: unknown, id?: number | string) => void,
 ): () => void {
   conn.listeners.add(fn);
   return () => { conn.listeners.delete(fn); };
@@ -461,6 +497,8 @@ export async function runCodexTurn(opts: {
   onDelta: (kind: 'text' | 'thought', content: string) => void;
   onUsage: (breakdown: unknown) => void;
   onNotice: (text: string) => void;
+  /** Formatted, content-free diagnostic lines (tool timings and turn end). Never throws into the turn. */
+  onDiag?: (line: string) => void;
 }): Promise<{ status: string; message: string | null; threadId: string | null }> {
   const conn = await getCodexAppServer();
 
@@ -489,18 +527,93 @@ export async function runCodexTurn(opts: {
   }
 
   let turnId: string | null = null;
+  // ONE shared `want` object, mutated in place as turnId becomes known.
+  // Previously `const want = { threadId, turnId }` was rebuilt per callback
+  // from a closure variable — fine — except `codexToolCallOf` was handed a
+  // fresh literal `{ threadId, turnId }` before `turn/start` resolved, and
+  // `turn/started` was never read, so `turnId` stayed null for any request
+  // arriving before the `turn/start` reply. Reading `turn/started` and
+  // mutating `want` closes that window.
+  const want: { threadId: string; turnId: string | null } = { threadId, turnId: null };
   let ended: { status: string; message: string | null } | null = null;
   let wake: (() => void) | null = null;
   const bump = () => { const w = wake; wake = null; w?.(); };
 
+  // Diagnostics counters — timings and counts ONLY, never arguments or text.
+  const tStart = Date.now();
+  const turnTag = Math.random().toString(36).slice(2, 8) || 't0';
+  let toolsCompleted = 0;
+  let seq = 0;
+  let eventsSeen = 0;
+  let lastEventAt: number | null = null;
+  let runningTool: string | null = null;
+  let runningSince: number | null = null;
+  let refusedCount = 0;
+  let diagEnded = false;
+
+  const emitDiag = (entry: CodexDiagEntry) => {
+    if (!opts.onDiag) return;
+    try { opts.onDiag(formatCodexDiagLine(entry)); } catch { /* a log line never breaks a turn */ }
+  };
+  const emitEndDiag = (status: string) => {
+    if (diagEnded) return;
+    diagEnded = true;
+    const now = Date.now();
+    emitDiag({
+      ev: 'end',
+      turn: turnTag,
+      status,
+      ms: now - tStart,
+      tools: toolsCompleted,
+      events: eventsSeen,
+      sinceEventMs: lastEventAt == null ? null : Math.max(0, now - lastEventAt),
+      runningTool,
+      runningMs: runningSince == null ? null : Math.max(0, now - runningSince),
+      refused: refusedCount,
+      at: new Date(now).toISOString(),
+    });
+  };
+
   const stop = subscribeCodexNotifications(conn, (method, params, id) => {
-    // ⚠ A server→client REQUEST, not a notification: it carries an `id` and
-    // Codex blocks on the answer. Handled before anything else, and ALWAYS
-    // answered — including when the handler throws — because the only other
-    // way out of an unanswered request is the partner pressing Stop.
-    if (typeof id === 'number' && opts.onToolCall) {
-      const call = codexToolCallOf(method, params, { threadId, turnId });
-      if (call) {
+    if (method === CODEX_SERVER_REQUEST_REFUSED) {
+      // A connection-scoped request refused by wire() on this shared socket.
+      refusedCount += 1;
+      const mName = String((params as { method?: unknown })?.method || 'unknown').slice(0, 80);
+      emitDiag({ ev: 'refuse', turn: turnTag, method: mName, scope: 'connection', at: new Date().toISOString() });
+      opts.onNotice(`Codex requested "${mName}", which this client does not provide; it was answered so no turn waits on it.`);
+      return;
+    }
+    if (method === CODEX_CONNECTION_LOST) {
+      eventsSeen += 1;
+      lastEventAt = Date.now();
+      ended = { status: 'failed', message: String((params as { message?: unknown })?.message || 'the Codex app-server stopped') };
+      emitEndDiag('failed');
+      bump();
+      return;
+    }
+
+    // Ignore other turns' traffic on the shared app-server BEFORE counting
+    // events, so `events` and `sinceEventMs` describe THIS turn only. A message
+    // with a threadId that is not ours belongs to somebody else's conversation.
+    const pThread = String((params as { threadId?: unknown } | null | undefined)?.threadId || '');
+    if (pThread && pThread !== threadId) return;
+
+    eventsSeen += 1;
+    lastEventAt = Date.now();
+
+    // ⚠ A server→client REQUEST carries `id` (number OR string — `RequestId`
+    // is `string | number` in Codex's schema) and Codex blocks until it gets a
+    // reply. EVERY request for this thread is answered below, including ones
+    // that are not `item/tool/call` and ones where `onToolCall` is undefined.
+    // Only an explicit early return after writing the reply leaves here.
+    if ((typeof id === 'number' || typeof id === 'string') && pThread === threadId) {
+      const call = codexToolCallOf(method, params, want);
+      if (call && opts.onToolCall) {
+        seq += 1;
+        const mySeq = seq;
+        runningTool = call.tool;
+        runningSince = Date.now();
+        const t0 = runningSince;
         void (async () => {
           let result: unknown;
           try {
@@ -508,17 +621,39 @@ export async function runCodexTurn(opts: {
           } catch (e: any) {
             result = { error: `the tool did not finish: ${String(e?.message || e)}` };
           }
-          try { conn.child.stdin.write(encodeCodexReply(id, result)); } catch { /* the child is gone; die() ends the turn */ }
+          const toolMs = Date.now() - t0;
+          let replyChars = 0;
+          try {
+            const encoded = encodeCodexReply(id, result);
+            replyChars = encoded.length;
+            conn.child.stdin.write(encoded);
+          } catch { /* the child is gone; die() ends the turn */ }
+          runningTool = null;
+          runningSince = null;
+          toolsCompleted += 1;
+          const hasError = Boolean(result && typeof result === 'object' && 'error' in (result as Record<string, unknown>));
+          emitDiag({
+            ev: 'tool', turn: turnTag, seq: mySeq, tool: call.tool,
+            ms: toolMs, replyChars, hasError, at: new Date().toISOString(),
+          });
+          bump();
         })();
         return;
       }
-    }
-    if (method === CODEX_CONNECTION_LOST) {
-      ended = { status: 'failed', message: String((params as { message?: unknown })?.message || 'the Codex app-server stopped') };
-      bump();
+      // Not a runnable tool call: approval prompts, user-input prompts,
+      // malformed calls. Decline / refuse rather than leave Codex waiting.
+      writeRefusal(conn.child, id, method);
+      refusedCount += 1;
+      emitDiag({ ev: 'refuse', turn: turnTag, method, scope: 'thread', at: new Date().toISOString() });
+      opts.onNotice(`Codex asked for "${String(method).slice(0, 60)}", which this route does not run; it was answered so the turn would not wait.`);
       return;
     }
-    const want = { threadId, turnId };
+
+    if (method === 'turn/started') {
+      const tid = String((params as { turn?: { id?: unknown } })?.turn?.id || '');
+      if (tid && !turnId) { turnId = tid; want.turnId = tid; }
+      return;
+    }
     const frame = codexFrameFor(method, params, want);
     if (frame) { opts.onDelta(frame.type, frame.content); return; }
     if (method === 'thread/tokenUsage/updated') {
@@ -530,6 +665,7 @@ export async function runCodexTurn(opts: {
     if (!end) return;
     if (!end.done) { opts.onNotice(end.retrying ? `Codex hit an error and is retrying by itself: ${end.message}` : end.message); return; }
     ended = { status: end.status, message: 'message' in end ? end.message : null };
+    emitEndDiag(end.status);
     bump();
   });
 
@@ -543,13 +679,15 @@ export async function runCodexTurn(opts: {
       // nothing, and the day it starts answering, the frames are already wired.
       summary: 'auto',
     });
-    turnId = ((turnRes as { turn?: { id?: unknown } } | null)?.turn?.id as string) || null;
+    turnId = ((turnRes as { turn?: { id?: unknown } } | null)?.turn?.id as string) || turnId;
+    want.turnId = turnId;
 
     while (!ended) {
       if (opts.signal?.aborted) {
         // Tell Codex, rather than just walking away: an abandoned turn keeps
         // generating, and this subscription is already gone when it lands.
         if (turnId) { try { await callRaw(conn, 'turn/interrupt', { threadId, turnId }); } catch { /* best effort */ } }
+        emitEndDiag('interrupted');
         return { status: 'interrupted', message: null, threadId };
       }
       await new Promise<void>((resolve) => {
@@ -561,6 +699,7 @@ export async function runCodexTurn(opts: {
         if (opts.signal) opts.signal.addEventListener('abort', () => { clearTimeout(t); wake = null; resolve(); }, { once: true });
       });
     }
+    emitEndDiag((ended as { status: string }).status);
     return { ...(ended as { status: string; message: string | null }), threadId };
   } finally {
     stop();

@@ -140,7 +140,7 @@ export function toolHistoryNote(language: string | undefined): string {
 }
 
 /** What one replayed call answers: the stored result, or the placeholder (plus the note, once). */
-function replayResultTexts(calls: StoredToolCall[], note?: string): string[] {
+export function replayResultTexts(calls: StoredToolCall[], note?: string): string[] {
   let noted = false;
   return calls.map(c => {
     if (typeof c.result === 'string') return c.result || '(empty)';

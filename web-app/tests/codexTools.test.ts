@@ -211,13 +211,17 @@ test('the declared capability is asked for, and only when something is declared'
 test('a tool call is ALWAYS answered, even when the handler throws', () => {
   // ⚠ Codex BLOCKS on this reply and nothing here times it out. An unanswered
   // request holds the turn open until the partner presses Stop — a hang whose
-  // cause is invisible from either end.
-  const client = read('src/lib/codexAppServerClient.ts');
-  const i = client.indexOf('if (typeof id === \'number\' && opts.onToolCall)');
-  assert.ok(i > 0, 'the server-request handler should exist');
-  const block = client.slice(i, client.indexOf('if (method === CODEX_CONNECTION_LOST)', i));
-  assert.match(block, /catch \(e: any\) \{[\s\S]*?result = \{ error:/, 'a throwing handler becomes a result');
-  assert.match(block, /encodeCodexReply\(id, result\)/, 'and the reply still goes out');
+  // cause is invisible from either end. Strip comments so a docblock saying
+  // "ALWAYS answered" cannot satisfy the check by itself.
+  const client = read('src/lib/codexAppServerClient.ts').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const i = client.indexOf("if ((typeof id === 'number' || typeof id === 'string') && pThread === threadId)");
+  assert.ok(i > 0, 'the server-request handler should exist and check the request belongs to this thread');
+  const endIdx = client.indexOf('writeRefusal(conn.child, id, method);', i);
+  assert.ok(endIdx > i, 'non-tool requests must be refused explicitly, not dropped');
+  const block = client.slice(i, endIdx);
+  assert.ok(block.includes('if (call && opts.onToolCall)'), 'tool calls run through onToolCall');
+  assert.ok(/catch \(e: any\) \{\s*result = \{ error:/.test(block), 'a throwing handler becomes a result');
+  assert.ok(block.includes('encodeCodexReply(id, result)'), 'and the reply still goes out');
 });
 
 test('audio and video are refused by the vessel\'s own declaration, not by guesswork', () => {
