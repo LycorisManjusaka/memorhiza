@@ -234,3 +234,13 @@ test('audio and video are refused by the vessel\'s own declaration, not by guess
   assert.match(branch, /readSenses\(new Set<MediaKindNarrow>\(\['image'\]\)/);
   assert.ok(!/'audio'/.test(branch.slice(branch.indexOf('mediaSenses:'), branch.indexOf('mediaMaxBytes:'))));
 });
+
+test('Codex sends accepted live input to the active turn, not to tool history', () => {
+  const route = read('src/app/api/chat/route.ts');
+  const client = read('src/lib/codexAppServerClient.ts');
+  const branch = route.slice(route.indexOf('const result = await runCodexTurn('));
+  assert.match(branch, /nextInterjection: async \(\) => \{\s*const staged = stageInjectionDelivery\(injectTurnId\)/);
+  assert.match(branch, /if \(!staged\.acknowledge\(\)\) return;[\s\S]*?type: 'injection_delivered'/);
+  assert.match(client, /'turn\/steer', \{\s*threadId, expectedTurnId: activeId, input: delivery.input,/);
+  assert.match(client, /if \(\(ack as [^\n]*\.turnId !== activeId\) \{[\s\S]*?\}\s*delivery\.accepted\(\)/);
+});

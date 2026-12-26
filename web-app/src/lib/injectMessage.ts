@@ -133,6 +133,35 @@ export function drainInjections(turnId: string): DrainedInjection {
   return { texts: entry.texts, media: entry.media };
 }
 
+/**
+ * Snapshot an async delivery without consuming it. Only acknowledge after the
+ * provider accepts the payload; rejection leaves the original queue (quiet
+ * flags included) visible to the end-of-turn undelivered check.
+ */
+export function stageInjectionDelivery(turnId: string): {
+  drained: DrainedInjection;
+  acknowledge: () => boolean;
+} | null {
+  const entry = pending.get(turnId);
+  if (!entry || (!entry.texts.length && !entry.media.length)) return null;
+  const drained = { texts: [...entry.texts], media: [...entry.media] };
+  let done = false;
+  return {
+    drained,
+    acknowledge: () => {
+      if (done || pending.get(turnId) !== entry) return false;
+      done = true;
+      // New arrivals during the RPC are appended, not part of this receipt.
+      entry.texts.splice(0, drained.texts.length);
+      entry.media.splice(0, drained.media.length);
+      entry.quietTexts?.splice(0, drained.texts.length);
+      entry.quietMedia?.splice(0, drained.media.length);
+      if (!entry.texts.length && !entry.media.length) pending.delete(turnId);
+      return true;
+    },
+  };
+}
+
 /** Queue a system note (infrastructure fact) for a running turn. */
 export function pushSystemNote(turnId: string, text: string): boolean {
   if (!turnId || typeof text !== 'string' || !text.trim()) return false;

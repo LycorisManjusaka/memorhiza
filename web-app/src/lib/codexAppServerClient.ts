@@ -497,6 +497,9 @@ export async function runCodexTurn(opts: {
    * pressed Stop. The caller's errors become an ordinary tool result instead.
    */
   onToolCall?: (call: { callId: string; tool: string; args: Record<string, unknown> }) => Promise<unknown>;
+  /** Poll the live input queue; acknowledge only a successful turn/steer RPC. */
+  nextInterjection?: () => Promise<{ input: unknown[]; accepted: () => void } | null>;
+  onToolActivity?: (name: string | null) => void;
   onDelta: (kind: 'text' | 'thought', content: string) => void;
   onUsage: (breakdown: unknown) => void;
   onNotice: (text: string) => void;
@@ -556,6 +559,10 @@ export async function runCodexTurn(opts: {
   let refusedCount = 0;
   let nativeCount = 0;
   let diagEnded = false;
+  const activeTools = new Map<number, string>();
+  const showActivity = (name: string | null) => {
+    try { opts.onToolActivity?.(name); } catch { /* display must never block a tool */ }
+  };
 
   const emitDiag = (entry: CodexDiagEntry) => {
     if (!opts.onDiag) return;
@@ -619,6 +626,8 @@ export async function runCodexTurn(opts: {
       if (call && opts.onToolCall) {
         seq += 1;
         const mySeq = seq;
+        activeTools.set(mySeq, call.tool);
+        showActivity(call.tool);
         runningTool = call.tool;
         runningSince = Date.now();
         const t0 = runningSince;
@@ -636,6 +645,8 @@ export async function runCodexTurn(opts: {
             replyChars = encoded.length;
             conn.child.stdin.write(encoded);
           } catch { /* the child is gone; die() ends the turn */ }
+          activeTools.delete(mySeq);
+          showActivity([...activeTools.values()].at(-1) ?? null);
           runningTool = null;
           runningSince = null;
           toolsCompleted += 1;
@@ -706,6 +717,7 @@ export async function runCodexTurn(opts: {
     turnId = ((turnRes as { turn?: { id?: unknown } } | null)?.turn?.id as string) || turnId;
     want.turnId = turnId;
 
+    let steeringUnavailable = false;
     while (!ended) {
       if (opts.signal?.aborted) {
         // Tell Codex, rather than just walking away: an abandoned turn keeps
@@ -714,13 +726,38 @@ export async function runCodexTurn(opts: {
         emitEndDiag('interrupted');
         return { status: 'interrupted', message: null, threadId };
       }
+      const activeId = turnId;
+      if (activeId && opts.nextInterjection && !steeringUnavailable) {
+        try {
+          const delivery = await opts.nextInterjection();
+          if (delivery && !ended && !opts.signal?.aborted) {
+            const ack = await callRaw(conn, 'turn/steer', {
+              threadId, expectedTurnId: activeId, input: delivery.input,
+            });
+            if ((ack as { turnId?: unknown } | null)?.turnId !== activeId) {
+              throw new Error('Codex did not acknowledge steering on the requested turn.');
+            }
+            delivery.accepted();
+          }
+        } catch {
+          // Do not replay an ambiguous RPC failure. Leave the queue for the
+          // existing undelivered notice, not a second speculative submission.
+          steeringUnavailable = true;
+        }
+      }
+      if (ended) break;
+      if (opts.signal?.aborted) continue;
       await new Promise<void>((resolve) => {
-        wake = resolve;
-        const t = setTimeout(() => { wake = null; resolve(); }, 250);
-        // The timer is a POLL for the abort signal, not a deadline: every
-        // wake-up re-checks `signal.aborted` and loops. Nothing here ever
-        // decides a turn took too long.
-        if (opts.signal) opts.signal.addEventListener('abort', () => { clearTimeout(t); wake = null; resolve(); }, { once: true });
+        // Poll for new input or Stop, never to impose a turn deadline.
+        const finish = () => {
+          clearTimeout(t);
+          opts.signal?.removeEventListener('abort', finish);
+          wake = null;
+          resolve();
+        };
+        const t = setTimeout(finish, 250);
+        wake = finish;
+        opts.signal?.addEventListener('abort', finish, { once: true });
       });
     }
     emitEndDiag((ended as { status: string }).status);

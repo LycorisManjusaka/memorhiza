@@ -322,7 +322,7 @@ import { isBaseBindingOptional, selectBaseBindingText, shouldInjectLayer4 } from
 import { buildLayer4IndexBody, folderUsesSummariesForLayer4 } from '@/lib/layer4Index';
 import { resolveAgentInstructions } from '@/lib/agentInstructions';
 import { createAskId, waitForAsk, recommendedDefaults, formatAnswerForModel, normalizeQuestions } from '@/lib/askUser';
-import { drainInjections, drainSystemNotes, pushSystemNote, clearInjections, frameInjection, type DrainedInjection } from '@/lib/injectMessage';
+import { drainInjections, stageInjectionDelivery, drainSystemNotes, pushSystemNote, clearInjections, frameInjection, type DrainedInjection } from '@/lib/injectMessage';
 import { markTurnActive, endTurn } from '@/lib/turnRegistry';
 import { onStop, forgetStop } from '@/lib/turnStop';
 import {
@@ -10309,6 +10309,43 @@ export async function POST(req: Request) {
               }),
               input,
               tools: codexTools,
+              nextInterjection: async () => {
+                const staged = stageInjectionDelivery(injectTurnId);
+                if (!staged) return null;
+                const { drained } = staged;
+                const prep = await prepareInjectionDelivery({
+                  drained,
+                  wire: new Set<MediaKindNarrow>(['image']),
+                  model: specificModel,
+                  framing: I.injectionFraming,
+                  handoffTemplate: I.injectionAttachmentNote,
+                  refsOpenable: false,
+                  pathsVisible: attachmentPathsVisible,
+                  refIndex: conversationAttachmentRefs,
+                  ja: language === 'ja',
+                });
+                const steerInput = codexTurnInput({
+                  role: 'user',
+                  content: prep.text,
+                  mediaFiles: prep.deliver.map((m) => ({
+                    mimeType: m.mimeType, base64Data: m.base64, name: m.name,
+                  })),
+                });
+                if (!steerInput.length) return null;
+                return {
+                  input: steerInput,
+                  accepted: () => {
+                    if (!staged.acknowledge()) return;
+                    if (prep.notice) enqueue({ type: 'notice', content: prep.notice });
+                    enqueue({ type: 'injection_delivered', count: drained.texts.length + drained.media.length });
+                    enqueue({ type: 'tool_call', call: { name: 'partner interjection', kind: 'event', at: Date.now(), input: { texts: drained.texts, files: prep.logNames } } });
+                  },
+                };
+              },
+              onToolActivity: (name) => enqueue({
+                type: 'tool_activity', name,
+                tool: name ? (toolActivityLabel(name) ?? name) : null,
+              }),
               onToolCall: async (call) => {
                 // `toolUseId` is REQUIRED here: emitToolResult below passes
                 // `call.callId` as `id`, and attachToolResult drops an id-keyed
