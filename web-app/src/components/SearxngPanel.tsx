@@ -9,9 +9,9 @@ import type { SearxngPanelKind } from '@/lib/searxngInstance';
  * This house's own search instance — is it there, is it up, whose process is it.
  *
  * WHY THIS PANEL EXISTS (トカゲくん, 2026-12-27)
- *   Two installations on one machine, the same commit, and opposite behaviour:
- *   one searched perfectly, the other answered "bot-check" to every query. The
- *   reason sat in a variable inside the server process and was written nowhere —
+ *   Two installations on one machine, the same commit, and opposite reports:
+ *   every search working in one, "bot-check" for every query in the other. The
+ *   state sat in a variable inside the server process and was written nowhere —
  *   so the person holding both machines could not tell them apart, and said so:
  *   "なぜ拒否されてしまうのだろう". The state had to become readable before it
  *   could become fixable. His own suggestion was this row.

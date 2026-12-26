@@ -234,10 +234,15 @@ export interface SearxngStatus {
    *
    * ⚠ MEASURED 2026-12-27, and this is the whole reason the field exists: three
    * installations live on this machine (3000, 3001, pilot's 3003) and they all
-   * rendezvous on the same port. The one that spawns the child kept working;
-   * the one that ADOPTED it worked once and then answered '' for the rest of
-   * the server's life, because the old code proved readiness by holding a child
-   * handle. Ownership is now an optimisation at most, never the proof.
+   * rendezvous on the same port. The one that ADOPTED the instance worked once
+   * and then answered '' for the rest of the server's life, because the old
+   * code proved readiness by holding a child handle. Ownership is now an
+   * optimisation at most, never the proof.
+   *
+   * ⚠ And it is NOT measured that owning the child was what kept the other
+   * installation working — on that machine, at that hour, no server owned one
+   * (a probe had spawned the process). The field is here so the panel can say
+   * whose process it is, which decides what happens when that one shuts down.
    */
   owned?: boolean;
 }

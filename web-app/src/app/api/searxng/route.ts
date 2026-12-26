@@ -10,8 +10,8 @@ import { ensureSearxngRunning, searxngIsInstalled, searxngStatus } from '@/lib/s
 //
 // ⚠ WHY THIS ROUTE EXISTS AT ALL (2026-12-27, トカゲくん)
 //   Two installations on this machine reported opposite things about the same
-//   version — one searched perfectly, one answered "bot-check" to every query —
-//   and there was NO WAY TO SEE WHY from either of them. The reason lived in a
+//   version — every search working in one, "bot-check" for every query in the
+//   other — and there was NO WAY TO SEE WHY from either. The state lived in a
 //   variable in the server process and was never written anywhere: not a log,
 //   not a screen. He had to measure it from outside, and his own suggestion was
 //   this route: "基本設定→その他のところに検索エンジンの情報を出したらいい

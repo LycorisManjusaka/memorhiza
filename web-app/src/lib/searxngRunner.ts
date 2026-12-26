@@ -309,14 +309,23 @@ export async function ensureSearxngRunning(
   // on the second search and every search after it. Nine minutes later seven
   // searches in a row reported "the search engine answered with a bot-check
   // page … the search did not run", about an instance that was answering in
-  // 2.4 ms one loopback hop away. Nothing was written to disk, so from the
-  // outside the two houses looked identical and one of them simply had no
-  // search. The house that had SPAWNED the child kept working forever, which
-  // is how a single defect produced two opposite reports of the same version.
+  // 2.4 ms one loopback hop away. Nothing was written to disk, so the state
+  // could not be read from either side.
   //
-  // So readiness is no longer proved by holding a handle. It is proved by the
-  // instance answering, now, every time — and a child we own only lets us skip
-  // nothing: it is cheap enough to ask.
+  // WHAT IS MEASURED, AND WHAT IS NOT. Measured: the start ran once (the
+  // settings file and the three shims carry that single mtime and were never
+  // rewritten) and the later searches failed in the same second with no start
+  // attempted — which only happens on this path. NOT measured, and the first
+  // version of this comment claimed it: that the OTHER installation kept
+  // working because it owned the child. It owned nothing. The process on the
+  // port had been spawned by a probe, not by any server, so both servers would
+  // have adopted — and the successes on that side cannot be attributed to the
+  // instance at all (the keyless fallback's own good and bad minutes explain
+  // the pair just as well).
+  //
+  // Either way readiness is no longer proved by holding a handle. It is proved
+  // by the instance answering, now, every time — and a child we own lets us
+  // skip nothing: it is cheap enough to ask.
   if (s.status.state === 'ready') {
     if (await answersHealthz(url, 4000)) {
       s.status = { ...s.status, readyAt: Date.now() };

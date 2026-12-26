@@ -2,21 +2,23 @@
 //
 // Three installations live on this machine (3000, 3001, pilot's 3003) and they
 // all rendezvous on the same loopback port. Readiness used to be proved by
-// holding a child handle, so:
-//
-//   * the installation that SPAWNED the instance searched perfectly, forever;
-//   * an installation that ADOPTED it searched once and then answered '' for
-//     the rest of the server's life — every later search fell through to the
-//     keyless fallback and reported "the search engine answered with a
-//     bot-check page … the search did not run", about an instance that was
-//     answering in 2.4 ms one hop away.
+// holding a child handle, so an installation that ADOPTED an instance it had
+// not spawned searched once and then answered '' for the rest of the server's
+// life — every later search fell through to the keyless fallback and reported
+// "the search engine answered with a bot-check page … the search did not run",
+// about an instance that was answering in 2.4 ms one hop away.
 //
 // MEASURED in pilot's house: the start attempt ran once at 01:12:00 (the
 // settings file and the three shims carry that single mtime and were never
 // rewritten) and seven searches at 01:21:42–47 all failed in the same second,
-// without a start being attempted at all. Same commit as the house where
-// everything worked. Nothing was written to disk, so from the outside the two
-// were indistinguishable.
+// without a start being attempted at all. Nothing was written to disk, so the
+// state could not be read from either side.
+//
+// ⚠ NOT measured: why the searches in the other house succeeded. No server
+// there owned a child either (a probe had spawned the process), so ownership
+// cannot be the explanation, and the keyless fallback's own good and bad
+// minutes fit the pair just as well. This file pins the defect, not a story
+// about the healthy side.
 //
 // So: no child handle, no fake instance in a unit test. A real HTTP server on
 // loopback, the real ensureSearxngRunning, and the second call is the test.
