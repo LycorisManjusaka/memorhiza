@@ -49,3 +49,14 @@ web-app/tools/ru_tts/venv/
 web-app/tools/ears/venv/
 web-app/tools/ears/runtime/
 web-app/tools/ears/runtime.part/
+
+# ⚠ SearXNG — the house's own search instance. The WHOLE tree is ignored, and
+# the reason is licence, not size: SearXNG is AGPL-3.0-or-later and Memorhiza
+# is MPL-2.0, so not one byte of it may be redistributed from this repository.
+# INSTALL.bat fetches it onto each machine instead (see
+# web-app/scripts/install-searxng.ps1), and Memorhiza talks to it over loopback
+# HTTP as a separate program. The settings file and the three venv shims are
+# Memorhiza's own, but they are WRITTEN by searxngInstance.ts at install and at
+# every start — so they live here, beside the tree they configure, and are
+# ignored with it rather than kept as a second copy in the repository.
+web-app/tools/searxng/

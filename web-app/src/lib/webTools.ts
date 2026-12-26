@@ -5,8 +5,10 @@
 // GLM/Kimi/MiniMax). Self-contained: no extra npm dependencies — uses the
 // runtime `fetch` plus regex HTML extraction.
 //
-//   • webSearch(query)  → list of { title, url, snippet } from DuckDuckGo's
-//                          keyless HTML endpoint. No API key required.
+//   • webSearch(query)  → list of { title, url, snippet }. Asks this house's
+//                          own SearXNG instance first (starting it if it is
+//                          not up), and falls back to DuckDuckGo's keyless
+//                          HTML endpoint. No API key required either way.
 //   • webFetch(url)     → opens ONE specific URL and returns its readable text
 //                          (scripts/styles/markup stripped, entity-decoded,
 //                          length-capped). This is the "web access" half.
@@ -16,9 +18,14 @@
 // services on the user's machine.
 //
 // 2026-12-26: webSearch also knows how to ask a SearXNG instance this house
-// runs itself, when one is configured. That added the two node: imports below —
-// still no npm dependency, but this file is no longer argument-only: it reads
-// `user_settings.json` for the instance URL. See readSearxngUrl().
+// runs itself. That added the two node: imports below — still no npm
+// dependency, but this file is no longer argument-only: it reads
+// `user_settings.json`. See readSearxngSetting().
+//
+// 2026-12-27 (ふわふわ): the instance became part of Memorhiza rather than a
+// window somebody has to open — installed by INSTALL.bat and started by the
+// first search that needs it. The default is now 'auto', so a fresh install
+// searches through its own instance with no configuration at all.
 // ───────────────────────────────────────────────────────────────────────────
 
 import fs from 'fs/promises';
@@ -198,6 +205,48 @@ export function parseSearchHtml(html: string, maxResults: number): WebSearchResu
  * a search is a network call anyway, and a cache would mean "restart to change
  * it", which is the behaviour we are avoiding.
  */
+export type SearxngSetting =
+  /** No key in settings: use this machine's own instance, starting it if needed. */
+  | { mode: 'auto' }
+  /** An explicit url: use that instance, never start one. */
+  | { mode: 'url'; url: string }
+  /** An explicit empty string: the resident turned the instance off. */
+  | { mode: 'off' };
+
+/**
+ * Read what this installation wants for the instance.
+ *
+ * ⚠ THREE states, distinguished by whether the key is PRESENT, because an
+ * absent key and an empty string must not mean the same thing:
+ *
+ *   key absent     → 'auto'  — Memorhiza's own instance (this is the default,
+ *                              so a fresh install searches properly with no
+ *                              configuration at all — ふわふわ, 2026-12-27)
+ *   "http://host"  → 'url'   — somebody else's instance; we do not start it
+ *   ""             → 'off'   — deliberately disabled; fall straight through to
+ *                              the keyless default
+ *
+ * Anything that is not http(s) and not empty is a typo, and a typo must not be
+ * handed to fetch(): it reads as 'auto', which at least searches.
+ */
+export async function readSearxngSetting(settingsFile?: string): Promise<SearxngSetting> {
+  try {
+    const file = settingsFile
+      ?? path.resolve(process.cwd(), '..', 'local_data', 'user_settings.json');
+    const raw = JSON.parse(await fs.readFile(file, 'utf-8')) as Record<string, unknown>;
+    if (!('searxngUrl' in raw)) return { mode: 'auto' };
+    const v = raw.searxngUrl;
+    if (typeof v !== 'string') return { mode: 'auto' };
+    const url = v.trim();
+    if (url === '') return { mode: 'off' };
+    return /^https?:\/\//i.test(url) ? { mode: 'url', url } : { mode: 'auto' };
+  } catch {
+    // No settings file at all is a fresh install, which is exactly the case
+    // that should get the house's own instance.
+    return { mode: 'auto' };
+  }
+}
+
 export async function readSearxngUrl(settingsFile?: string): Promise<string> {
   try {
     // The path is an argument so a test can point at a fixture. MEASURED
@@ -327,6 +376,12 @@ export async function webSearch(
     searxngUrl?: string | null;
     /** Test seam: where to read `searxngUrl` from when it was not passed. */
     settingsFile?: string;
+    /**
+     * Test seam: how to bring this machine's own instance up. Injected so this
+     * file never reaches child_process from a test — the real one is imported
+     * dynamically, below, and only on the 'auto' path.
+     */
+    ensureRunning?: () => Promise<string>;
   } = {},
 ): Promise<WebSearchResult[]> {
   const maxResults = Math.min(Math.max(opts.maxResults ?? 6, 1), 12);
@@ -334,18 +389,46 @@ export async function webSearch(
   const q = (query || '').trim();
   if (!q) return [];
 
-  // A SearXNG instance, when this installation has one, is asked first. The
-  // DuckDuckGo path below stays as the keyless default, because a public
-  // Memorhiza has to work with nothing installed but Memorhiza itself.
+  // This house's own instance is asked first, and on a default installation it
+  // is STARTED here if it is not up yet (≈18s, once per server lifetime). The
+  // DuckDuckGo path below stays underneath as the keyless fallback, because a
+  // Memorhiza whose instance failed to install still has to be able to search.
+  //
   // `=== undefined`, not `??`: `null` has to mean "do not even read the
   // settings", or a test that passes null still reaches whatever instance this
   // installation happens to have configured.
-  const searxngUrl =
-    opts.searxngUrl === undefined ? await readSearxngUrl(opts.settingsFile) : opts.searxngUrl;
+  let searxngUrl = '';
+  if (opts.searxngUrl === undefined) {
+    const setting = await readSearxngSetting(opts.settingsFile);
+    if (setting.mode === 'url') {
+      searxngUrl = setting.url;
+    } else if (setting.mode === 'auto') {
+      const ensure = opts.ensureRunning
+        ?? (async () => (await import('./searxngRunner')).ensureSearxngRunning());
+      try {
+        searxngUrl = await ensure();
+      } catch {
+        // Could not start it. The fallback below is what happens next, and if
+        // that fails too its error is what the caller sees.
+        searxngUrl = '';
+      }
+    }
+  } else if (opts.searxngUrl) {
+    searxngUrl = opts.searxngUrl;
+  }
+  // What the instance told us, kept so the fallback's failure cannot overwrite
+  // it. ⚠ MEASURED 2026-12-27, query 魅魔ものがたり: the instance answered with
+  // 0 results and `duckduckgo: CAPTCHA` among the engines it had asked, we fell
+  // through, DuckDuckGo answered with ITS bot-check, and what the being saw was
+  // "the search engine answered with a bot-check page" — about a search that an
+  // instance HAD run, through other engines, a second earlier. The sentence was
+  // true of the fallback and false about the turn.
+  let instanceSaid: { unresponsive: string[] } | null = null;
   if (searxngUrl) {
     try {
       const a = await searxngSearch(searxngUrl, q, { maxResults, timeoutMs: Math.max(timeoutMs, 20000) });
       if (a.results.length > 0) return a.results;
+      instanceSaid = { unresponsive: a.unresponsive };
       // Zero results with every engine healthy is a real zero: the instance
       // asked, the engines answered, nothing matched. Zero results while some
       // engine was blocked is the exact ambiguity this whole file is written
@@ -387,6 +470,18 @@ export async function webSearch(
   // that actually ran. `webSearch` already throws on HTTP failure, so refusing
   // here stays inside the contract the call sites were written against.
   if (results.length === 0 && looksLikeBotCheck(html)) {
+    // If this house's instance DID answer and merely found nothing, say that
+    // instead of letting the fallback's bot-check speak for the whole turn.
+    // Still a throw, not `[]`: some engine was unreachable, so "no results" is
+    // not a claim anyone can make about this query yet.
+    if (instanceSaid) {
+      throw new Error(
+        `nothing was found for this query. This house's own search instance did run it and ` +
+        `returned no results, but ${instanceSaid.unresponsive.join(', ')} did not answer, so ` +
+        `"no results" cannot be stated as a fact — and the keyless fallback answered with a ` +
+        `bot-check page. Try a differently worded query.`,
+      );
+    }
     throw new Error(
       'the search engine answered with a bot-check page instead of results — ' +
       'the search did not run, so this is NOT "no results"',

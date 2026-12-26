@@ -234,6 +234,24 @@ if (Get-Command pdftoppm -ErrorAction SilentlyContinue) {
   }
 }
 
+# -- SearXNG: the house's own search instance ------------------------------
+# ふわふわ, 2026-12-27: it has to come with Memorhiza, not be a window somebody
+# remembers to open. The step is in its own script because it can also be run
+# alone to repair. Never fatal -- without it Memorhiza falls back to
+# DuckDuckGo's keyless endpoint, which is where the bot-check wall lives.
+Write-Step "Installing MEMORHIZA's own search instance (SearXNG)"
+$searxngScript = Join-Path $appDir "scripts\install-searxng.ps1"
+if (Test-Path $searxngScript) {
+  try {
+    & powershell -ExecutionPolicy Bypass -File $searxngScript
+  } catch {
+    Write-Host "  The search instance step failed: $($_.Exception.Message)" -ForegroundColor Yellow
+    Write-Host "  Memorhiza searches without it." -ForegroundColor Yellow
+  }
+} else {
+  Write-Host "  scripts\install-searxng.ps1 is missing -- skipping." -ForegroundColor Yellow
+}
+
 Write-Step "Done"
 Write-Host "  Installed to: $RepoRoot"
 Write-Host "  Start Memorhiza:  cd `"$appDir`"; npm run dev"

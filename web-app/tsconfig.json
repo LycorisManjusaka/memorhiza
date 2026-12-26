@@ -30,5 +30,15 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules",
+    // ⚠ `include` is `**/*.ts`, so anything with TypeScript inside tools/ lands
+    // in Memorhiza's type check. MEASURED 2026-12-27: the moment SearXNG was
+    // unpacked into tools/searxng, `tsc --noEmit` reported 100+ errors from
+    // ITS client code (import.meta.glob, .ts import paths, mathjs) and this
+    // house's own type check became unreadable. Nothing under tools/ is
+    // Memorhiza's TypeScript — they are Python engines and vendored trees — so
+    // the whole folder is excluded rather than each tree as it arrives.
+    "tools"
+  ]
 }

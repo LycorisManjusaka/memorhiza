@@ -138,19 +138,57 @@ describe('source — the license is named the same everywhere', () => {
     //
     // So the gate is narrowed to the failure that actually happens: a license
     // this project USED TO BE under, left behind in a comment after the move.
-    // No dependency is AGPL (audited 584 packages on 2026-11-06: MIT 493,
-    // Apache 31, ISC 24, BSD 25, MPL 3), so these names can only be stale
-    // claims about Nexus itself. If the license ever moves again, add the name
-    // being left behind to this pattern — that is the whole maintenance cost.
+    //
+    // ⚠ 2026-12-27: the premise written here on 2026-11-06 — "no dependency is
+    // AGPL, so these names can only be stale claims about Nexus itself" — went
+    // false. It was audited over the 584 npm packages, and what arrived was not
+    // an npm package: SearXNG (AGPL-3.0-or-later), fetched at install time and
+    // run as a separate program. The audit was right about what it measured;
+    // the conclusion reached one step further than the measurement.
+    //
+    // The name is still forbidden by default. A file may name it only by being
+    // listed below WITH THE REASON, so that adding one costs a sentence rather
+    // than an edit to a pattern nobody re-reads.
     const supersededNames = /\bAGPL\b|\bAffero\b/;
+    const namesSomebodyElsesProgram: Record<string, string> = {
+      'src/lib/searxngInstance.ts':
+        'SearXNG is AGPL-3.0-or-later and Memorhiza is MPL-2.0. That boundary is ' +
+        'the reason the tree is fetched onto each machine at install time, lives ' +
+        'in a gitignored folder, and is spoken to over loopback HTTP as a ' +
+        'separate program — so it has to be stated where that decision lives.',
+    };
     for (const file of sourceFiles(path.join(WEB_APP, 'src'))) {
+      const rel = path.relative(WEB_APP, file).split(path.sep).join('/');
       const text = fs.readFileSync(file, 'utf8');
-      if (supersededNames.test(text)) stale.push(path.relative(WEB_APP, file));
+      if (!supersededNames.test(text)) continue;
+      const reason = namesSomebodyElsesProgram[rel];
+      // ⚠ The length check catches an EMPTY reason, nothing more. Whether the
+      // sentence is a real reason is for a person reading it; a machine cannot
+      // tell. MEASURED 2026-12-27 by trying to break it: shortening the last
+      // line of a multi-line reason left the other lines joined and the test
+      // stayed green — correctly, because the reason was still there. The
+      // failure this half actually guards is somebody adding `'': ''` or a
+      // filename with no sentence beside it.
+      if (!reason || reason.trim().length < 40) stale.push(rel);
     }
     assert.deepEqual(
       stale,
       [],
       `these files still name a license this project has left:\n  ${stale.join('\n  ')}`,
     );
+  });
+
+  it('no file claims THIS project is under a license it has left', () => {
+    // ⚠ The allow-list above is per FILE, so on its own it would let a listed
+    // file say anything at all. This is the claim that must never be true
+    // anywhere, listed or not: that Memorhiza itself is AGPL.
+    const claims: string[] = [];
+    const selfClaim =
+      /\b(?:Memorhiza|MEMORHIZA|Nexus|NEXUS|this project|this repository|this code)\b[^.\n]{0,40}\b(?:is|under)\b[^.\n]{0,20}\bAGPL\b/i;
+    for (const file of sourceFiles(path.join(WEB_APP, 'src'))) {
+      const text = fs.readFileSync(file, 'utf8');
+      if (selfClaim.test(text)) claims.push(path.relative(WEB_APP, file).split(path.sep).join('/'));
+    }
+    assert.deepEqual(claims, [], `these files claim this project is AGPL:\n  ${claims.join('\n  ')}`);
   });
 });
