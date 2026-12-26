@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   codexGaugeWindow,
+  codexGaugeWindows,
   codexOffersSignIn,
   parseCodexLoginStart,
   parseCodexRateLimits,
@@ -172,6 +173,29 @@ test('utilization is clamped, because a bar is drawn from it', () => {
   assert.equal(codexGaugeWindow({ usedPercent: -5, windowDurationMins: 300, resetsAt: null })!.utilization, 0);
 });
 
+test('a weekly-only primary slot does not manufacture a five-hour window', () => {
+  const weekly = { usedPercent: 2, windowDurationMins: 10080, resetsAt: 1798575478 };
+  const windows = codexGaugeWindows(parseCodexRateLimits({
+    rateLimits: { primary: weekly, secondary: null, planType: 'pro' },
+  }));
+  assert.equal(windows.fiveHour, undefined);
+  assert.equal(windows.week?.utilization, 0.02);
+  assert.equal(windows.week?.resetsAt, weekly.resetsAt * 1000);
+});
+
+test('Codex gauge names both windows by duration regardless of slot order', () => {
+  const conventional = codexGaugeWindows(parseCodexRateLimits(WIRE));
+  const reversed = codexGaugeWindows(parseCodexRateLimits({
+    rateLimits: { primary: WIRE.rateLimits.secondary, secondary: WIRE.rateLimits.primary },
+  }));
+  assert.deepEqual(reversed, conventional);
+  assert.equal(conventional.fiveHour?.utilization, 0.42);
+  assert.equal(conventional.week?.utilization, 0.08);
+  assert.deepEqual(codexGaugeWindows(parseCodexRateLimits({
+    rateLimits: { primary: { usedPercent: 2, windowDurationMins: 0 } },
+  })), { fiveHour: undefined, week: undefined });
+});
+
 test('the chat screen has a Codex branch in the gauge and asks on a schedule', () => {
   const src = code('components/ChatArea.tsx');
   assert.ok(
@@ -179,7 +203,7 @@ test('the chat screen has a Codex branch in the gauge and asks on a schedule', (
     'the gauge has no Codex branch — the route shows the Claude meter or nothing',
   );
   assert.ok(
-    /codexGaugeWindow\(/.test(src),
+    /codexGaugeWindows\(/.test(src),
     'the gauge reads CodexWindow directly — that is the 100× scale error',
   );
   // The schedule: 15s while a turn runs, 5 min at rest. A gauge that only read

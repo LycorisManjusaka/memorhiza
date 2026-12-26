@@ -790,6 +790,17 @@ export function codexGaugeWindow(w: CodexWindow | null | undefined): CodexGaugeW
   return { utilization, resetsAt, startsAt };
 }
 
+/** The wire slots are priorities, not durations. Some plans put the weekly
+ * window in primary and omit secondary altogether. Never guess a missing
+ * duration from the slot or the subscription name. */
+export function codexGaugeWindows(limits: CodexRateLimits | null | undefined) {
+  const windows = [limits?.primary, limits?.secondary];
+  return {
+    fiveHour: codexGaugeWindow(windows.find((w) => w?.windowDurationMins === 300)),
+    week: codexGaugeWindow(windows.find((w) => w?.windowDurationMins === 7 * 24 * 60)),
+  };
+}
+
 /* ------------------------------------------------------------------ *
  * Signing in (Stage 2b)
  * ------------------------------------------------------------------ */
