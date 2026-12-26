@@ -16,6 +16,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import {
   SEARXNG_FAILURE_TTL_MS,
+  SEARXNG_HEALTH_PATH,
   SEARXNG_PORT,
   SEARXNG_START_TIMEOUT_MS,
   defaultSearxngUrl,
@@ -73,6 +74,30 @@ export function stopSearxng(): void {
 /** Does this installation have an instance it could start? */
 export function searxngIsInstalled(cwd: string = process.cwd()): boolean {
   return searxngInstalled(searxngPaths(cwd), existsSync);
+}
+
+/**
+ * Is something still answering on the port? 2.4 ms when it is (MEASURED
+ * 2026-12-27), which is why every search re-asks instead of trusting a flag.
+ *
+ * ⚠ A timeout counts as NOT alive, deliberately. Treating "it did not answer
+ * in time" as alive would make 'ready' unfalsifiable — the exact shape that
+ * left pilot's house answering '' for nine minutes with a healthy instance one
+ * loopback hop away. A busy instance that misses this gets a second chance:
+ * the start attempt begins by asking for json again, and adopts it if it is
+ * there.
+ */
+async function answersHealthz(url: string, timeoutMs: number): Promise<boolean> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${url}${SEARXNG_HEALTH_PATH}`, { signal: ctrl.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(t);
+  }
 }
 
 async function answersJson(url: string, timeoutMs: number): Promise<boolean> {
@@ -140,10 +165,11 @@ async function startNow(cwd: string, port: number): Promise<SearxngStatus> {
     }
   }
 
-  // Already up? Somebody may have started it by hand, or a previous dev-server
-  // module left a live child behind. Ask before spawning a second one.
+  // Already up? Somebody may have started it by hand, a previous dev-server
+  // module may have left a live child behind, or — the measured case — ANOTHER
+  // INSTALLATION on this machine owns it. Ask before spawning a second one.
   if (await answersJson(defaultSearxngUrl(port), 4000)) {
-    s.status = { state: 'ready' };
+    s.status = { state: 'ready', readyAt: Date.now(), owned: false };
     return { ...s.status };
   }
 
@@ -174,13 +200,39 @@ async function startNow(cwd: string, port: number): Promise<SearxngStatus> {
   child.stdout?.on('data', keep);
   child.stderr?.on('data', keep);
 
+  // ⚠ The handler only RECORDS the exit; the decision is made in the polling
+  // loop below, which can await. The old code failed here directly, and that
+  // is wrong on a machine with more than one installation: a child that cannot
+  // bind the port dies in milliseconds while a perfectly good instance answers
+  // on it, and "the search instance exited" is then a true sentence about the
+  // wrong thing.
   let exited = false;
+  let exitCode: number | null = null;
   child.on('exit', (code) => {
     exited = true;
+    exitCode = code;
     if (store().child === child) store().child = undefined;
-    if (store().status.state !== 'ready') {
-      fail(`the search instance exited (code ${code}). Last output: ${tail.join(' | ') || '(none)'}`);
-    }
+  });
+
+  // ⚠ NOT optional, and not only for the message. MEASURED 2026-12-27, Windows,
+  // because the first version of this comment had it backwards:
+  //
+  //   python.exe exists but is not a program → spawn() THROWS, code EFTYPE or
+  //                                            UNKNOWN (the try above catches it)
+  //   python.exe is not there at spawn time  → no throw; an async 'error' event
+  //   python.exe is a directory              → no throw; an async 'error' event
+  //
+  // The async cases are the RACE: the interpreter passed searxngInstalled() a
+  // few milliseconds ago and is gone by the time we spawn — a venv being
+  // rebuilt, an installer running at the same time, antivirus. An 'error' event
+  // with no listener is an uncaught exception, and on a ChildProcess that means
+  // the whole server rather than this one search. There is no 'exit' in those
+  // cases either, so without this the loop below would poll for the full 90
+  // seconds and then report a timeout for something that never started.
+  child.on('error', (e) => {
+    exited = true;
+    tail.push(String((e as Error)?.message ?? e));
+    if (store().child === child) store().child = undefined;
   });
 
   // ⚠ taskkill /T /F, not child.kill(): on Windows killing the parent leaves
@@ -201,9 +253,20 @@ async function startNow(cwd: string, port: number): Promise<SearxngStatus> {
 
   const deadline = Date.now() + SEARXNG_START_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    if (exited) return { ...store().status };
+    if (exited) {
+      // Did it die because the port was already serving? Then there is nothing
+      // wrong here — somebody else's instance is up and we share it.
+      if (await answersJson(defaultSearxngUrl(port), 4000)) {
+        s.status = { state: 'ready', readyAt: Date.now(), owned: false };
+        return { ...s.status };
+      }
+      return fail(
+        `the search instance exited (code ${exitCode}). ` +
+        `Last output: ${tail.join(' | ') || '(none)'}`,
+      );
+    }
     if (await answersJson(defaultSearxngUrl(port), 5000)) {
-      s.status = { state: 'ready', pid: child.pid };
+      s.status = { state: 'ready', pid: child.pid, readyAt: Date.now(), owned: true };
       return { ...s.status };
     }
     await new Promise((r) => setTimeout(r, 1500));
@@ -234,8 +297,37 @@ export async function ensureSearxngRunning(
   port: number = SEARXNG_PORT,
 ): Promise<string> {
   const s = store();
+  const url = defaultSearxngUrl(port);
 
-  if (s.status.state === 'ready' && s.child && !s.child.killed) return defaultSearxngUrl(port);
+  // ⚠ THE DEFECT THIS REPLACES (measured 2026-12-27, pilot's house, 01:12→01:21)
+  //
+  // This line used to read:
+  //     if (s.status.state === 'ready' && s.child && !s.child.killed) return url;
+  // and then fell through to shouldAttemptStart(), which answers false for
+  // 'ready'. So an installation that ADOPTED an instance it had not spawned —
+  // ready, no child — returned '' from here for the rest of the server's life,
+  // on the second search and every search after it. Nine minutes later seven
+  // searches in a row reported "the search engine answered with a bot-check
+  // page … the search did not run", about an instance that was answering in
+  // 2.4 ms one loopback hop away. Nothing was written to disk, so from the
+  // outside the two houses looked identical and one of them simply had no
+  // search. The house that had SPAWNED the child kept working forever, which
+  // is how a single defect produced two opposite reports of the same version.
+  //
+  // So readiness is no longer proved by holding a handle. It is proved by the
+  // instance answering, now, every time — and a child we own only lets us skip
+  // nothing: it is cheap enough to ask.
+  if (s.status.state === 'ready') {
+    if (await answersHealthz(url, 4000)) {
+      s.status = { ...s.status, readyAt: Date.now() };
+      return url;
+    }
+    // It went away: our child crashed, or whoever owned it stopped it. Clear
+    // the belief and fall through to a start attempt — on this machine that is
+    // exactly what should happen when the owning installation shuts down.
+    s.status = { state: 'idle' };
+    s.child = undefined;
+  }
   if (s.starting) {
     const r = await s.starting;
     return r.state === 'ready' ? defaultSearxngUrl(port) : '';

@@ -33,6 +33,8 @@ import {
   searxngSettingsYaml,
   searxngShimFiles,
   shouldAttemptStart,
+  describeSearxngState,
+  searxngUnavailableNote,
 } from '../src/lib/searxngInstance';
 import { readSearxngSetting, webSearch } from '../src/lib/webTools';
 
@@ -335,6 +337,78 @@ test('when the instance ran it but found nothing, the fallback does not speak fo
         && /duckduckgo \(CAPTCHA\)/.test(e.message)
         && !/the search did not run/.test(e.message),
       'the error must say the instance ran the query, and must not claim no search happened',
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+// ── What a person, and a being, can read about the instance ────────────────
+//
+// Added 2026-12-27 after two installations on one machine reported opposite
+// things about the same commit and NEITHER could say why: the reason lived in
+// a field in a server process and was written nowhere. These pin the two places
+// it now reaches — the panel (a kind, so the words stay in i18n) and the
+// sentence a being hands a person when the fallback fails with nothing under it.
+
+test('describeSearxngState: "another installation owns it" is its own kind', () => {
+  assert.equal(describeSearxngState(undefined, false).kind, 'not-installed');
+  assert.equal(describeSearxngState({ state: 'ready' }, false).kind, 'not-installed',
+    'a running belief about a tree that is not there is still not-installed');
+
+  const ours = describeSearxngState({ state: 'ready', owned: true, pid: 4242 }, true);
+  assert.equal(ours.kind, 'ready-owned');
+  assert.equal(ours.pid, 4242);
+
+  const shared = describeSearxngState({ state: 'ready', owned: false, pid: 4242 }, true);
+  assert.equal(shared.kind, 'ready-shared',
+    'this is the fact that explains what happens when the owner shuts down');
+  assert.equal(shared.pid, undefined, 'a pid we do not own is not ours to print');
+
+  assert.equal(describeSearxngState({ state: 'idle' }, true).kind, 'idle');
+  assert.equal(describeSearxngState({ state: 'starting' }, true).kind, 'starting');
+  const bad = describeSearxngState({ state: 'failed', error: 'port 8888 is busy' }, true);
+  assert.equal(bad.kind, 'failed');
+  assert.equal(bad.error, 'port 8888 is busy', 'the instance\'s own words, not a paraphrase');
+});
+
+test('searxngUnavailableNote names the actual reason, including the one nobody expected', () => {
+  assert.match(searxngUnavailableNote({ state: 'idle' }, false), /not installed on this machine/);
+  assert.match(searxngUnavailableNote({ state: 'failed', error: 'exited (code 1)' }, true),
+    /could not start: exited \(code 1\)/);
+  // ⚠ The state pilot's house was actually in: installed, no failure recorded,
+  // and no url. Naming the state is honest; guessing what it means is not.
+  assert.match(searxngUnavailableNote({ state: 'ready' }, true), /gave no url while its state was "ready"/);
+});
+
+test('the bot-check sentence carries the reason there was no instance under it', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(
+    'Unfortunately, bots use DuckDuckGo too. Select all squares containing a duck',
+    { status: 202 },
+  )) as typeof fetch;
+  try {
+    await assert.rejects(
+      () => withSettings({ userName: 'x' }, (settingsFile) =>
+        webSearch('anything', {
+          settingsFile,
+          ensureRunning: async () => '',
+          instanceNote: () => 'the instance is not installed on this machine',
+        }),
+      ),
+      (e: Error) =>
+        /the search did not run/.test(e.message)
+        && /not installed on this machine/.test(e.message),
+      'a being asked why must be able to answer',
+    );
+
+    // And nothing is appended when there is nothing to say.
+    await assert.rejects(
+      () => withSettings({ userName: 'x' }, (settingsFile) =>
+        webSearch('anything', { settingsFile, ensureRunning: async () => '' }),
+      ),
+      (e: Error) => /the search did not run, so this is NOT "no results"$/.test(e.message),
+      'no note, no trailing clause',
     );
   } finally {
     globalThis.fetch = realFetch;

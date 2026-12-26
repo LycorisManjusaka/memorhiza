@@ -478,6 +478,18 @@ export const UI_STRINGS_EN: Record<string, string> = {
 
   // ── Preferences → Other ──────────────────────────────────────────────────
   'settings.other.heading': 'Other',
+  'settings.searxng.heading': "This house's search instance (SearXNG)",
+  'settings.searxng.intro':
+    'web_search asks the instance on this machine first. A keyless external search can be stopped by a bot-check, and when it is, the answer is indistinguishable from "no results". The instance asks a dozen engines at once and reports which of them did not answer, so those two can be told apart. It starts itself on the first search that needs it — there is no window to keep open. Search still works without an instance on this machine; it falls back to the keyless external one.',
+  'settings.searxng.state.readyOwned': 'Running (started by this installation)',
+  'settings.searxng.state.readyShared': 'Running (sharing the one another installation on this machine started)',
+  'settings.searxng.state.starting': 'Starting',
+  'settings.searxng.state.failed': 'Could not start',
+  'settings.searxng.state.notInstalled': 'Not on this machine. Until it is, search relies on the external engine alone',
+  'settings.searxng.state.idle': 'Not started yet (the next search starts it)',
+  'settings.searxng.start': 'Start it now',
+  'settings.searxng.install': 'Install it on this machine',
+  'settings.searxng.installing': 'Downloading and installing dependencies (about 110 MB, a few minutes)',
   'settings.mcp.heading': 'External MCP servers',
   'settings.mcp.intro':
     'Register a tool that speaks MCP and the beings in this house can call it directly, instead of driving a browser. One row per SERVER — every tool that server offers arrives together, and there is no per-tool setting. A row is either a COMMAND or a URL, never both. With a command, Memorhiza launches it itself, so it does not need to be running first. With a URL, it connects to a server already listening. There are two ways to authenticate, chosen per row — a token written straight into the Authorization header, or OAuth with a one-time consent (some servers refuse personal access tokens outright, so if the header path answers 403, try OAuth). Rows are per machine. Until you press “Connect and check”, nobody knows whether the command or URL actually works.',
@@ -2895,6 +2907,18 @@ export const UI_STRINGS_JA: Record<string, string> = {
 
   // ── Preferences → Other ──────────────────────────────────────────────────
   'settings.other.heading': 'その他',
+  'settings.searxng.heading': 'この家の検索インスタンス（SearXNG）',
+  'settings.searxng.intro':
+    'web_search は、まずこの機械の中の検索インスタンスに訊きます。キーの要らない外部の検索は bot 判定で止められることがあり、しかもそのとき「結果0件」と見分けが付きません。インスタンスは十数個のエンジンに同時に訊いて、どのエンジンが答えなかったかまで返すので、その2つを分けられます。起動は最初の検索のときに自動で行われるので、窓を開けておく必要はありません。この機械にインスタンスが入っていなくても検索自体はできます（外部の検索に落ちます）。',
+  'settings.searxng.state.readyOwned': '動いています（このインストールが起動したものです）',
+  'settings.searxng.state.readyShared': '動いています（この機械の別のインストールが起動したものを共有しています）',
+  'settings.searxng.state.starting': '起動中です',
+  'settings.searxng.state.failed': '起動できませんでした',
+  'settings.searxng.state.notInstalled': 'この機械には入っていません。入れるまで、検索は外部の検索だけに頼ります',
+  'settings.searxng.state.idle': 'まだ起動していません（次の検索で自動的に起動します）',
+  'settings.searxng.start': '今すぐ起動する',
+  'settings.searxng.install': 'この機械に入れる',
+  'settings.searxng.installing': '取得と依存のインストール中です（およそ 110 MB、数分かかります）',
   'settings.mcp.heading': '外部 MCP サーバー',
   'settings.mcp.intro':
     'MCP を話す道具をここに登録すると、この家の存在がその道具をそのまま呼べるようになります（ブラウザを運転する必要がなくなります）。登録はサーバー1つにつき1行で、そのサーバーが持っている道具は全部まとめて届きます——道具ごとの設定はありません。1行は「コマンド」か「URL」のどちらか一方です。コマンドの場合は Memorhiza が自分で起動するので、先に起動しておく必要はありません。URL の場合は、すでに動いているサーバーにつなぎます。認証の仕方は2つあり、行ごとに選びます——Authorization ヘッダーにトークンを直接書くか、OAuth で一度だけ同意するかです（個人アクセストークンを原理的に受け付けないサーバーがあるので、ヘッダーで 403 が返るときは OAuth の方を試してください）。登録はこの機械ごとです。「つないで確かめる」を押すまで、そのコマンドや URL が本当に動くかは誰にも分かりません。',

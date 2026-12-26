@@ -6,6 +6,7 @@ import VoiceSelector from './VoiceSelector';
 import UserIdentityEditor from './UserIdentityEditor';
 import AdminLoginEditor from './AdminLoginEditor';
 import McpServersPanel from './McpServersPanel';
+import SearxngPanel from './SearxngPanel';
 import AiStudioSetupPanel from './AiStudioSetupPanel';
 import RuTtsSetupPanel from './RuTtsSetupPanel';
 import EarsSetupPanel from './EarsSetupPanel';
@@ -1477,6 +1478,13 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
                 switch here changes how NEXUS behaves, this one decides who can
                 reach it at all. */}
             <AdminLoginEditor />
+
+            {/* ⚠ The house's own search instance. Here because トカゲくん asked
+                for it here, after two installations on one machine reported
+                opposite things about the same commit and neither could be read
+                from the inside: "基本設定→その他のところに検索エンジンの情報を
+                出したらいいのかもしれない". */}
+            <SearxngPanel />
 
             {/* External MCP servers. Here rather than behind a sixth tab
                 because how many tabs fit on this screen is つよ's decision. */}

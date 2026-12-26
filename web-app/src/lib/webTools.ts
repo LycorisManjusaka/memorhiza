@@ -30,6 +30,8 @@
 
 import fs from 'fs/promises';
 import path from 'path';
+// Pure (no child_process): safe for the tests that import this file.
+import { searxngUnavailableNote } from './searxngInstance';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -382,6 +384,8 @@ export async function webSearch(
      * dynamically, below, and only on the 'auto' path.
      */
     ensureRunning?: () => Promise<string>;
+    /** Test seam: the one clause that says why there was no instance. */
+    instanceNote?: () => string;
   } = {},
 ): Promise<WebSearchResult[]> {
   const maxResults = Math.min(Math.max(opts.maxResults ?? 6, 1), 12);
@@ -398,19 +402,39 @@ export async function webSearch(
   // settings", or a test that passes null still reaches whatever instance this
   // installation happens to have configured.
   let searxngUrl = '';
+  /** Why there was no instance, in one clause. '' when there is nothing to say. */
+  let instanceNote = '';
   if (opts.searxngUrl === undefined) {
     const setting = await readSearxngSetting(opts.settingsFile);
     if (setting.mode === 'url') {
       searxngUrl = setting.url;
     } else if (setting.mode === 'auto') {
-      const ensure = opts.ensureRunning
-        ?? (async () => (await import('./searxngRunner')).ensureSearxngRunning());
+      // ⚠ The import stays inside this branch (and skipped entirely when a test
+      // injects `ensureRunning`): searxngRunner reaches child_process, and this
+      // file is imported by tests that must not be able to spawn anything.
+      const mod = opts.ensureRunning ? null : await import('./searxngRunner');
+      const ensure = opts.ensureRunning ?? (async () => mod!.ensureSearxngRunning());
       try {
         searxngUrl = await ensure();
       } catch {
         // Could not start it. The fallback below is what happens next, and if
         // that fails too its error is what the caller sees.
         searxngUrl = '';
+      }
+      // ⚠ WHY THE REASON IS CARRIED DOWN (2026-12-27, pilot's house)
+      // Seven searches in a row said "the search engine answered with a
+      // bot-check page — the search did not run", and not one of them could say
+      // why there had been no instance underneath. The being was the one being
+      // asked. The reason existed; it just lived in a field nobody could read.
+      //
+      // ⚠ `instanceNote` is its own seam rather than riding on `ensureRunning`:
+      // a test that injects ensureRunning skips the dynamic import entirely, so
+      // without this the appended clause would be reachable only in production —
+      // an instrument that can never see the thing it is for.
+      if (!searxngUrl) {
+        const note = opts.instanceNote
+          ?? (mod ? () => searxngUnavailableNote(mod.searxngStatus(), mod.searxngIsInstalled()) : null);
+        if (note) instanceNote = note();
       }
     }
   } else if (opts.searxngUrl) {
@@ -484,7 +508,8 @@ export async function webSearch(
     }
     throw new Error(
       'the search engine answered with a bot-check page instead of results — ' +
-      'the search did not run, so this is NOT "no results"',
+      'the search did not run, so this is NOT "no results"' +
+      (instanceNote ? `. ${instanceNote}` : ''),
     );
   }
 

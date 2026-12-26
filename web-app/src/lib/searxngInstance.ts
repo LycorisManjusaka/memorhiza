@@ -223,6 +223,23 @@ export interface SearxngStatus {
   /** When the current 'failed' stops being believed and a start is retried. */
   retryAfter?: number;
   pid?: number;
+  /**
+   * When the instance was last seen ANSWERING — not when we decided it was up.
+   * 'ready' means "it answered at readyAt", so the state can be falsified.
+   */
+  readyAt?: number;
+  /**
+   * Did THIS installation spawn it? False means another installation on this
+   * machine owns the process and we are sharing it over loopback.
+   *
+   * ⚠ MEASURED 2026-12-27, and this is the whole reason the field exists: three
+   * installations live on this machine (3000, 3001, pilot's 3003) and they all
+   * rendezvous on the same port. The one that spawns the child kept working;
+   * the one that ADOPTED it worked once and then answered '' for the rest of
+   * the server's life, because the old code proved readiness by holding a child
+   * handle. Ownership is now an optimisation at most, never the proof.
+   */
+  owned?: boolean;
 }
 
 /**
@@ -255,4 +272,80 @@ export function shouldAttemptStart(status: SearxngStatus | undefined, now: numbe
   if (status.state === 'ready' || status.state === 'starting') return false;
   if (status.state === 'failed') return now >= (status.retryAfter ?? 0);
   return true;
+}
+
+/**
+ * The cheap liveness check.
+ *
+ * MEASURED 2026-12-27 against the live instance: /healthz answers in 2.4 ms,
+ * a real `format=json` query in 0.76–1.74 s. That difference is why readiness
+ * is RE-checked on every search instead of being remembered: at 2.4 ms there
+ * is no reason to carry a belief the house cannot verify.
+ *
+ * It is not a replacement for the json probe, though — /healthz says the
+ * process is alive, not that it will serve json (403 until `formats:` lists
+ * it). So: json once, when readiness is established; /healthz thereafter.
+ */
+export const SEARXNG_HEALTH_PATH = '/healthz';
+
+/**
+ * What a person should be told, as a kind rather than a sentence — the words
+ * live in i18n, the decision lives here where it can be tested.
+ *
+ * ⚠ 'ready-shared' and 'ready-owned' are deliberately different kinds. On a
+ * machine with several installations, "another install owns the process" is
+ * the single most useful fact for reading what happens next: stopping that one
+ * takes the search with it until this one notices and starts its own.
+ */
+export type SearxngPanelKind =
+  | 'not-installed'
+  | 'idle'
+  | 'starting'
+  | 'ready-owned'
+  | 'ready-shared'
+  | 'failed';
+
+/**
+ * One clause for a being to add when the fallback failed AND there was no
+ * instance underneath it — so the sentence it hands a person says WHY.
+ *
+ * ⚠ 2026-12-27: pilot's house reported "the search engine answered with a
+ * bot-check page" seven times and could not say one word about the reason,
+ * because the reason was a field in a server process. The being was the one
+ * being asked, and it had nothing.
+ *
+ * ⚠ The guard is at the CALL SITE, not here: this is only asked when there was
+ * no instance url AND the fallback failed. A note that fires on a healthy turn
+ * is noise, and noise is how a real one stops being read.
+ */
+export function searxngUnavailableNote(
+  status: SearxngStatus | undefined,
+  installed: boolean,
+): string {
+  if (!installed) {
+    return "MEMORHIZA's own search instance is not installed on this machine, so there was " +
+      'nothing underneath this fallback (Preferences → Other installs it)';
+  }
+  const s = status ?? { state: 'idle' as const };
+  if (s.state === 'failed') {
+    return `MEMORHIZA's own search instance could not start: ${s.error ?? 'reason not recorded'}`;
+  }
+  // Anything else here means the instance was installed, did not report a
+  // failure, and still produced no url. Naming the state is honest; guessing
+  // what it means is not.
+  return `MEMORHIZA's own search instance gave no url while its state was "${s.state}"`;
+}
+
+export function describeSearxngState(
+  status: SearxngStatus | undefined,
+  installed: boolean,
+): { kind: SearxngPanelKind; error?: string; pid?: number } {
+  if (!installed) return { kind: 'not-installed' };
+  const s = status ?? { state: 'idle' as const };
+  if (s.state === 'ready') {
+    return { kind: s.owned ? 'ready-owned' : 'ready-shared', pid: s.owned ? s.pid : undefined };
+  }
+  if (s.state === 'starting') return { kind: 'starting', pid: s.pid };
+  if (s.state === 'failed') return { kind: 'failed', error: s.error };
+  return { kind: 'idle' };
 }
