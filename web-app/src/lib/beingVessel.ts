@@ -187,7 +187,12 @@ export function modelBelongsToFamily(model: string | undefined | null, aiName: s
   // families, and a folder default like it was discarded as a mismatch. Fifth
   // function found to know one tag and not the family of tags; the others are
   // listed in tests/subscriptionFamily.test.ts.
-  const m = (model || '').toLowerCase().replace(/^(opencode|aistudio)\//, '');
+  const id = (model || '').toLowerCase();
+  // Codex has a live catalog under the ChatGPT route. The tag identifies the
+  // family even if a future catalog entry does not start with "gpt". Keep the
+  // original tagged id in callers' memory so it still routes to Codex.
+  if (id.startsWith('codex/')) return aiName === 'ChatGPT' && id.length > 'codex/'.length;
+  const m = id.replace(/^(opencode|aistudio)\//, '');
   if (!m) return false;
   switch (aiName) {
     case 'Claude':     return m.includes('claude');

@@ -77,6 +77,20 @@ test('a routing tag does not change which family a model belongs to', () => {
   assert.equal(modelBelongsToFamily('google/gemma-4-27b', 'Local'), true, 'a real local slug is still local');
 });
 
+test('a Codex pick survives leaving ChatGPT and returning, with its route tag intact', () => {
+  const codex = 'codex/gpt-6.2-sol';
+  const go = 'opencode/gpt-6.2-sol';
+  let mem = rememberModelChoice(EMPTY_ROUTE_MEMORY, 'ChatGPT', go);
+  mem = rememberModelChoice(mem, 'ChatGPT', codex);
+  mem = rememberModelChoice(mem, 'Gemini', 'gemini-4-argon');
+  const belongsToChatGPT = (id: string) => modelBelongsToFamily(id, 'ChatGPT');
+  assert.equal(recallFamilyModel(mem, 'ChatGPT', belongsToChatGPT), codex);
+  assert.equal(recallRouteModel(mem, 'ChatGPT', 'codex', belongsToChatGPT), codex);
+  assert.equal(recallRouteModel(mem, 'ChatGPT', 'opencode', belongsToChatGPT), go);
+  assert.equal(modelBelongsToFamily(codex, 'Local'), false);
+  assert.equal(modelBelongsToFamily(codex, 'Gemini'), false);
+});
+
 test('only a pick made in the Model tab is recorded, and the family switch asks the memory', () => {
   const src = readFileSync('src/components/ChatArea.tsx', 'utf8').replace(/\r\n/g, '\n');
   // Exactly one recorder: the Model tab's picker. change_model, folder
