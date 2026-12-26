@@ -37,6 +37,14 @@ import {
   webSearch,
 } from '../src/lib/webTools';
 
+// ⚠ 2026-12-27: webSearch now asks the instance /config once (per instance, per
+// 10 minutes) to learn which engine names it knows, so the raw number of fetch
+// calls is no longer the number of SEARCHES. These tests ask "who was asked",
+// not "how many requests happened", so they count searches.
+function searchesOnly(urls: string[]): string[] {
+  return urls.filter((u) => !u.includes('/config'));
+}
+
 // ── the unresponsive_engines field ────────────────────────────────────────
 
 test('unresponsive_engines: the measured pair shape is read', () => {
@@ -107,8 +115,9 @@ test('zero with every engine healthy is a real zero: [] is returned, DuckDuckGo 
     () => webSearch('a query matching nothing', { searxngUrl: 'http://127.0.0.1:8888' }),
   );
   assert.deepEqual(out, []);
-  assert.equal(urls.length, 1);
-  assert.ok(urls[0].includes('format=json'), urls[0]);
+  const asked = searchesOnly(urls);
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0].includes('format=json'), asked[0]);
 });
 
 test('zero while an engine was blocked falls through — it is NOT reported as no results', async () => {
@@ -130,8 +139,9 @@ test('zero while an engine was blocked falls through — it is NOT reported as n
   );
   assert.equal(out.length, 1);
   assert.equal(out[0].url, 'https://fallback.example/x');
-  assert.equal(urls.length, 2, 'the second source must actually be asked');
-  assert.ok(urls[1].includes('duckduckgo'), urls[1]);
+  const asked2 = searchesOnly(urls);
+  assert.equal(asked2.length, 2, 'the second source must actually be asked');
+  assert.ok(asked2[1].includes('duckduckgo'), asked2[1]);
 });
 
 test('an instance that is down falls through instead of throwing its own error', async () => {
@@ -149,7 +159,7 @@ test('an instance that is down falls through instead of throwing its own error',
     () => webSearch('python', { searxngUrl: 'http://127.0.0.1:8888' }),
   );
   assert.equal(out.length, 1);
-  assert.equal(urls.length, 2);
+  assert.equal(searchesOnly(urls).length, 2);
 });
 
 // ── what `searxngUrl: null` has to mean ───────────────────────────────────
@@ -187,8 +197,9 @@ test('with an instance configured on disk, webSearch asks it when no url is pass
       () => webSearch('python', { settingsFile }),
     );
     assert.equal(out.length, 1);
-    assert.equal(urls.length, 1);
-    assert.ok(urls[0].startsWith(FIXTURE_URL), urls[0]);
+    const fromSettings = searchesOnly(urls);
+    assert.equal(fromSettings.length, 1);
+    assert.ok(fromSettings[0].startsWith(FIXTURE_URL), fromSettings[0]);
   });
 });
 

@@ -31,7 +31,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 // Pure (no child_process): safe for the tests that import this file.
-import { searxngUnavailableNote } from './searxngInstance';
+import { searxngEnginesParam, searxngUnavailableNote } from './searxngInstance';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -272,6 +272,15 @@ export interface SearxngAnswer {
   results: WebSearchResult[];
   /** Engines that answered with a bot-check or an error instead of results, e.g. ["duckduckgo (CAPTCHA)"]. */
   unresponsive: string[];
+  /**
+   * Which engines the results actually came from.
+   *
+   * ⚠ This field is here because of what reading it would have prevented. On
+   * 2026-12-26 the instance answered 20 results and I reported that as having
+   * escaped DuckDuckGo — every one of those results said `engine:
+   * "duckduckgo"`. The per-result field was in the body I had already parsed.
+   */
+  answeredBy: string[];
 }
 
 /**
@@ -287,16 +296,28 @@ export interface SearxngAnswer {
 export async function searxngSearch(
   baseUrl: string,
   query: string,
-  opts: { maxResults?: number; timeoutMs?: number; language?: string } = {},
+  opts: {
+    maxResults?: number;
+    timeoutMs?: number;
+    language?: string;
+    /**
+     * Engine names to ask, overriding the instance's own defaults. Empty or
+     * absent leaves the choice to the instance — which, MEASURED 2026-12-27,
+     * means `duckduckgo` and `google cse` and nothing else on a default
+     * install. See SEARXNG_GENERAL_ENGINES.
+     */
+    engines?: readonly string[];
+  } = {},
 ): Promise<SearxngAnswer> {
   const maxResults = Math.min(Math.max(opts.maxResults ?? 6, 1), 50);
   const timeoutMs = opts.timeoutMs ?? 20000;
   const q = (query || '').trim();
-  if (!q) return { results: [], unresponsive: [] };
+  if (!q) return { results: [], unresponsive: [], answeredBy: [] };
 
   const root = baseUrl.trim().replace(/\/+$/, '');
   const params = new URLSearchParams({ q, format: 'json' });
   if (opts.language) params.set('language', opts.language);
+  if (opts.engines && opts.engines.length) params.set('engines', opts.engines.join(','));
 
   const res = await fetchWithTimeout(
     `${root}/search?${params.toString()}`,
@@ -326,7 +347,63 @@ export async function searxngSearch(
   return {
     results: parseSearxngResults(data as Record<string, unknown>, maxResults),
     unresponsive: parseSearxngUnresponsive(data as Record<string, unknown>),
+    answeredBy: parseSearxngAnsweredBy(data as Record<string, unknown>),
   };
+}
+
+/**
+ * Which engines produced the results, in the order they first appear. Read
+ * from the FULL result list rather than the trimmed one: whether DuckDuckGo
+ * answered this query is a fact about the search, not about the first six
+ * rows. Exported for tests.
+ */
+export function parseSearxngAnsweredBy(data: Record<string, unknown>): string[] {
+  const raw = Array.isArray(data.results) ? data.results : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const r of raw) {
+    if (!r || typeof r !== 'object') continue;
+    const name = String((r as Record<string, unknown>).engine ?? '').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
+/**
+ * Pure: is this a url something could actually be fetched from?
+ *
+ * ⚠ MEASURED 2026-12-27, query "what is the tallest mountain in Africa": one
+ * engine returned `http:///go/v1/ARUE3psG...` — three slashes, no host. The
+ * prefix test this replaced (`/^https?:\/\//`) passes that happily, so the row
+ * was handed to a being as a Wikipedia article it could open. It cannot be
+ * opened. Dropping it here is cheaper than a being spending a turn on
+ * web_fetch to find that out.
+ *
+ * ⚠ AND THE FIRST FIX FOR IT WAS WRONG, which is the more useful half. I wrote
+ * `!!new URL(url).hostname` and the break test refused to go green, so I
+ * measured the parser:
+ *
+ *   new URL('http:///go/v1/ARUE')  → hostname "go",  pathname "/v1/ARUE"
+ *   new URL('http:////x')          → hostname "x",   pathname "/"
+ *
+ * The WHATWG parser does not reject a missing host — it REPAIRS the url by
+ * promoting the first path segment into it, silently. So "it parsed" is not
+ * "it has a host", and a checker built on parse success cannot come out badly
+ * here. What is actually wrong with `go` is that it is a single label: a
+ * public web result always has a dot in its host.
+ */
+export function isFetchableHttpUrl(url: string): boolean {
+  if (!/^https?:\/\//i.test(url)) return false;
+  try {
+    const host = new URL(url).hostname;
+    // A dot, and not as the first or last character: `go` and `.` and `x.`
+    // are all things that came out of the parser rather than off the web.
+    return host.length > 2 && host.includes('.') && !host.startsWith('.') && !host.endsWith('.');
+  } catch {
+    return false;
+  }
 }
 
 /** Map SearXNG's result objects onto this file's shape. Exported for tests. */
@@ -339,7 +416,7 @@ export function parseSearxngResults(data: Record<string, unknown>, maxResults: n
     if (!r || typeof r !== 'object') continue;
     const row = r as Record<string, unknown>;
     const url = typeof row.url === 'string' ? row.url : '';
-    if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
+    if (!isFetchableHttpUrl(url) || seen.has(url)) continue;
     seen.add(url);
     const title = typeof row.title === 'string' ? row.title.trim() : '';
     const content = typeof row.content === 'string' ? row.content.trim() : '';
@@ -369,6 +446,78 @@ export function parseSearxngUnresponsive(data: Record<string, unknown>): string[
   return out;
 }
 
+/**
+ * The engine names an instance says it has, from /config. `null` when it could
+ * not be asked — the difference matters: see searxngEnginesParam.
+ *
+ * The answer is cached per instance url because it changes only when SearXNG
+ * itself is updated, and a search should not pay for a second round trip. The
+ * cache is an OPTIMISATION, never the proof of anything: a miss re-asks, and
+ * nothing is decided from a cached value that is not also decided from a fresh
+ * one.
+ */
+const engineNameCache = new Map<string, { names: string[]; at: number }>();
+const ENGINE_NAMES_TTL_MS = 10 * 60_000;
+
+/**
+ * Test seam. Two tests in one process would otherwise share a cached answer
+ * and the second one would measure the first one's stub — the kind of pass
+ * that depends on the order tests happen to run in.
+ */
+export function clearSearxngEngineCache(): void {
+  engineNameCache.clear();
+}
+
+export async function searxngAvailableEngines(
+  baseUrl: string,
+  timeoutMs = 4000,
+): Promise<string[] | null> {
+  const root = baseUrl.trim().replace(/\/+$/, '');
+  const hit = engineNameCache.get(root);
+  if (hit && Date.now() - hit.at < ENGINE_NAMES_TTL_MS) return hit.names;
+  try {
+    const res = await fetchWithTimeout(
+      `${root}/config`,
+      { headers: { 'User-Agent': UA, 'Accept': 'application/json' } },
+      timeoutMs,
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as unknown;
+    const raw = (data as { engines?: unknown })?.engines;
+    if (!Array.isArray(raw)) return null;
+    const names: string[] = [];
+    for (const e of raw) {
+      const n = String((e as Record<string, unknown>)?.name ?? '').trim();
+      if (n) names.push(n);
+    }
+    if (!names.length) return null;
+    engineNameCache.set(root, { names, at: Date.now() });
+    return names;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure: what a failed `fetch` actually said.
+ *
+ * ⚠ MEASURED 2026-12-27, both houses, every query: `Error: fetch failed`. That
+ * is undici's whole message — the reason it failed lives one layer down, in
+ * `.cause`, and `String(e.message)` is a verbatim quote of the uninformative
+ * layer. Nobody reading those reports could tell a blocked endpoint from a
+ * dead network from a bad url, because the sentence they were given does not
+ * contain that difference.
+ */
+export function describeFetchFailure(e: unknown): string {
+  const msg = String((e as Error)?.message ?? e ?? '').trim() || 'fetch failed';
+  const cause = (e as { cause?: unknown })?.cause;
+  if (!cause) return msg;
+  const code = String((cause as { code?: unknown })?.code ?? '').trim();
+  const inner = String((cause as Error)?.message ?? '').trim();
+  const detail = [code, inner].filter((s) => s && s !== msg).join(': ');
+  return detail ? `${msg} (${detail})` : msg;
+}
+
 export async function webSearch(
   query: string,
   opts: {
@@ -386,6 +535,8 @@ export async function webSearch(
     ensureRunning?: () => Promise<string>;
     /** Test seam: the one clause that says why there was no instance. */
     instanceNote?: () => string;
+    /** Test seam: the engine names the instance has. Fetched from /config otherwise. */
+    availableEngines?: () => Promise<string[] | null>;
   } = {},
 ): Promise<WebSearchResult[]> {
   const maxResults = Math.min(Math.max(opts.maxResults ?? 6, 1), 12);
@@ -450,7 +601,20 @@ export async function webSearch(
   let instanceSaid: { unresponsive: string[] } | null = null;
   if (searxngUrl) {
     try {
-      const a = await searxngSearch(searxngUrl, q, { maxResults, timeoutMs: Math.max(timeoutMs, 20000) });
+      // ⚠ The engines are NAMED on every query rather than left to the
+      // instance. MEASURED 2026-12-27: a default install asks `duckduckgo` and
+      // `google cse` and nothing else, so an instance started before this list
+      // existed would keep asking the wall it was installed to get away from —
+      // for as long as that process lives. Naming them per request is what
+      // makes a change land without anyone restarting anything.
+      const available = await (opts.availableEngines
+        ? opts.availableEngines()
+        : searxngAvailableEngines(searxngUrl));
+      const a = await searxngSearch(searxngUrl, q, {
+        maxResults,
+        timeoutMs: Math.max(timeoutMs, 20000),
+        engines: searxngEnginesParam(available),
+      });
       if (a.results.length > 0) return a.results;
       instanceSaid = { unresponsive: a.unresponsive };
       // Zero results with every engine healthy is a real zero: the instance
@@ -471,19 +635,47 @@ export async function webSearch(
   //                                 Chrome/131 and Chrome/143 user agents)
   //   lite.duckduckgo.com/lite/  → 200, 10 results (POST & GET)
   // The user agent made no difference; the endpoint did.
-  const res = await fetchWithTimeout(
-    'https://lite.duckduckgo.com/lite/',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': UA,
-        'Accept': 'text/html',
+  // ⚠ WHY THIS CALL IS WRAPPED (2026-12-27, both houses)
+  // On 2026-12-19 this endpoint answered 202 with a bot-check PAGE, and every
+  // sentence about the fallback below was written for that: an HTTP response
+  // that could be read. Eight days later it stopped answering at all — curl
+  // exit 28, no TLS reply, both endpoints — so `fetch` THREW, and the throw
+  // went straight past every clause that knew what the instance had done, what
+  // engines had been suspended, and why there had been no instance. What the
+  // beings in two houses were handed, for every query, was `fetch failed`.
+  //
+  // The failure of the SECOND source must not erase what the FIRST one said.
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(
+      'https://lite.duckduckgo.com/lite/',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': UA,
+          'Accept': 'text/html',
+        },
+        body: new URLSearchParams({ q }).toString(),
       },
-      body: new URLSearchParams({ q }).toString(),
-    },
-    timeoutMs,
-  );
+      timeoutMs,
+    );
+  } catch (e) {
+    const why = describeFetchFailure(e);
+    if (instanceSaid) {
+      throw new Error(
+        `this house's own search instance ran this query and found nothing, but ` +
+        `${instanceSaid.unresponsive.join(', ')} did not answer, so "no results" is not a fact ` +
+        `about this query yet — and the keyless fallback could not be reached either (${why}). ` +
+        `Preferences → Other shows which engines this instance is asking.`,
+      );
+    }
+    throw new Error(
+      `the search could not be run: the keyless fallback could not be reached (${why})` +
+      (instanceNote ? `. ${instanceNote}` : '') +
+      `. This is NOT "no results"`,
+    );
+  }
   if (!res.ok) throw new Error(`search HTTP ${res.status}`);
   const html = await res.text();
 

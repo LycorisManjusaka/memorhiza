@@ -24,6 +24,17 @@ import type { SearxngPanelKind } from '@/lib/searxngInstance';
  *   into a green check.
  */
 
+interface Probe {
+  at: number;
+  ms: number;
+  query: string;
+  results: number;
+  answeredBy: string[];
+  unresponsive: string[];
+  unknown: string[];
+  error?: string;
+}
+
 interface Status {
   installed: boolean;
   kind: SearxngPanelKind;
@@ -31,12 +42,13 @@ interface Status {
   pid?: number;
   url: string;
   job?: { running: boolean; ok?: boolean; tail: string[] } | null;
+  probe?: Probe | null;
 }
 
 export default function SearxngPanel() {
   const t = useT();
   const [st, setSt] = useState<Status | null>(null);
-  const [busy, setBusy] = useState<'' | 'start' | 'install'>('');
+  const [busy, setBusy] = useState<'' | 'start' | 'install' | 'probe'>('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -60,7 +72,7 @@ export default function SearxngPanel() {
     return () => { if (timer.current) clearTimeout(timer.current); };
   }, [st?.job?.running, st, load]);
 
-  const post = async (action: 'start' | 'install') => {
+  const post = async (action: 'start' | 'install' | 'probe') => {
     setBusy(action);
     try {
       const r = await fetch('/api/searxng', {
@@ -128,6 +140,16 @@ export default function SearxngPanel() {
             {t('settings.searxng.start')}
           </button>
         )}
+        {st && st.installed && (
+          <button
+            onClick={() => void post('probe')}
+            disabled={busy !== '' || installing}
+            className="px-2 py-1 text-xs rounded border border-border hover:bg-accent disabled:opacity-50 flex items-center gap-1"
+          >
+            {busy === 'probe' ? <Loader2 size={12} className="animate-spin" /> : <Search size={12} />}
+            {t('settings.searxng.probe')}
+          </button>
+        )}
         {st && !st.installed && (
           <button
             onClick={() => void post('install')}
@@ -139,6 +161,51 @@ export default function SearxngPanel() {
           </button>
         )}
       </div>
+
+      {/* ⚠ THE READING THAT CAN COME OUT BADLY (2026-12-27)
+          The state row above says "running", and on the day two houses could
+          not search at all it said "running" and was right. What it cannot say
+          is whether anything ANSWERS. This block is one real query: how many
+          results, which engines they came from, which engines failed, and
+          which names this instance did not know. Zero results with a healthy
+          process is the exact state the row above renders as a green check. */}
+      {st?.probe && (
+        <div className="mt-2 text-[11px] leading-relaxed">
+          <div className="opacity-60 font-mono break-all">
+            {t('settings.searxng.probe.query')
+              .replace('{q}', st.probe.query)
+              .replace('{ms}', String(st.probe.ms))}
+          </div>
+          {st.probe.error ? (
+            <div className="text-destructive/90 font-mono break-all">
+              {t('settings.searxng.probe.failed')}: {st.probe.error}
+            </div>
+          ) : (
+            <>
+              <div className={st.probe.results > 0 ? 'text-emerald-500' : 'text-amber-500'}>
+                {st.probe.results > 0
+                  ? t('settings.searxng.probe.hits').replace('{n}', String(st.probe.results))
+                  : t('settings.searxng.probe.zero')}
+              </div>
+              {st.probe.answeredBy.length > 0 && (
+                <div className="opacity-70 font-mono break-all">
+                  {t('settings.searxng.probe.answeredBy').replace('{list}', st.probe.answeredBy.join(', '))}
+                </div>
+              )}
+              {st.probe.unresponsive.length > 0 && (
+                <div className="text-amber-500/90 font-mono break-all">
+                  {t('settings.searxng.probe.unresponsive').replace('{list}', st.probe.unresponsive.join(', '))}
+                </div>
+              )}
+              {st.probe.unknown.length > 0 && (
+                <div className="text-amber-500/90 font-mono break-all">
+                  {t('settings.searxng.probe.unknown').replace('{list}', st.probe.unknown.join(', '))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* ⚠ The installer's own last lines, not a progress bar. It fetches about
           110 MB and then runs pip, and ふわふわ's rule is that a wait with

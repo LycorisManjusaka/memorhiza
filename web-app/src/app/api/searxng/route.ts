@@ -2,8 +2,13 @@ import { NextResponse } from 'next/server';
 import { existsSync } from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
-import { describeSearxngState, defaultSearxngUrl } from '@/lib/searxngInstance';
+import {
+  describeSearxngState,
+  defaultSearxngUrl,
+  searxngEnginesParam,
+} from '@/lib/searxngInstance';
 import { ensureSearxngRunning, searxngIsInstalled, searxngStatus } from '@/lib/searxngRunner';
+import { searxngAvailableEngines, searxngSearch } from '@/lib/webTools';
 
 // GET  /api/searxng            → is the house's own search instance there, and what is it doing
 // POST /api/searxng {action}   → 'start' (bring it up now) | 'install' (fetch it onto this machine)
@@ -33,9 +38,37 @@ interface InstallJob {
   tail: string[];
 }
 
+/**
+ * One real query, kept so the panel can say something "running" cannot.
+ *
+ * ⚠ WHY (2026-12-27, トカゲくん, with a screenshot of this very panel):
+ *   "こうなってるから、サーバーは動いてるように見えるよ" — while every search
+ *   in both houses was failing. The row was not lying: the instance WAS
+ *   running. It was answering 200, in 0.74 s, with zero results for every
+ *   query, because the only two open-web engines a default install enables had
+ *   both stopped answering. A reading that cannot come out badly is not an
+ *   instrument, and this panel had only that one. Same shape as the ears'
+ *   level meter: alive and moving, in a room where nobody is speaking.
+ */
+interface ProbeResult {
+  at: number;
+  ms: number;
+  query: string;
+  results: number;
+  /** Engines the results actually came from. Empty with results > 0 is itself a finding. */
+  answeredBy: string[];
+  /** Engines that answered with an error or a bot-check, e.g. "duckduckgo (timeout)". */
+  unresponsive: string[];
+  /** Engine names this instance does not know, dropped from the request. */
+  unknown: string[];
+  error?: string;
+}
+
 declare global {
   // eslint-disable-next-line no-var
   var __searxngInstallJob: InstallJob | null | undefined;
+  // eslint-disable-next-line no-var
+  var __searxngLastProbe: ProbeResult | null | undefined;
 }
 
 function job(): InstallJob | null {
@@ -53,7 +86,63 @@ function body() {
     pid: d.pid,
     url: defaultSearxngUrl(),
     job: job(),
+    probe: globalThis.__searxngLastProbe ?? null,
   };
+}
+
+/**
+ * Run one query the way a being's search runs it, and record what came back.
+ *
+ * ⚠ The query is a fixed, dull one and is shown on screen: a probe whose query
+ * nobody can see is a reading nobody can reproduce.
+ */
+const PROBE_QUERY = 'what is the capital of france';
+
+async function runProbe(): Promise<ProbeResult> {
+  const t0 = Date.now();
+  const base: ProbeResult = {
+    at: t0,
+    ms: 0,
+    query: PROBE_QUERY,
+    results: 0,
+    answeredBy: [],
+    unresponsive: [],
+    unknown: [],
+  };
+  let url = '';
+  try {
+    url = await ensureSearxngRunning();
+  } catch (e) {
+    return { ...base, ms: Date.now() - t0, error: String((e as Error)?.message ?? e) };
+  }
+  if (!url) {
+    const d = describeSearxngState(searxngStatus(), searxngIsInstalled());
+    return {
+      ...base,
+      ms: Date.now() - t0,
+      error: d.error ?? `the instance gave no url (state: ${d.kind})`,
+    };
+  }
+  try {
+    const available = await searxngAvailableEngines(url);
+    const asked = searxngEnginesParam(available);
+    // What was dropped, and therefore what this reading does NOT cover.
+    const askedSet = new Set(asked.map((n) => n.toLowerCase()));
+    const unknown = available
+      ? searxngEnginesParam(null).filter((n) => !askedSet.has(n.toLowerCase()))
+      : [];
+    const a = await searxngSearch(url, PROBE_QUERY, { maxResults: 12, engines: asked });
+    return {
+      ...base,
+      ms: Date.now() - t0,
+      results: a.results.length,
+      answeredBy: a.answeredBy,
+      unresponsive: a.unresponsive,
+      unknown,
+    };
+  } catch (e) {
+    return { ...base, ms: Date.now() - t0, error: String((e as Error)?.message ?? e) };
+  }
 }
 
 export async function GET() {
@@ -73,6 +162,11 @@ export async function POST(req: Request) {
     // path: whatever happens here is what a being would have got.
     const url = await ensureSearxngRunning();
     return NextResponse.json({ ...body(), started: !!url });
+  }
+
+  if (action === 'probe') {
+    globalThis.__searxngLastProbe = await runProbe();
+    return NextResponse.json(body());
   }
 
   if (action === 'install') {

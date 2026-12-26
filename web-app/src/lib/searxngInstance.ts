@@ -71,6 +71,97 @@ export function searxngInstalled(p: SearxngPaths, exists: (f: string) => boolean
 }
 
 /**
+ * The general-web engines this house asks. ONE source: the settings file
+ * writes these as `disabled: false`, and every query also names them in the
+ * `engines=` parameter (see searxngEnginesParam) so a change lands without
+ * waiting for the running instance to be restarted.
+ *
+ * ⚠ WHY THIS LIST EXISTS AT ALL — THE MEASUREMENT THAT BROKE MY OWN STORY
+ *   2026-12-27. I reported that standing up an instance escaped DuckDuckGo's
+ *   wall, and wrote that "it spreads across many engines, so one bot-check is
+ *   not the whole answer". That sentence was never measured. Asked for its own
+ *   configuration, the instance answers: of 56 engines in the `general`
+ *   category, upstream enables TWO for the open web — `duckduckgo` and
+ *   `google cse`. Everything else ships `disabled: true`.
+ *
+ *   So the instance had been fetching through DuckDuckGo all along. The 20
+ *   results measured on 2026-12-26 were DuckDuckGo answering that minute, and
+ *   every one of them carried the field `engine: "duckduckgo"` — in the JSON I
+ *   was reading, in front of me, unread. Two days later DuckDuckGo stopped
+ *   answering this machine at the network level (curl: exit 28, no TLS reply,
+ *   both endpoints), `google cse` answered "too many requests" and is retired
+ *   on 2027-01-01, and the instance went to zero results for every query while
+ *   the panel correctly reported it as running.
+ *
+ * MEASURED 2026-12-27, one engine per request, query "largest freshwater lake
+ * by surface area", against the live instance:
+ *   google 9 results (0.3s)   brave 24 (0.9s)   yandex 15 (1.3s)
+ *   wiby 11 (1.2s)            seznam 10 (2.0s)  naver 10 (0.8s)
+ *   mwmbl 8 (1.1s)            yahoo 7 (1.4s)    360search 5 (4.0s)
+ *   bing 0 (answered)         crowdview 0 (answered)
+ *   qwant access denied   sogou/quark crash   baidu parsing error   yep HTTP error
+ *   duckduckgo timeout    google cse too many requests
+ *
+ * ⚠ WHAT IS LEFT OUT, AND ON WHOSE AUTHORITY
+ *   baidu, sogou, quark and 360search are mainland-China services. This house
+ *   has exactly one measured rule about where traffic may go — トカゲくん's
+ *   company forbids mainland China (measured 2026-12-24) — and web_search
+ *   leaves the machine toward whatever is in this list, on the company PC too.
+ *   360search works; it is off because of that rule, not because it failed.
+ *
+ *   `yandex` works and is off for a WEAKER reason, flagged as such: no rule in
+ *   this house names Russia. Leaving it off is a guess that the same review
+ *   would ask about it, and a guess is not a measurement. Either of these is
+ *   one line to change, and whoever changes it should write down which of the
+ *   two reasons they are overruling.
+ *
+ * ⚠ AND WHY IT IS A LIST AND NOT A BEST ENGINE. MEASURED 2026-12-27, the
+ *   three queries right after this list went in: `google` answered the first
+ *   one and then came back "access denied" for the next two, within a minute,
+ *   while brave, yahoo, naver, seznam, wiby and mwmbl kept answering and every
+ *   query still returned a full page of results. That is the redundancy this
+ *   file claimed on 2026-12-26 and did not have.
+ *
+ * ⚠ duckduckgo stays in the list although it is the wall the instance exists
+ *   to get away from. While it is unreachable SearXNG suspends it and it costs
+ *   nothing; if it comes back, it answers. Removing a working engine because it
+ *   is blocked today is how a list stops matching the world.
+ */
+export const SEARXNG_GENERAL_ENGINES: readonly string[] = [
+  'google',
+  'brave',
+  'yahoo',
+  'seznam',
+  'naver',
+  'wiby',
+  'mwmbl',
+  'duckduckgo',
+];
+
+/**
+ * Pure: the `engines=` value for a query, given the engine names the instance
+ * says it has (from /config), or null when that could not be asked.
+ *
+ * ⚠ WHY THE INTERSECTION. MEASURED 2026-12-27: a name the instance does not
+ * know is not an error — the request is served with the DEFAULT engines
+ * instead. Hit while probing: `engines=startpage`, `engines=mojeek` and
+ * `engines=marginalia` all came back with `duckduckgo` and `google cse` in the
+ * unresponsive list, which is to say those two had silently been asked. So a
+ * list gone stale against a later SearXNG does not degrade a little; it
+ * degrades all the way back to the two engines this file exists to get off,
+ * and says nothing. Dropping unknown names keeps that failure visible.
+ *
+ * With null (config unreachable) the full list is sent anyway: it is correct
+ * for the version this house installs, and sending nothing is the one outcome
+ * that is certainly wrong.
+ */
+export function searxngEnginesParam(available: readonly string[] | null): string[] {
+  if (!available) return [...SEARXNG_GENERAL_ENGINES];
+  const have = new Set(available.map((n) => n.toLowerCase()));
+  return SEARXNG_GENERAL_ENGINES.filter((n) => have.has(n.toLowerCase()));
+}
+
+/**
  * Pure: Memorhiza's settings file for the instance.
  *
  * Every line here was measured on 2026-12-26/27 against a real instance; the
@@ -115,6 +206,17 @@ export function searxngSettingsYaml(port: number = SEARXNG_PORT): string {
     '    - json',
     '  safe_search: 0',
     '  autocomplete: ""',
+    '',
+    '# MEASURED 2026-12-27: upstream ships only `duckduckgo` and `google cse`',
+    '# enabled for the open web; the other 54 general engines are',
+    '# `disabled: true`. Without this block the instance asks the one wall it',
+    '# was installed to get away from. See SEARXNG_GENERAL_ENGINES for what is',
+    '# in this list, what is left out, and on whose authority.',
+    'engines:',
+    ...SEARXNG_GENERAL_ENGINES.flatMap((name) => [
+      `  - name: ${name}`,
+      '    disabled: false',
+    ]),
     '',
     'ui:',
     '  static_use_hash: true',
