@@ -203,7 +203,12 @@ test('route.ts: the AI Studio branch records the calls before the text and resol
   const src = readFileSync('src/app/api/chat/route.ts', 'utf8').replace(/\r\n/g, '\n');
   const start = src.indexOf('const answer = readAiStudioAnswer(');
   assert.ok(start > 0);
-  const branch = src.slice(start, start + 4000);
+  // Slice to the turn's structural end, not a fixed byte count — a fixed
+  // 4,000-char window broke when three lines of honest `arrived` accounting
+  // were added above and pushed `aiStudioGroundingNotice` past the byte cap.
+  const end = src.indexOf('controller.enqueue(`data: [DONE]\\n\\n`);', start);
+  assert.ok(end > start, 'the AI Studio turn must end with a [DONE] frame');
+  const branch = src.slice(start, end);
   const iResolve = branch.indexOf('resolveGroundingRedirects(');
   const iCall = branch.indexOf('aiStudioToolRecords(answer.grounding)');
   assert.ok(branch.includes('aiStudioCodeRecords(answer.code, answer.codeResults)'), 'the sandbox Python is recorded in the same loop');
