@@ -151,4 +151,59 @@ res["array_end_to_end"] = bool(
     got and (got[-1].get("resolvedFunctionCall") or {}).get("functionCall", {}).get("args", {})
     .get("to") == ["Навигатор", "Аналитик"])
 
+# Four calls collapse into one result plus two model chunks (4 -> 3).
+anchor = {"resolvedFunctionCall": {"functionCall": {"id": "current"}, "response": "ok"}}
+def match(tail, bodies, old=()):
+    return A._compacted_reply([anchor] + tail, {"current", "a", "b", "c", *old},
+                              [{"id": "current"}], bodies)
+prose = fx["file"]
+body = json.dumps(fx["wire"])
+batch = cf["calls"]
+calls = json.dumps(cbase)
+res["compacted"] = all((
+    match(prose, [body]) == prose, match(batch, [calls]) == batch,
+    not match(prose, []), not match(prose, [body, body]),
+    not match(prose, [b"bad"]), not match(prose[:-1], [body]),
+    not match(prose, [calls]), not match(batch, [calls], ["call_12345"]),
+    not match(prose[:-1] + [dict(prose[-1], text="old")], [body]),
+    not match(prose[:-1] + [dict(prose[-1], finishReason=None)], [body]),
+    not A._compacted_reply([anchor] + prose, {"current"}, [{"id":"other"}], [body]),
+))
+# Exercise the actual Send loop, including an older response observed before
+# the click. A pure suffix test would miss a count-only gate at the call site.
+from types import SimpleNamespace
+from unittest.mock import Mock, mock_open, patch
+for count in (3, 4):
+    page = Mock(url="test/fid")
+    page.is_closed.return_value = False
+    btn = Mock()
+    rows = [{"id": cid, "name": "test", "text": "ok", "spare": i != 0}
+            for i, cid in enumerate(["current", "a", "b", "c"][:count])]
+    before = [{"resolvedFunctionCall": {"functionCall": {"id": r["id"]}}} for r in rows]
+    after = [anchor] + prose
+    def deliver(payload):
+        req = Mock(url=A.WIRE_RPC)
+        req.response.return_value.status = 200
+        req.response.return_value.body.return_value = payload
+        page.context.on.call_args.args[1](req)
+    def click(_, target, *args):
+        if target is btn:
+            deliver(body)
+    result = Mock()
+    with patch("builtins.open", mock_open(read_data=json.dumps({"results": rows}))), patch.multiple(
+            A, _SERVE={"pages": {"test": {"page": page, "fid": "fid"}}},
+            convo_path=lambda *_: "test", no_api_key=lambda _: True, out=Mock(),
+            _page_running=lambda _: False, _stop_asked=lambda: False,
+            _usable_fn_boxes=lambda _: [Mock() for _ in rows],
+            _wait_fn_send_button=lambda _: (deliver(calls) or btn, 0, "card"),
+            _click_through_overlay=click, act_limit=lambda _: 1, _filled_length=lambda _: 2,
+            load=Mock(side_effect=[{"chunkedPrompt": {"chunks": cs}} for cs in (before, after, after)]),
+            _result_write=result, _dump_wire=Mock(), time=SimpleNamespace(
+                time=Mock(side_effect=range(30)), sleep=Mock()), debug_shot=Mock(),
+            _report_screen_wall=Mock(return_value=[]), _drop_kept=Mock()):
+        A.cmd_fnreply(SimpleNamespace(fnreply="test", results="test", timeout=5))
+    got = result.call_args.args[1]
+    assert got["ok"] and got["fresh"] == prose and not got["viaWire"]
+    assert got["chunksBefore"] == count and got["chunksAfter"] == 3
+
 print(json.dumps(res))

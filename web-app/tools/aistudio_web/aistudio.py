@@ -3799,10 +3799,10 @@ def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
             if tag == "call":
                 names = [((c.get("resolvedFunctionCall") or {}).get("functionCall")
                           or {}).get("name") for c in got]
-                out(f"[{where}] the save died; the call came off the wire instead: "
+                out(f"[{where}] no matched Drive reply; the call came off the wire instead: "
                     + ", ".join(n for n in names if n))
             else:
-                out(f"[{where}] the save died; the answer came off the wire instead "
+                out(f"[{where}] no matched Drive reply; the answer came off the wire instead "
                     f"({sum(len(c.get('text') or '') for c in got)} chars)")
             return got, False, True, []
     # `allow_screen` gates READING the screen, not DESCRIBING it. It used to
@@ -3826,7 +3826,7 @@ def _recover_after_dead_save(page, bodies, allow_screen=True, where="fnreply"):
                       "resolvedFunctionCall": {
                           "functionCall": {"name": n, "args": a}}}
                      for n, a in parsed]
-            out(f"[{where}] the save died; reading the call off the screen "
+            out(f"[{where}] no matched Drive reply; reading the call off the screen "
                 "instead: " + ", ".join(n for n, _ in parsed))
             return fresh, True, False, page_calls
     _report_screen_wall(page, where)
@@ -4031,6 +4031,45 @@ def _white_window_blank():
     return bool(_SERVE) and not (_SERVE or {}).get("pages")
 
 
+def _compacted_reply(cs, before_ids, results, bodies):
+    """A merged reply can remove more spare calls than the answer adds.
+    Require both the answered call from this Send and its complete wire suffix.
+    Never take an old STOP or a partial batch just because the page is idle.
+    """
+    if len(bodies) != 1:
+        return None
+    expected = wire_answer(bodies[0]) or wire_calls(bodies[0])
+    if not expected or len(cs) <= len(expected):
+        return None
+    anchor = cs[-len(expected) - 1]
+    cid = chunk_call_id(anchor)
+    if not cid or cid not in before_ids or not any(
+            r.get("id") == cid and not r.get("spare") for r in results):
+        return None
+    if not (anchor.get("resolvedFunctionCall") or {}).get("response"):
+        return None
+    suffix = cs[-len(expected):]
+    seen = set()
+    for saved, want in zip(suffix, expected):
+        if (saved.get("role") != "model" or saved.get("errorMessage")
+                or bool(saved.get("isThought")) != bool(want.get("isThought"))
+                or saved.get("text", "") != want.get("text", "")
+                or saved.get("finishReason") != want.get("finishReason")):
+            return None
+        actual = saved.get("resolvedFunctionCall") or {}
+        fc = (want.get("resolvedFunctionCall") or {}).get("functionCall")
+        if actual.get("response") or actual.get("functionCall") != fc:
+            return None
+        if fc:
+            new_id = chunk_call_id(saved)
+            if not new_id or new_id in before_ids or new_id in seen:
+                return None
+            seen.add(new_id)
+        elif chunk_call_id(saved):
+            return None
+    return suffix
+
+
 def cmd_fnreply(args):
     """Hand tool results back to the tab --run --keep left open.
 
@@ -4184,6 +4223,12 @@ def cmd_fnreply(args):
         # Read under the same `load` as `n_before`, so the two cannot describe
         # different versions of the file.
         before_call_ids = call_ids_of(chunks_of(_o_before))
+        # Distinguish a late save from one first seen after another Send.
+        # These ids stay in the live tab only; log counts, never payloads.
+        previous = ent.pop("wire_reply_ids", set())
+        if previous:
+            out(f"[fnreply] prior wire calls visible before next Send: "
+                f"{len(previous & before_call_ids)}/{len(previous)}")
 
         usable = _usable_fn_boxes(page)
         if not usable:
@@ -4306,7 +4351,7 @@ def cmd_fnreply(args):
             time.sleep(0.3)
             if _stop_asked():
                 _result_write(args, {"ok": False, "error": "stopped", "stopped": True,
-                                     "fresh": _salvage_on_stop(page, p, n_before, wire["bodies"]),
+                                     "fresh": _salvage_on_stop(page, p, n_before, wire["bodies"][bodies_at_send:]),
                                      "attachFailed": []})
                 return
             running = _page_running(page)
@@ -4320,6 +4365,15 @@ def cmd_fnreply(args):
             tail = cs[-1] if cs else {}
             # Done when the page is quiet and the file carries something new that
             # is either a finished model chunk or a fresh unanswered call.
+            round_bodies = wire["bodies"][bodies_at_send:]
+            if (not running and len(cs) <= n_before and tail.get("finishReason")
+                    and wire["n"] == wire_at_send + 1):
+                fresh_match = _compacted_reply(cs, before_call_ids, results, round_bodies)
+                if fresh_match:
+                    fresh = fresh_match
+                    out(f"[fresh] matched compacted Drive reply ({len(fresh)} chunks)")
+                    _dump_wire(round_bodies, "compacted")
+                    break
             if not running and len(cs) > n_before:
                 rfc = tail.get("resolvedFunctionCall") or {}
                 if (tail.get("finishReason") or tail.get("errorMessage")
@@ -4336,7 +4390,7 @@ def cmd_fnreply(args):
                     # 2026-12-14 it was the one shape never written down —
                     # every dump was a round that ended in a call, so the
                     # recovery had no sample to be checked against.
-                    _dump_wire(wire["bodies"],
+                    _dump_wire(round_bodies,
                                "call" if rfc.get("functionCall") else "prose")
                     break
                 # An EMPTY model chunk: the page started a turn, wrote the
@@ -4388,7 +4442,7 @@ def cmd_fnreply(args):
                         # box is the one piece of that the engine can see.
                         out("[fnreply] the Drive file ended with an empty chunk "
                             "20s ago; asking the screen and the wire")
-                        _dump_wire(wire["bodies"], "blank")
+                        _dump_wire(round_bodies, "blank")
                         # READ THE ANSWER THE FILE WOULD NOT CARRY.
                         #
                         # The save is what died, not the answer: the file's
@@ -4413,7 +4467,7 @@ def cmd_fnreply(args):
                         # "the page ended the answer empty", because the
                         # recovery written the day before only knew how to read
                         # a function card.
-                        rec = _recover_after_dead_save(page, wire["bodies"])
+                        rec = _recover_after_dead_save(page, round_bodies)
                         if rec:
                             fresh, via_screen, via_wire, page_calls = rec
                             pending = len(page_calls)
@@ -4425,7 +4479,7 @@ def cmd_fnreply(args):
                         # quiet and waiting beats filing a blank report over a
                         # shape no parser has seen: the file may still arrive,
                         # and 90 s sits inside the 120 s idle cap below.
-                        if (any(wire_shows_text(b) for b in wire["bodies"])
+                        if (any(wire_shows_text(b) for b in round_bodies)
                                 and time.time() - blank_since <= 90):
                             out("[fnreply] the file is still empty, but the model "
                                 "did answer on the wire — waiting for Drive")
@@ -4444,9 +4498,9 @@ def cmd_fnreply(args):
             elif idle_since is None:
                 idle_since = time.time()
             elif time.time() - idle_since > 120 and started:
-                # THE FILE RECEIVED NOTHING AT ALL — not even a blank chunk.
+                # No terminal reply was identified; count alone cannot prove a failed save.
                 #
-                # Every recovery above hangs off `len(cs) > n_before`, so none
+                # The original recovery required growth, so none
                 # of them can be reached from here. 先輩, 2026-12-16 10:03 and
                 # 12:36 (0.78 MB envelope, 333 chunks, three results sent and
                 # accepted): the loop sat out its full 120 s and raised the
@@ -4463,11 +4517,11 @@ def cmd_fnreply(args):
                 # branch through the screen, and a carried-over box would be
                 # read here as a fresh call. The blank path keeps the screen
                 # because a round measured on 2026-12-13 came back that way.
-                rec = _recover_after_dead_save(page, wire["bodies"],
+                rec = _recover_after_dead_save(page, round_bodies,
                                                allow_screen=False)
                 if rec:
-                    out("[fnreply] the Drive file never received a chunk at all")
-                    _dump_wire(wire["bodies"], "nofile")
+                    out(f"[fnreply] no matched Drive reply; chunks {n_before} -> {len(cs)}")
+                    _dump_wire(round_bodies, "nofile")
                     fresh, via_screen, via_wire, page_calls = rec
                     pending = len(page_calls)
                     break
@@ -4614,10 +4668,15 @@ def cmd_fnreply(args):
         # can return a CALL as well as prose, and the notice for the two is
         # not the same sentence. A boolean set beside the data can disagree
         # with it; this cannot.
+        if previous - before_call_ids:
+            out(f"[fnreply] prior wire calls visible after next Send: "
+                f"{len(previous & call_ids_of(cs))}/{len(previous)}")
+        if via_wire:
+            ent["wire_reply_ids"] = call_ids_of(fresh)
         via_wire_call = bool(via_wire and any(
             (c or {}).get("resolvedFunctionCall") for c in (fresh or [])))
         _result_write(args, {"ok": True, "chunksBefore": n_before,
-                             "chunksAfter": n_before + len(fresh),
+                             "chunksAfter": len(cs),
                              "fresh": fresh, "attachFailed": [], "kept": True,
                              "mismatch": mismatch, "blank": blank,
                              "viaScreen": via_screen, "viaWire": via_wire,
@@ -4637,7 +4696,7 @@ def cmd_fnreply(args):
             + (f"call read off the screen ({len(fresh)})" if via_screen
                else f"call read off the wire ({len(fresh)})" if via_wire_call
                else f"answer read off the wire ({len(fresh)})" if via_wire
-               else f"chunks {n_before} -> {n_before + len(fresh)}")
+               else f"chunks {n_before} -> {len(cs)}")
             + f" ({time.time() - t_send:.1f}s after Send)")
     except Exception as e:
         # The notice a person reads takes one line; the whole thing goes to

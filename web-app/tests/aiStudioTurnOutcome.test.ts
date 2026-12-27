@@ -125,3 +125,9 @@ test('route.ts AI Studio branch wiring invariants (comment-stripped code only)',
   assert.ok(branch.includes('const arrived = Boolean(answer.visibleText || answer.reasoningText || aiStudioProseChars > 0);'), 'arrived statement itself includes earlier-round prose');
   assert.ok(branch.includes("res.error === 'stopped'"), 'Stop is distinguished from failure');
 });
+
+test('AI Studio elapsed time includes the first generation', () => {
+  const src = code('src/app/api/chat/route.ts');
+  const start = src.indexOf('const aiStudioTurnStartMs = Date.now()');
+  assert.ok(start >= 0 && start < src.indexOf('await runAiStudioOnce('));
+});

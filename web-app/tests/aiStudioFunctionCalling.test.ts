@@ -1161,7 +1161,7 @@ test('engine: a blank tail with no card recovers the prose answer off the wire',
   assert.match(body, /wire = \{"n": 0, "bodies": \[\]\}/);
   // Both recoveries go through one helper, so the two call sites cannot drift.
   assert.ok(/def _recover_after_dead_save\(/.test(py));
-  assert.ok(body.includes('_recover_after_dead_save(page, wire["bodies"])'));
+  assert.ok(body.includes('_recover_after_dead_save(page, round_bodies)'));
   // And it is reported, because the words in that turn never went through the
   // file — the conversation Google keeps may not contain them.
   assert.match(body, /"viaWire": via_wire/);
@@ -1202,7 +1202,7 @@ test('engine: the wire is asked before the screen, and the screen can be refused
   assert.match(helper, /\n {4}_report_screen_wall\(page, where\)/,
     'describing the screen is not gated — only reading it is');
   const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
-  assert.ok(/_recover_after_dead_save\(page, wire\["bodies"\],\s*\n?\s*allow_screen=False\)/
+  assert.ok(/_recover_after_dead_save\(page, round_bodies,\s*\n?\s*allow_screen=False\)/
     .test(body), 'the no-file path does not trust a possibly carried-over box');
 });
 
@@ -1225,7 +1225,7 @@ test('engine: a file that never received a chunk still gets asked the wire', () 
     'the wire is asked before that sentence is raised, not after');
   // Costs nothing that was not already spent: the 120 s had elapsed and the
   // alternative was to raise. If the wire is unrecognised, it still raises.
-  assert.match(body.slice(cap, raise), /_dump_wire\(wire\["bodies"\], "nofile"\)/);
+  assert.match(body.slice(cap, raise), /_dump_wire\(round_bodies, "nofile"\)/);
 });
 
 // Two endings, two sentences. Before today the wire only ever returned prose,
@@ -1272,7 +1272,7 @@ test('engine: an answer it cannot parse buys patience, not a blank report', () =
   assert.match(py, /not \(len\(v\) > 12 and v\[12\] == 1\)/);
   assert.match(py, /isinstance\(v\[1\], str\) and v\[1\]\.strip\(\)/);
   const body = py.slice(py.indexOf('def cmd_fnreply'), py.indexOf('def cmd_end'));
-  assert.match(body, /any\(wire_shows_text\(b\) for b in wire\["bodies"\]\)/);
+  assert.match(body, /any\(wire_shows_text\(b\) for b in round_bodies\)/);
   // Bounded, and inside the 120 s idle cap so it cannot turn into a hang.
   assert.match(body, /time\.time\(\) - blank_since <= 90/);
 });

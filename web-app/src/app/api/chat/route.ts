@@ -7555,6 +7555,7 @@ export async function POST(req: Request) {
               // Unpaid Service, kept 30 days and readable by a person, which
               // put the soul outside the privacy guarantee. There is no longer
               // a choice to make here. See lib/aiStudioBridge.ts.
+              const aiStudioTurnStartMs = Date.now();
               const fnDecls: Record<string, unknown>[] = [];
               // URLs this turn's own web_search / web_fetch touched, so the
               // Sources panel shows them the same way it shows every other
@@ -8035,7 +8036,6 @@ export async function POST(req: Request) {
               let aiStudioProseChars = 0;
               let aiStudioRoundsRun = 0;
               let aiStudioEndReason: AiStudioEndReasonCode = 'none';
-              const aiStudioTurnStartMs = Date.now();
               // Calls that arrived after this turn stopped answering — the
               // round cap, an abort. Recorded below rather than swallowed; see
               // aiStudioDroppedCallNotice (睡, 2026-12-17).

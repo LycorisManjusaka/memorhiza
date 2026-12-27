@@ -33,6 +33,7 @@ test('wire_answer returns the same chunks the Drive file holds, and nothing for 
   const r = spawnSync(exe, ['-I', check, engineDir], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const res = JSON.parse(r.stdout.trim().split('\n').pop() as string) as Record<string, boolean>;
+  assert.equal(res.compacted, true, "only a complete reply tied to this Send survives compaction");
   assert.equal(res.plain, true, 'a plain answer must equal the file chunk (text and token count)');
   assert.equal(res.think, true, 'thought + answer must equal the two file chunks');
   for (const k of ['unseen_candidate_field', 'unseen_part_field', 'other_finish', 'no_finish',
