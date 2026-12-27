@@ -49,6 +49,7 @@ interface LiveTurn {
   endedAt: number | null;
   /** Raw SSE text, in emission order. Concatenating them replays the stream. */
   frames: string[];
+  pendingReplyId?: string;
   chars: number;
   /** Set when the buffer hit the cap: late subscribers get a partial replay. */
   truncated: boolean;
@@ -136,6 +137,14 @@ export function publishTurnText(convoId: string, text: string): void {
   if (!text) return;
   const t = liveMap().get(convoId);
   if (!t || t.done) return;
+  // The runner publishes this control frame whole, before any provider
+  // chunks. A continue reuses a real message; only protect NEW bubbles.
+  if (text.startsWith('data: {"type":"turn_plan",')) {
+    try {
+      const plan = JSON.parse(text.slice(6));
+      t.pendingReplyId = (plan.user || plan.dropId) ? plan.assistantId : undefined;
+    } catch { /* malformed relay data must not stop delivery */ }
+  }
   if (t.chars + text.length <= MAX_BUFFER_CHARS) {
     t.frames.push(text);
     t.chars += text.length;
@@ -238,4 +247,10 @@ export function liveTurnToolCount(convoId: string): { tools: number; truncated: 
 /** Test-only. Module state is per-process and nothing else may clear it. */
 export function __resetTurnBus(): void {
   liveMap().clear();
+}
+
+export function includesPendingReply(convoId: string, messages: unknown): boolean {
+  const turn = liveMap().get(convoId);
+  const id = turn?.pendingReplyId;
+  return !!id && !turn?.done && Array.isArray(messages) && messages.some(m => m?.id === id);
 }

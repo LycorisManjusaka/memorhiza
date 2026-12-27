@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settingsSignature, shouldSkipAutoSave } from '@/lib/autoSaveSkip';
+import { settingsSignature, shouldSkipAutoSave, hasUnconfirmedTurn } from '@/lib/autoSaveSkip';
 
 const base = { id: 'c1', aiName: 'Claude', specificModel: 'claude-fable-5-2', title: 't', messages: [] as unknown[] };
 
@@ -150,4 +150,11 @@ test('ChatArea: a refused save does not count as agreeing with disk', () => {
   ]);
   // …and the accepted-save one sits behind the server's reported version.
   assert.match(chatSrc, /typeof j\?\.updatedAt === 'number'\) \{\s+baseUpdatedAtRef\.current = j\.updatedAt;\s+\/\/ Accepted[^\n]*\s+syncedSettingsSigRef\.current = settingsSig;/);
+});
+
+test('losing a watcher must not publish its partial or rewound screen', () => {
+  const preview = { streaming: true, toolCalls: Array(5).fill('Bash') };
+  assert.equal(hasUnconfirmedTurn([preview], false), true);
+  assert.equal(hasUnconfirmedTurn([], true), true); // failed rerun reload
+  assert.equal(hasUnconfirmedTurn([{ streaming: false }], false), false);
 });

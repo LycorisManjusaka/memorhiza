@@ -40,6 +40,7 @@ import {
   endTurn,
   subscribeTurn,
   liveTurnStatus,
+  includesPendingReply,
   __resetTurnBus,
 } from '@/lib/turnBus';
 
@@ -293,4 +294,24 @@ describe('turnBus: the buffer is bounded', () => {
     publishTurnText(CONVO, 'live frames keep flowing');
     assert.deepEqual(w.got, ['live frames keep flowing']);
   });
+});
+
+test('a disconnected tab cannot publish the active reply even without its streaming flag', () => {
+  __resetTurnBus();
+  beginTurn(CONVO, TURN);
+  const plan = (user: unknown, dropId: string | null) =>
+    publishTurnText(CONVO, 'data: ' + JSON.stringify({type:'turn_plan', assistantId:'a', user, dropId}) + '\n\n');
+  plan({id:'u'}, null);
+  const partial = [{id:'u'}, {id:'a', toolCalls:Array(5).fill('Bash')}];
+  assert.equal(includesPendingReply(CONVO, partial), true);
+  assert.equal(includesPendingReply(CONVO, [{id:'old'}]), false);
+  assert.equal(includesPendingReply('other', partial), false);
+  endTurn(CONVO);
+  assert.equal(includesPendingReply(CONVO, partial), false);
+  beginTurn(CONVO, 'next');
+  plan(null, null); // a continuation may already be on disk
+  assert.equal(includesPendingReply(CONVO, partial), false);
+  plan(null, 'old');
+  assert.equal(includesPendingReply(CONVO, partial), true);
+  endTurn(CONVO);
 });

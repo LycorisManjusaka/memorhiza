@@ -184,3 +184,10 @@ export function decideSettingsSync(input: {
   if (input.panelOpen) return 'defer';
   return 'adopt';
 }
+
+// Losing the watcher clears loading, not ownership of its provisional rows.
+export function hasUnconfirmedTurn(
+  messages: readonly { streaming?: boolean }[], pendingReload: boolean,
+): boolean {
+  return pendingReload || messages.some(m => m.streaming === true);
+}

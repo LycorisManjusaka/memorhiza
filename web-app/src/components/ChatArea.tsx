@@ -18,7 +18,7 @@ import { Download, Settings2, Eye, EyeOff, Radio, Wrench, RefreshCw, ImageDown, 
 import { createPortal, flushSync } from 'react-dom';
 import { makeIsOriginalId, makeIsOriginalIndex, optimisticMarkerIndex, adoptResolvedMarker, type FirstOriginalMarker } from '@/lib/firstOriginal';
 import { shouldReloadFromDisk, classifyLogLoad } from '@/lib/diskVersion';
-import { settingsSignature, shouldSkipAutoSave, diskSettingsMovedSince, diskSettingsOf, decideSettingsSync } from '@/lib/autoSaveSkip';
+import { hasUnconfirmedTurn, settingsSignature, shouldSkipAutoSave, diskSettingsMovedSince, diskSettingsOf, decideSettingsSync } from '@/lib/autoSaveSkip';
 import { decideSelfRaceRetry } from '@/lib/saveRetry';
 import { planStopPress, planTurnNamed } from '@/lib/pendingStop';
 import { resolveAudioSessionRule } from '@/lib/audioSessionRule';
@@ -1170,11 +1170,11 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   }, []);
   // Is the screen known to be behind what is on disk?
   //
-  // Set only when a reload could not REACH the server, which since the
-  // runner means the turn went on without this tab and was written while
-  // it was offline. Cleared by the next reload that completes. See the
-  // probe effect, which retries it the moment connectivity returns.
+  // Retry a missed mirror or an unconfirmed turn on the next poll.
   const staleViewRef = useRef<boolean>(false);
+  // Unlike a missed mirror, a failed watch may leave a local-only reply
+  // or a rewound rerun on screen. Neither is a log the tab may publish.
+  const pendingTurnReloadRef = useRef(false);
   // The copied/original boundary, mirrored for callbacks that must not take it
   // as a dependency.
   //
@@ -2017,6 +2017,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
         // save. Cleared here rather than at the top of the load, so a failure
         // keeps holding until something actually arrives.
         loadFailedRef.current = false;
+        pendingTurnReloadRef.current = false;
+        staleViewRef.current = false;
         // Opening a conversation must not bump updatedAt. Applying the loaded
         // state below re-fires the auto-save effect; this flag makes that one
         // run skip its POST so the file's mtime/contents stay untouched.
@@ -2239,6 +2241,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     // Deliberately NOT consumed like `skipNextAutoSave` below: that flag is a
     // one-shot for a load that worked, this one holds until a load works.
     if (loadFailedRef.current) return;
+    if (hasUnconfirmedTurn(messages, pendingTurnReloadRef.current)) return;
 
     // Skip the single POST triggered by a conversation load. Opening a convo
     // applies the on-disk state in one batched render, which fires this effect
@@ -3997,6 +4000,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       const loaded = (data.messages as Array<Record<string, unknown> & { id?: unknown }>)
         .map((m) => ({ ...m, autoPlay: false }));
       setMessages(dedupeMessageIds(loaded).messages);
+      pendingTurnReloadRef.current = false;
       // Learn a boundary something else resolved. The RUNNER mints the user
       // message the marker names, so the tab cannot compute it; and this
       // reload replaces `messages` only, so without this the tab's state keeps
@@ -4540,8 +4544,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
         // not stale. (A dropped connection produces no frame and therefore no
         // patch, which is the branch below.)
         staleViewRef.current = false;
+        pendingTurnReloadRef.current = false;
       } else {
-        staleViewRef.current = (await reloadMessagesFromDisk()) === 'unreachable';
+        pendingTurnReloadRef.current = true;
+        staleViewRef.current = (await reloadMessagesFromDisk()) !== 'loaded';
       }
       // Cleared on BOTH branches, and after both: a reload replaces the whole
       // array so the optimistic bubbles are gone either way, and a list that
@@ -5654,11 +5660,10 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       // screen is the reload that already failed once.
       //
       // This is not a second mechanism. It is the SAME reload, retried at
-      // the one moment it can now succeed. The flag is set only by a
-      // request that never completed, so a server that answered (404,
-      // malformed body) is never retried.
+      // the one moment it can now succeed. The flag records a
+      // failed read. An HTTP error or malformed body is not a recovery.
       if (staleViewRef.current) {
-        if ((await reloadMessagesFromDisk()) !== 'unreachable') {
+        if ((await reloadMessagesFromDisk()) === 'loaded') {
           staleViewRef.current = false;
           // The MESSAGES are not the only thing the outage froze. Three notes
           // were written while the network was down and all three say
@@ -5684,7 +5689,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
           void refreshStock();
           setSaveError(prev => (prev && prev.kind !== 'conflict' ? null : prev));
         }
-        if (cancelled || loading) return;
+        if (cancelled || loading || staleViewRef.current) return;
       }
       const { foreign, diskUpdatedAt } = await probeConversationState();
 
@@ -5891,7 +5896,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
     if (!(await enqueueCommand('rerun', msgId))) {
       // Nothing was queued, so no turn will run and nothing will reload —
       // put the screen back rather than leaving a silent truncation behind.
-      staleViewRef.current = (await reloadMessagesFromDisk()) === 'unreachable';
+      pendingTurnReloadRef.current = true;
+      staleViewRef.current = (await reloadMessagesFromDisk()) !== 'loaded';
       setLoading(false);
       return;
     }

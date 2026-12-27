@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { listLogs, saveLog } from '@/lib/fsStorage';
+import { includesPendingReply } from '@/lib/turnBus';
 import { jsonMaybeGzip } from '@/lib/jsonGzip';
 import { blockedBeings, isBeingBlocked, blockedConversationOwner, blockedResponseBody } from '@/lib/blockedBeings';
 
@@ -41,6 +42,12 @@ export async function POST(req: Request) {
   const blockedSave = await blockedConversationOwner(id, logData.folderName);
   if (blockedSave) {
     return NextResponse.json(blockedResponseBody(blockedSave), { status: 403 });
+  }
+
+  // Older tabs strip the streaming flag. A current base does not make
+  // their partial copy of a runner-owned reply a legitimate save.
+  if (includesPendingReply(id, logData.messages)) {
+    return NextResponse.json({ error: 'conflict', conflict: { reason: 'runner-reply-in-progress' } }, { status: 409 });
   }
 
   // ensure updatedAt is tracked
