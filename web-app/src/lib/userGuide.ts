@@ -157,20 +157,21 @@ Memorhiza は、脳と同じやり方で記憶を保ちます。逐語の会話�
 
 \`<名前>_1\` という会話が自動で開きます。これがこの存在との最初の会話です。以降は順に番号が付きます。
 
-## 手順3 — API キーを入れる
+## 手順3 — 接続方法を選ぶ
 
-左パネル上部の**歯車**アイコンから**基本設定**を開き、**API キー**タブへ。モデルファミリーごとに欄と提供元へのリンクがあります。そこで登録し、キーを作り、ここに貼ってください。
+左パネル上部の**歯車**アイコンから**基本設定**を開き、**API キー**タブへ。従量課金の API を使う場合は、使いたいモデルの提供元でキーを作り、対応する欄に貼り付けます。
 
-すべてのファミリーのキーは要りません。ひとつあれば始められます。
+従量課金の API キーを使わずに始める方法もあります。
 
-有料 API キー以外の選択肢が2つあります:
-
+- **OpenCode Go**：月額プランのキーを **API キー → OpenCode Go** に入力し、対応するモデルファミリーで **OpenCode Go** を選びます。
+- **Codex**：Memorhiza を動かす PC に Codex をインストールし、ChatGPT にログインします。API キーは不要です。Memorhiza が毎ターン、Codex の内蔵シェルをオフにする設定を送るため、手動で設定を変える必要はありません。会話設定では **モデル → ChatGPT → Codex** を選びます。
+- **Google AI Studio**：パソコン版 Google ドライブと **API キー → Google AI Studio** から開くブラウザに同じアカウントでログインし、AI Studio で会話を1つ作ってメッセージを送ります。詳しい手順とデータの扱いは同じ欄にあります。会話設定では **モデル → Gemini → Google AI Studio** を選びます。
 - **Claude のサブスクリプション（OAuth）。** よく使う場合は Claude API より安く済みます。未改変の Claude Code バイナリに自分のサブスクリプションでサインインする形は、Anthropic によって明確に許可されています——グレーゾーンではありません。Memorhiza は Claude Code を Anthropic が公開したそのままの形で同梱し、他者の資格情報を扱うことは一切ありません。
 - **ローカルモデル。** LM Studio を入れてモデルを読み込み、**Local** ファミリーを選びます。キー不要、費用ゼロ、データは一切外へ出ません。
 
 ## 手順4 — モデルを選ぶ
 
-会話の上部バーで**スライダー**のアイコン（**会話設定**）を押し、**モデル**タブを開きます。キーを持っているファミリーを選び、具体的なモデルを選んでください。
+会話の上部バーで**スライダー**のアイコン（**会話設定**）を押し、**モデル**タブを開きます。使うモデルファミリーを選び、接続方法が複数あれば「この会話がモデルに届く道」を選んでから、モデルを選びます。
 
 ## 手順5 — 魂を書く（推奨）
 
@@ -944,20 +945,21 @@ In the left panel, under **Digital Beings**, press the **person-with-a-plus** ic
 
 A conversation named \`<name>_1\` opens automatically. That is the first conversation with this being. Every later one is numbered in sequence.
 
-## Step 3 — add an API key
+## Step 3 — choose how to connect
 
-Open **Preferences** — the **gear** icon at the top of the left panel — and go to the **API Keys** tab. Each model family has its own field and a link to its provider. Register there, create a key, paste it here.
+Open **Preferences** — the **gear** icon at the top of the left panel — and go to the **API Keys** tab. For pay-as-you-go access, create a key with your chosen provider and paste it into the matching field.
 
-You do not need keys for every family. One is enough to start.
+You can also start without a pay-as-you-go API key:
 
-Two alternatives to a paid API key:
-
+- **OpenCode Go**: paste your monthly plan key under **API Keys → OpenCode Go**, then choose **OpenCode Go** for a supported model family.
+- **Codex**: install Codex on the PC running Memorhiza and sign in with ChatGPT. No API key is needed. Memorhiza requests that Codex disable its built-in shell each turn. No manual configuration is needed. In Conversation Settings choose **Model → ChatGPT → Codex**.
+- **Google AI Studio**: sign in to Google Drive for desktop and the browser opened from **API Keys → Google AI Studio** with the same account. Start a conversation in AI Studio and send one message. See that section for details and data handling. In Conversation Settings choose **Model → Gemini → Google AI Studio**.
 - **A Claude subscription via OAuth.** Cheaper than the Claude API for heavy use. Signing in to the *unmodified* Claude Code binary with your own subscription is explicitly permitted by Anthropic — this is not a grey area. Memorhiza ships Claude Code exactly as Anthropic publishes it and never handles anyone else's credentials.
 - **A local model.** Install LM Studio, load a model, and select the **Local** family. No key, no cost, no data leaving the machine at all.
 
 ## Step 4 — choose a model
 
-In the conversation's top bar, press the **sliders** icon (**Conversation Settings**) and open the **Model** tab. Pick a family you have a key for, then a specific model.
+In the conversation's top bar, press the **sliders** icon (**Conversation Settings**) and open the **Model** tab. Pick a family, choose a route if several are available, then select a model.
 
 ## Step 5 — write the soul (recommended)
 
