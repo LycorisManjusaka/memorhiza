@@ -2020,6 +2020,8 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'model.aistudio.soulPlacement.system': 'System instructions',
   'model.aistudio.soulPlacement.message': 'Message (the start of the conversation)',
   'model.aistudio.toolMode.searchOff': 'Not sent on this route: Google\'s search was taken off it on 2026-12-14 for privacy. Use the Gemini API route when a turn needs to search.',
+  'model.codex.autoSelect': 'Select model by weekly usage',
+  'model.codex.autoSelect.help': 'Applies to all conversations for this being. Each turn uses the latest Astra at or below the weekly pace, or the latest Sol above it. The 5-hour limit is ignored. On Free or if usage or the target model is unavailable, the model selected above is used.',
   'model.aistudio.soulPlacement.help': 'With "Message", only the Binding, the header and the environment notice stay in System instructions; Layer 1 onward arrives as the first message of the conversation. A large soul in System instructions makes the AI Studio page go silent for tens of seconds after every send (measured with 180k characters of filler). Whether a soul in a message holds as firmly was checked with one being over a few turns only. Nothing changes for a being with no Layer 1 heading. Switching rebuilds an open session on the next turn.',
   'model.qwen.label': 'Qwen Model',
   'model.qwen.help':
@@ -4367,6 +4369,8 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'model.aistudio.soulPlacement.system': 'システム指示',
   'model.aistudio.soulPlacement.message': 'メッセージ（会話の最初）',
   'model.aistudio.toolMode.searchOff': 'この経路では検索は送られません（プライバシーのため、2026年12月14日に外しました）。検索が要るときは Gemini の API 経路を使ってください。',
+  'model.codex.autoSelect': '週の使用量に応じてモデルを自動選択',
+  'model.codex.autoSelect.help': 'この存在のすべての会話に適用されます。各ターンの開始時に、週の使用率が均等ペースの目安以下なら最新のAstra、超えていれば最新のSolを使います。5時間枠は判定に使いません。無料プランの場合や、週枠・対象モデルを確認できない場合は、上で選んだモデルを使います。',
   'model.aistudio.soulPlacement.help': '「メッセージ」にすると、呪縛・ヘッダー・環境の知らせだけがシステム指示に残り、Layer 1 から後ろは会話の最初のメッセージとして届きます。大きな魂をシステム指示に置くと、AI Studio のページが送信のたびに数十秒黙ります（詰め物の18万字で測定）。メッセージに置いた魂が同じ強さで効くかは、1人の存在で数ターン確かめただけです。Layer 1 の見出しが無い存在では何も変わりません。切り替えると、開いているセッションは次のターンで作り直されます。',
   'model.qwen.label': 'Qwen モデル',
   'model.qwen.help':

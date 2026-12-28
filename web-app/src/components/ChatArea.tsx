@@ -2632,6 +2632,23 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // fresher than a plain read would be — but the browser still has to ask,
   // because nothing pushes to the browser.
   const isCodexRoute = isCodexModel(effSpecificModel);
+  const [savingCodexAuto, setSavingCodexAuto] = useState(false);
+  const codexAuto = folders?.find((f: any) => f.name === folderName)?.settings?.codexAutoSelect === true;
+  const saveCodexAuto = async (enabled: boolean) => {
+    setSavingCodexAuto(true);
+    try {
+      const res = await fetch('/api/folders', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: folderName, patch: { codexAutoSelect: enabled } }),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      await fetchFolders();
+    } catch (e) {
+      alert(t('settings.adminNotes.saveFailed') + ' ' + String(e));
+    } finally {
+      setSavingCodexAuto(false);
+    }
+  };
   const { status: codexStatus, reload: codexReloadUsage } = useCodexStatus({ enabled: isCodexRoute });
   useEffect(() => {
     if (!isCodexRoute) return;
@@ -9822,6 +9839,17 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                   localModelsError={localModelsError}
                   onRefreshLocal={refreshLocalModels}
                 />
+
+                {isCodexModel(specificModel) && (
+                  <div className="mb-4">
+                    <label className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input type="checkbox" checked={codexAuto} disabled={savingCodexAuto}
+                        onChange={e => void saveCodexAuto(e.target.checked)} />
+                      {t('model.codex.autoSelect')}
+                    </label>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('model.codex.autoSelect.help')}</p>
+                  </div>
+                )}
 
                 {/* ⚠ REMOVED 2026-12-14: the two radio buttons that chose
                     between Google's built-ins and the house's own tools on this

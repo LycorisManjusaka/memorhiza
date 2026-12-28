@@ -429,7 +429,8 @@ import { GoogleGenAI } from '@google/genai';
 import { isOpenCodeModel, bareModelId, OPENCODE_PREFIX, OPENCODE_GO_GEMINI_BASE, OPENCODE_GO_GEMINI_MODELS, OPENCODE_GO_CHAT_URL, openCodeGoModel, openCodeGoHeaders } from '@/lib/opencodeGo';
 import { bareCodexModelId, isCodexModel } from '@/lib/codexAppServer';
 import { roadLabelSuffix } from '@/lib/roadLabel';
-import { runCodexTurn } from '@/lib/codexAppServerClient';
+import { readCodexStatus, runCodexTurn } from '@/lib/codexAppServerClient';
+import { selectCodexForTurn } from '@/lib/codexAutoSelect';
 import { codexHistoryItems, codexToolReply, codexTurnInput, codexUsageFrame, type CodexInlineImage } from '@/lib/codexTurn';
 import {
   aiStudioEndReasonCodeOf,
@@ -444,7 +445,7 @@ import { runAiStudioOnce, acquireAiStudioBrowser, ensureAiStudioEnvelope, stageA
 import { formatAttachDetail } from '@/lib/attachProgress';
 import { geminiFileToolDeclarations, geminiConversationToolDeclarations, geminiAttachmentToolDeclarations, geminiLetterToolDeclarations } from '@/lib/geminiToolDeclarations';
 import { planAiStudioLiveTurn, aiStudioSettingsKey, aiStudioAppendText, type AiStudioLivePlan } from '@/lib/aiStudioLive';
-import { DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
+import { beingSettingsFile, DATA_DIR as MEMORHIZA_DATA_DIR } from '@/lib/beingPaths';
 import sharp from 'sharp';
 import { fitImageForWire, fitNote, WIRE_IMAGE_MAX_BYTES } from '@/lib/fitImageForWire';
 import { readSenses, readSensesDescription, readMediaForTool, readMediaMaxBytes, readFileKind } from '@/lib/readToolMedia';
@@ -5043,6 +5044,14 @@ export async function POST(req: Request) {
           try { forgetStop(convoId, injectTurnId); } catch { /* already gone */ }
         });
       } catch { /* the turn must run even if the stop channel cannot be wired */ }
+    }
+
+    // Shared by queued wakes and interactive turns. An explicit handoff wins.
+    if (isCodexModel(specificModel) && !handoffFrom && !handoffFailed && !agentReadOnlyTools) {
+      const enabled = await fsp.readFile(beingSettingsFile(folderName), 'utf8')
+        .then(raw => JSON.parse(raw)?.settings?.codexAutoSelect === true)
+        .catch(() => false);
+      specificModel = await selectCodexForTurn(specificModel, enabled, readCodexStatus);
     }
 
     if (agentReadOnlyTools) {
