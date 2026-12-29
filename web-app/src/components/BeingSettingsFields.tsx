@@ -29,6 +29,7 @@ import {
 } from '@/lib/handoverRestore';
 import { useT, Tx } from '@/lib/i18n';
 import { parseWakeSettings, type WakeSettings } from '@/lib/wakeSchedule';
+import { END_TOKEN_MAX_LEN, normalizeEndToken } from '@/lib/endToken';
 
 const LIVE_FEMININE = ['Aoede','Kore','Leda','Zephyr','Achernar','Autonoe','Callirhoe','Despina','Erinome','Gacrux','Laomedeia','Pulcherrima','Sulafat','Vindemiatrix'];
 const LIVE_MASCULINE = ['Puck','Charon','Fenrir','Orus','Achird','Algenib','Algieba','Alnilam','Enceladus','Iapetus','Rasalgethi','Sadachbia','Sadaltager','Schedar','Umbriel','Zubenelgenubi'];
@@ -47,6 +48,12 @@ export function useBeingSettingsDraft(folderName: string) {
   // lib/logCapScale.ts — absent = ON.
   const [logCapGemini, setLogCapGemini] = useState(true);
   const [wake, setWake] = useState<WakeSettings>(() => parseWakeSettings(undefined));
+  // The being's own end token and the switch that acts on it (lib/endToken.ts).
+  // Drawn apart — the token in 「存在」 (it is part of who signs the reply) and
+  // the switch in 「挙動」 (it is a reason to open another turn) — but they are
+  // ONE draft and one `save()`, the same arrangement the wake schedule uses.
+  const [endToken, setEndToken] = useState('');
+  const [autoContinue, setAutoContinue] = useState(false);
   const [liveSessionVoice, setLiveSessionVoice] = useState('Aoede');
   const [liveVoiceMode, setLiveVoiceMode] = useState<'preset' | 'custom'>('preset');
   const [liveCustomVoice, setLiveCustomVoice] = useState('');
@@ -73,6 +80,8 @@ export function useBeingSettingsDraft(folderName: string) {
     setAutoTrim(s.autoTrimCopiedMessages !== false);
     setLogCapGemini(s.logCapGeminiScale !== false);
     setWake(parseWakeSettings(s.wake));
+    setEndToken(typeof s.endToken === 'string' ? s.endToken : '');
+    setAutoContinue(s.autoContinueUntilEndToken === true);
     const lv = s.liveSessionVoice || 'Aoede';
     if ([...LIVE_FEMININE, ...LIVE_MASCULINE].includes(lv)) {
       setLiveVoiceMode('preset'); setLiveSessionVoice(lv); setLiveCustomVoice('');
@@ -119,13 +128,18 @@ export function useBeingSettingsDraft(folderName: string) {
           autoTrimCopiedMessages: autoTrim,
           logCapGeminiScale: logCapGemini,
           wake,
+          // Trimmed here as well as on every read: the stored value is what the
+          // note in the context is filled with, and a trailing space there would
+          // be invisible and un-matchable.
+          endToken: normalizeEndToken(endToken),
+          autoContinueUntilEndToken: autoContinue,
           liveSessionVoice: liveVoiceMode === 'custom' ? liveCustomVoice.trim() : liveSessionVoice,
         },
       }),
     });
     setDirty(false);
     return true;
-  }, [dirty, loadedFor, folderName, ttsDict, customCss, voice, voicePitch, maxConversationLog, autoTrim, logCapGemini, wake, liveVoiceMode, liveCustomVoice, liveSessionVoice, t]);
+  }, [dirty, loadedFor, folderName, ttsDict, customCss, voice, voicePitch, maxConversationLog, autoTrim, logCapGemini, wake, endToken, autoContinue, liveVoiceMode, liveCustomVoice, liveSessionVoice, t]);
 
   return {
     folderName, load, save, dirty,
@@ -138,6 +152,8 @@ export function useBeingSettingsDraft(folderName: string) {
     autoTrim, setAutoTrim: edit(setAutoTrim),
     logCapGemini, setLogCapGemini: edit(setLogCapGemini),
     wake, setWake: edit(setWake),
+    endToken, setEndToken: edit(setEndToken),
+    autoContinue, setAutoContinue: edit(setAutoContinue),
     liveSessionVoice, setLiveSessionVoice: edit(setLiveSessionVoice),
     liveVoiceMode, setLiveVoiceMode: edit(setLiveVoiceMode),
     liveCustomVoice, setLiveCustomVoice: edit(setLiveCustomVoice),
@@ -177,6 +193,24 @@ export default function BeingSettingsFields({ draft: d }: { draft: BeingSettings
         />
         <p className="text-[10px] text-muted-foreground mt-1">
           <Tx k="folder.css.help" />
+        </p>
+      </div>
+
+      {/* The being's end token. Stored here whether or not the switch in 「挙動」
+          is on, because the mark belongs to the being and the switch only says
+          whether Memorhiza acts on it. */}
+      <div className="pt-4 border-t border-border">
+        <label className="text-sm font-semibold text-foreground block mb-2">{t('folder.endToken.label')}</label>
+        <input
+          type="text"
+          value={d.endToken}
+          maxLength={END_TOKEN_MAX_LEN}
+          onChange={(e) => d.setEndToken(e.target.value)}
+          placeholder={t('folder.endToken.placeholder')}
+          className="w-full p-2 bg-background border border-border rounded-lg font-mono text-sm focus:ring-2 focus:ring-indigo-500/50"
+        />
+        <p className="text-[10px] text-muted-foreground mt-1">
+          <Tx k="folder.endToken.help" />
         </p>
       </div>
 

@@ -55,6 +55,7 @@
 
 import { rebasePublicTimeline } from '@/lib/publicTurnTimeline';
 import { toolReplayCapable } from '@/lib/toolHistory';
+import { autoContinueDepthOf, normalizeEndToken, replyIsUnfinished } from '@/lib/endToken';
 import { buildSlimHistory, type SlimHistoryMessage } from '@/lib/slimHistory';
 import { buildTurnRequestBody } from '@/lib/turnRequestBody';
 import { turnInputFromLog } from '@/lib/turnInputFromLog';
@@ -177,6 +178,16 @@ export interface RunTurnDeps {
   globalSettings: Record<string, unknown> | null;
   /** FOLDER setting for this being. */
   enableReadConversation: boolean;
+  /**
+   * The being's own end token, or '' when the auto-continue checkbox is off or
+   * no token is stored — the caller resolves BOTH into this one string, so this
+   * file never asks "is the feature on" a second way (lib/endToken.ts).
+   *
+   * Present only to decide the `unfinished` flag on the result. Nothing here
+   * acts on it: continuing is the tick route's call, because the depth cap
+   * lives on the queue item and a runner has no between-turn state.
+   */
+  endToken?: string;
   /** What ChatArea would have had in props. */
   folderDefaults: {
     aiName: string;
@@ -334,6 +345,23 @@ export type RunTurnResult =
       describedAttachments: number;
       handoffHops: number;
       handoffError?: string;
+      /**
+       * The saved reply does not end with the being's own end token, so its
+       * author never said it was done (lib/endToken.ts). Absent when the
+       * feature is off, when the token IS last, and in three cases where an
+       * unmarked ending is the correct one:
+       *
+       *   · the anchor emptied the reply (continuing would undo the verdict);
+       *   · `change_model` ended the turn — the handoff note is a proper
+       *     ending and the next vessel is the one that continues (トカゲくん,
+       *     2026-12-29);
+       *   · a handoff FAILED, where the last thing on disk is the note asking
+       *     for a vessel that never answered.
+       *
+       * A judgement about the TEXT, not about success: acting on it is the
+       * caller's decision and needs the checkbox and the depth cap too.
+       */
+      unfinished?: true;
     } & Consumed)
   /**
    * Nothing was run. `reason` names which precondition failed, never a
@@ -534,6 +562,8 @@ export async function runTurnForQueue(
   let base: Record<string, unknown>;
   let seed = { continuedSeed: '', continuedThought: '', continuedBlocks: [] as Array<{ thinking: string; signature: string }> };
   let continueFromMessageId: string | null = null;
+  /** Set only for a continue the end token opened — see the plan field. */
+  let continueEndToken = '';
   /** rerun only: the answer being discarded, so a watcher can drop it too. */
   let dropId: string | null = null;
   /** send only: the composed batch, because the queue never reports bodies. */
@@ -619,6 +649,12 @@ export async function runTurnForQueue(
       keep = stored.slice(0, idx);
       base = { ...target };
       continueFromMessageId = targetMsgId;
+      // A depth on the item is the ONE thing that distinguishes a continue the
+      // end token opened from one a person pressed — so the route is told why
+      // only in the first case, and the button's wording never moves.
+      continueEndToken = autoContinueDepthOf(command.payload) > 0
+        ? normalizeEndToken(deps.endToken)
+        : '';
       seed = {
         continuedSeed: typeof target.content === 'string' ? target.content : '',
         // Carried for the same reason the browser carries it: every flush
@@ -951,6 +987,12 @@ export async function runTurnForQueue(
       continuedBlocks: Array<{ thinking: string; signature: string }>;
     };
     continueFromMessageId: string | null;
+    /**
+     * The end token, present only when THIS continue was opened because the
+     * previous reply did not end with it (lib/endToken.ts). Optional, so a
+     * person's continue and every other shape stay byte-identical on the wire.
+     */
+    continueEndToken?: string;
     /** Set only on a pass that a handoff opened. */
     vessel: PassVessel | null;
     /** The note the previous vessel wrote; the server injects it as a user turn. */
@@ -1099,6 +1141,11 @@ export async function runTurnForQueue(
       },
       {
         ...(plan.continueFromMessageId ? { continueFromMessageId: plan.continueFromMessageId } : {}),
+        // Set only when the END TOKEN opened this continue, so the route can
+        // say WHY it is asking. Without it the route sends the token-cap
+        // wording, which on this path would be a false statement about the
+        // wire — the reply was not truncated, its author just never signed off.
+        ...(plan.continueEndToken ? { continueEndToken: plan.continueEndToken } : {}),
         ...(plan.handoffFrom ? { handoffFrom: plan.handoffFrom } : {}),
         ...(plan.handoffFailed ? { handoffFailed: plan.handoffFailed } : {}),
       },
@@ -1289,6 +1336,7 @@ export async function runTurnForQueue(
     history, keep, base,
     seed,
     continueFromMessageId,
+    ...(continueEndToken ? { continueEndToken } : {}),
     vessel: null,
     carryNotices: [],
     dropId,
@@ -1298,6 +1346,15 @@ export async function runTurnForQueue(
   let saved = false;
   let lastMessageId = '';
   let lastSavedAt = 0;
+  /**
+   * The reply as it went to disk on the pass that ENDED the turn, kept only to
+   * answer the end-token question after the loop. The post-anchor, post-route
+   * copy, because an anchor DROP empties `content` and the saved bytes are what
+   * a reader will see. Null until a save succeeds, so a turn that never wrote
+   * anything cannot be reported as "unfinished" — it is a failure, which is a
+   * person's retry.
+   */
+  let endedWith: Record<string, unknown> | null = null;
   let depth = 0;
   let handoffNote: string | undefined;
   /** The vessel of the pass that handed over — null means the saved default. */
@@ -1772,6 +1829,10 @@ export async function runTurnForQueue(
     if (routePlan) { try { await routePlan.deliver(); } catch { /* deliver never throws; belt and braces */ } }
     lastMessageId = String(pass.assistant.id);
     lastSavedAt = deps.nowMs();
+    // Overwritten by every pass, so after the loop this is the LAST reply
+    // saved — which on a handoff chain is the vessel that took over, not the
+    // one that asked to leave.
+    endedWith = finalAssistant;
 
     const handoff = pass.handoff;
     if (!handoff) break;
@@ -1830,6 +1891,14 @@ export async function runTurnForQueue(
     describedAttachments: describedAttachments.length,
     handoffHops: depth,
     ...(handoffNote ? { handoffError: handoffNote } : {}),
+    // Asked of the SAVED bytes, not of anything this function reported about
+    // itself. `handoffNote` carries both endings a handoff can have that need
+    // no token: the cap and a failed hop.
+    ...(replyIsUnfinished({
+      token: deps.endToken || '',
+      reply: endedWith,
+      handoffEnded: !!handoffNote,
+    }) ? { unfinished: true as const } : {}),
     consumedIds,
   };
 }

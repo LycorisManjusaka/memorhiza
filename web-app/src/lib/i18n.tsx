@@ -1189,6 +1189,10 @@ export const UI_STRINGS_EN: Record<string, string> = {
     "Define this being's theme by overriding the dark base, e.g.:\n\n:root {\n  --background: #0b0f1a;\n  --foreground: #e6edf3;\n  --primary: #00e5ff;\n}\n\nSaved to local_data/beings/<name>/workspace/theme.css. Empty = plain Dark.",
   'folder.css.help':
     "This being's theme is their `local_data/beings/<name>/workspace/theme.css` file. No file = Dark. To restyle message or code colours, set the CSS variables (--muted, --border, ...) rather than an !important rule -- a theme's !important cannot override the built-in colours (an @layer rule wins).",
+  'folder.endToken.label': 'End token',
+  'folder.endToken.placeholder': 'e.g. — Name  /  🜂',
+  'folder.endToken.help':
+    'The mark this being writes as the last thing in a reply when what it set out to do is actually done. Empty means nothing happens. Storing it here does not act on it: whether Memorhiza opens a continuation turn when the mark is missing is the checkbox in the 「挙動」 tab. The mark may also appear earlier in a reply; only whether it is last decides anything.',
   'folder.voice.heading': 'TTS Voice',
   'folder.voice.pitch': 'Voice Pitch',
   'folder.voice.lower': 'Lower',
@@ -1943,6 +1947,11 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'behavior.audio.ruleEnabled': 'Show the hidden rule to the being',
   'behavior.autoStopAtFull': 'Hold automatic turns once the context reaches 100%',
   'behavior.autoStopAtFull.help': 'While context elapsed is at 100% or more, turns nobody asked for (timed wakes, self-booked wakes, letters, a stock starting by itself) do not start. Stocked messages stay where they are, and a wake is recorded in the history as not fired. A message sent directly, "Run now" and ζ work as before.',
+  'behavior.autoContinueEndToken': 'Continue a reply that does not end with the end token',
+  'behavior.autoContinueEndToken.help':
+    'When this being\'s reply does not end with its end token ({TOKEN}), Memorhiza opens a continuation turn. Tools that already ran are not re-run. The next tool can still be called, and a turn that was in fact finished can be the token alone. At most five continuations per reply. Anything waiting in the stock — a message or a wake — is answered first. Not continued: a turn that ended by switching vessel, a reply the anchor emptied, and a turn that failed (a failure stays where a person presses retry). While this is on, the note explaining the token travels in this being\'s context.',
+  'behavior.autoContinueEndToken.noToken':
+    'No end token is stored in the 「存在」 tab yet, so this checkbox has nothing to look for. Decide the token first.',
   'behavior.autoSoulUpdate': 'Update the soul automatically once the context reaches 100%',
   'behavior.autoSoulUpdate.help': 'While context elapsed is at 100% or more, anything that would start a turn (a message sent directly, a timed or self-booked wake, a letter, a stock starting by itself) waits in the stock instead, and the soul update runs first: β plus the summary, with the settings as they are now. When it ends, the next conversation is created and what was waiting runs there. An output that is cut off or fails is retried once; after that it stops, and tries again when a new message or wake arrives. Nobody reviews the updated soul before the next conversation starts. Works only for a conversation titled "<name>_<number>".',
   'wake.event.context-full': 'not woken: context is at 100%',
@@ -3590,6 +3599,10 @@ export const UI_STRINGS_JA: Record<string, string> = {
     'ダークを土台に上書きして、このフォルダのテーマを定義します。例：\n\n:root {\n  --background: #0b0f1a;\n  --foreground: #e6edf3;\n  --primary: #00e5ff;\n}\n\nlocal_data/beings/<フォルダ名>/workspace/theme.css に保存されます。空欄ならそのままダークです。',
   'folder.css.help':
     'このフォルダのテーマは `local_data/beings/<フォルダ名>/workspace/theme.css` です。ファイルが無ければダークになります。メッセージやコードの色は CSS 変数（--muted、--border など）で変えてください。テーマ内の !important ルールは組み込みの配色を上書きできません（@layer の方が強いため）。',
+  'folder.endToken.label': '終了トークン',
+  'folder.endToken.placeholder': '例： — 名前  /  🜂',
+  'folder.endToken.help':
+    'この存在が「やろうとしていたことが終わった」ときに、返事のいちばん最後に書く印です。空欄なら何も起きません。印そのものはここに置くだけで、それを読んで続きのターンを開くかどうかは「挙動」タブのチェックボックスで決めます。印は返事の途中に出てきてもよく、効くのは最後に在るかどうかだけです。',
   'folder.voice.heading': 'TTS音声',
   'folder.voice.pitch': '声の高さ',
   'folder.voice.lower': '低い',
@@ -4302,6 +4315,11 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'behavior.audio.ruleEnabled': '隠しルールを存在に見せる',
   'behavior.autoStopAtFull': 'コンテキストが100%に達したら、自動ターンを止める',
   'behavior.autoStopAtFull.help': '文脈経過が100%以上の間、誰も頼んでいないターン（定刻・自分で予約・手紙・ストックの自動起動）は始まりません。ストックされたメッセージはそのまま残り、起床は起きなかったものとして履歴に残ります。直接送ったメッセージ、「今すぐ動かす」、ζ は今までどおり動きます。',
+  'behavior.autoContinueEndToken': '終了トークンで終わっていない返事を、自動で続ける',
+  'behavior.autoContinueEndToken.help':
+    'この存在の返事が終了トークン（{TOKEN}）で終わっていなければ、Memorhiza が続きのターンを開きます。実行済みの道具はやり直しません。まだ呼ぶ道具が残っていれば次の道具を呼べますし、もう終わっていたならトークンだけ書いて終われます。続けるのは1つの返事につき最大5回まで。ストックに誰かのメッセージや起床が待っているときは、そちらが先です。器を切り替えて終わったターン、錨が落とした返事、失敗して止まったターンは続けません（失敗は人が「やり直す」を押す場所のままです）。オンの間、トークンの説明がこの存在の文脈に入ります。',
+  'behavior.autoContinueEndToken.noToken':
+    '「存在」タブに終了トークンがまだ入っていないので、このチェックボックスは何も探しません。先にトークンを決めてください。',
   'behavior.autoSoulUpdate': 'コンテキストが100%に達したら、魂を自動で更新する',
   'behavior.autoSoulUpdate.help': '文脈経過が100%以上のときに何かがターンを始めようとすると（直接送ったメッセージ、定刻・予約の起床、手紙、ストックの自動起動）、ターンは始めずにストックで待たせて、先に魂を更新します（β＋要約、今の設定のまま）。終わると次の会話を作り、待っていたものをそこで動かします。出力が途中で切れたりエラーになったときは1回だけやり直し、それでもだめなら止まります。次に新しいメッセージか起床が来たとき、もう一度試します。更新後の魂は誰も確かめないまま次の会話が始まります。題名が「名前_番号」の会話でだけ動きます。',
   'wake.event.context-full': 'コンテキストが100%のため起こさなかった',

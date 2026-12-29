@@ -1149,6 +1149,15 @@ export interface UserMessagePayload {
  */
 export interface CommandPayload {
   targetMsgId: string;
+  /**
+   * Only on a `continue` the END TOKEN opened (lib/endToken.ts): which hop of
+   * the chain this is, so the cap can be enforced without server-side state.
+   *
+   * Absent on a continue a PERSON pressed, which is what keeps the button from
+   * inheriting a machine-made chain's depth — and absent is 0, so an older
+   * queue item on disk reads correctly.
+   */
+  autoContinueDepth?: number;
 }
 
 /**

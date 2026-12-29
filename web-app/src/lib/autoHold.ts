@@ -11,6 +11,11 @@
 // NOT held: a message a person sends, "run it now", regenerate/continue, and
 // the ζ turn — each of those has a hand behind it.
 //
+// ⚠ ONE EXCEPTION since 2026-12-29: a continuation the END TOKEN opened
+// (lib/endToken.ts) has no hand behind it at all, so the tick route runs that
+// pass with `wake: true` and it IS held at 100%. The sentence above still holds
+// for the button; what changed is that "continue" stopped being one thing.
+//
 // Stored on the CONVERSATION (`autoStopAtFull`), next to `autoTriggers`.
 // Absent = ON: an install that never saw this switch is protected.
 

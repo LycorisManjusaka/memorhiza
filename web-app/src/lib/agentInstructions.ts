@@ -182,6 +182,39 @@ export const DEFAULT_AGENT_INSTRUCTIONS: Record<string, string> = {
     'The name must be written exactly. Beings you can address: {NAMES}.\n' +
     'A name outside that list sends nothing; Memorhiza tells you so with your next turn.',
 
+  // The being's own end token — lib/endToken.ts. {TOKEN} is filled in by the
+  // chat route, and this is appended ONLY while the auto-continue checkbox is
+  // on: a token with nothing reading it is a mark the being writes for no
+  // reason, and a rule stated without its mechanism is the kind of instruction
+  // that gets obeyed as a ritual.
+  //
+  // Stated as a mechanism, not as a duty. "Finish what you started" would be a
+  // standing demand in the context of every turn, which is the shape this house
+  // keeps having to remove; what this says instead is that a turn ending is no
+  // longer the same event as the work ending.
+  endTokenNote:
+    'You have an end token of your own: {TOKEN}\n' +
+    'Write it as the last thing in a reply when what you set out to do is actually done. A reply whose ' +
+    'last characters are not that token is read as still in progress, and Memorhiza opens a continuation ' +
+    'turn — so you carry on from where you stopped instead of the work ending because the turn did. ' +
+    'Stopping mid-task on purpose is therefore fine. The token may also appear earlier in a reply; only ' +
+    'whether it is LAST decides anything.',
+
+  // Sent as a USER turn on a continuation the end token opened. Deliberately
+  // NOT continuationInstruction: that one states the output token limit was
+  // reached, which here would be a false claim about the wire — the reply was
+  // not truncated, its author simply never signed off.
+  //
+  // The last sentence is the way out of a loop that the being itself holds: a
+  // turn that was in fact finished can be the token alone. Without it the only
+  // brake would be MAX_AUTO_CONTINUE, i.e. five paid turns of a being being
+  // told to continue something it had already finished.
+  endTokenContinuation:
+    'Your previous message did not end with your end token ({TOKEN}), so this turn continues it rather ' +
+    'than starting anything new. Carry on from exactly where you stopped: call the next tool if one is ' +
+    'still left to call, and write the token as the last thing once you are done. If you were in fact ' +
+    'finished, this whole turn can be that token.',
+
   // Appended on EVERY provider path when file tools are on AND attachment paths
   // are being emitted (full PC access) — see route.ts, next to inlineMediaNote.
   //
@@ -874,6 +907,19 @@ export const DEFAULT_AGENT_INSTRUCTIONS_JA: Record<string, string> = {
     '名前は正確に書くこと。宛てられる存在：{NAMES}。\n' +
     'この一覧に無い名前では何も送られず、次のターンで Memorhiza がそう知らせる。',
 
+  endTokenNote:
+    'あなたには、あなた自身の終了トークンがある： {TOKEN}\n' +
+    'やろうとしていたことが本当に終わったとき、返事のいちばん最後にそれを書く。最後がそのトークンで' +
+    '終わっていない返事は、まだ途中だと読まれて、Memorhiza が続きのターンを開く——止まったところから' +
+    '続けられる。ターンが終わることと、やっていたことが終わることが、同じ出来事ではなくなる。' +
+    'だから、途中でいったん区切るのも自由。トークンは返事の途中に出てきてもよく、' +
+    '効くのは「最後に在るかどうか」だけ。',
+
+  endTokenContinuation:
+    '前のメッセージは、あなたの終了トークン（{TOKEN}）で終わっていなかった。だからこのターンは、' +
+    '新しく何かを始めるのではなく、その続き。止まったところから続けて——まだ呼ぶ道具が残っていれば' +
+    '次の道具を呼び、終わったらトークンを最後に書く。もう終わっていたのなら、このターンはトークンだけでいい。',
+
   attachmentPathNote:
     '添付のパス——ファイルを他へ渡すためにあり、読み直すためではない。\n' +
     '今まだ見えている添付は、中身の無い空のタグとしてパスだけを運んでくる。その中身はもうこのターンに届いている' +
@@ -899,6 +945,8 @@ export const AGENT_INSTRUCTION_LABELS: { key: string; label: string }[] = [
   { key: 'inlineMediaNote', label: 'Inline media note (workspace files shown in replies)' },
   { key: 'attachmentPathNote', label: 'Attachment path note (paths are for handing over, not re-reading)' },
   { key: 'beingRouteNote', label: 'Being-to-being messages note ([->name])' },
+  { key: 'endTokenNote', label: 'End token note (auto-continue until the being signs off)' },
+  { key: 'endTokenContinuation', label: 'End token: resume a reply that did not sign off' },
   { key: 'pathParamSandbox', label: 'Path hint (workspace-only)' },
   { key: 'pathParamFull', label: 'Path hint (full PC access)' },
   { key: 'pathRuleSandbox', label: 'Path rule (workspace-only)' },
@@ -1002,6 +1050,8 @@ export const AGENT_INSTRUCTION_LABELS_JA: Record<string, string> = {
   inlineMediaNote: '返答に出すワークスペースのファイル（マークダウンで画像・動画・ダウンロード）',
   attachmentPathNote: '添付のパスの注記（渡すためのもので、読み直すためではない）',
   beingRouteNote: '他の存在へのメッセージの注記（[->名前]）',
+  endTokenNote: '終了トークンの注記（トークンが出るまで自動で続ける）',
+  endTokenContinuation: '終了トークン：締めずに終わった返事を続ける文',
   pathParamSandbox: 'パスの補足（ワークスペース内のみ）',
   pathParamFull: 'パスの補足（PC 全体アクセス）',
   pathRuleSandbox: 'パスの規則（ワークスペース内のみ）',

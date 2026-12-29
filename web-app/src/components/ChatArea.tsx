@@ -9665,6 +9665,24 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                   <p className="text-xs text-muted-foreground mt-1 ml-6 leading-relaxed">
                     {t('behavior.autoStopAtFull.help')}
                   </p>
+                  {/* The being's own setting (settings.json), saved on 完了 —
+                      same draft as the wake schedule above. Its token is typed
+                      in the 「存在」 tab; with no token stored this switch has
+                      nothing to look for, which the help line says. */}
+                  <label className="flex items-center gap-2 cursor-pointer text-sm mt-3" title={t('behavior.autoContinueEndToken.help')}>
+                    <input
+                      type="checkbox"
+                      checked={beingDraft.autoContinue}
+                      onChange={(e) => beingDraft.setAutoContinue(e.target.checked)}
+                      className="accent-indigo-500"
+                    />
+                    <span className="text-foreground">{t('behavior.autoContinueEndToken')}</span>
+                  </label>
+                  <p className="text-xs text-muted-foreground mt-1 ml-6 leading-relaxed">
+                    {beingDraft.endToken.trim()
+                      ? t('behavior.autoContinueEndToken.help').replace('{TOKEN}', beingDraft.endToken.trim())
+                      : t('behavior.autoContinueEndToken.noToken')}
+                  </p>
                   <label className="flex items-center gap-2 cursor-pointer text-sm mt-3" title={t('behavior.autoSoulUpdate.help')}>
                     <input
                       type="checkbox"

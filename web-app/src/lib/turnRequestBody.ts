@@ -193,6 +193,13 @@ export interface TurnRequestOptions {
   handoffFailed?: unknown;
   /** Truthy when this request continues an existing message. */
   continueFromMessageId?: string | null;
+  /**
+   * The being's end token, present ONLY on a continue the token opened
+   * (lib/endToken.ts). The route picks its resume wording from this: with it,
+   * "you did not sign off"; without it, the token-cap sentence the button has
+   * always sent. Absent on every other shape, so those bodies do not move.
+   */
+  continueEndToken?: string;
 }
 
 /**
@@ -297,6 +304,9 @@ export function buildTurnRequestBody(
     baseBindingMode: input.baseBindingMode,
     bindingLayered: input.bindingLayered,
     continueFromMessage: !!opts?.continueFromMessageId,
+    // Only written when there IS one, so a send, a rerun and a hand-pressed
+    // continue keep byte-identical bodies.
+    ...(opts?.continueEndToken ? { continueEndToken: opts.continueEndToken } : {}),
     maxToolIterations: Number(g?.maxToolIterations) || 300,
     // Model-betrayal defence (Preferences → global). `!== false` and not
     // `?? true`: an explicit false is the only thing that turns it off, so

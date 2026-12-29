@@ -431,6 +431,7 @@ import { bareCodexModelId, isCodexModel } from '@/lib/codexAppServer';
 import { roadLabelSuffix } from '@/lib/roadLabel';
 import { readCodexStatus, runCodexTurn } from '@/lib/codexAppServerClient';
 import { selectCodexForTurn } from '@/lib/codexAutoSelect';
+import { normalizeEndToken } from '@/lib/endToken';
 import { codexHistoryItems, codexToolReply, codexTurnInput, codexUsageFrame, type CodexInlineImage } from '@/lib/codexTurn';
 import {
   aiStudioEndReasonCodeOf,
@@ -4882,6 +4883,12 @@ export async function POST(req: Request) {
       // Manual "continue this reply" — the history ends with the assistant
       // message being continued, and NEXUS adds the resume turn server-side.
       continueFromMessage = false,
+      // The being's end token, present ONLY on a continuation the token itself
+      // opened (lib/endToken.ts). Two jobs: it picks the resume wording below,
+      // and it is what the standing note is filled with — a continuation turn
+      // therefore carries the token in both places, which is deliberate (the
+      // note says what the mark is for, this says why THIS turn exists).
+      continueEndToken = '',
       maxToolIterations: maxToolIterationsRaw,
       lettersEnabled = false,
       // `[->name]` (lib/beingRoute.ts): only a note in the system prompt here;
@@ -5329,6 +5336,26 @@ export async function POST(req: Request) {
     // on attachmentPathNote in lib/agentInstructions.ts.
     if (toolUseEnabled && attachmentPathsVisible && !isAgentInstructionPrompt && I.attachmentPathNote) {
       systemPrompt = `${systemPrompt}\n\n${I.attachmentPathNote}`;
+    }
+
+    // ── The being's end token ────────────────────────────────────────────────
+    // Read from the being's OWN settings here rather than taken from the body,
+    // so the browser path and the runner path cannot disagree about whether the
+    // note is in the context — the same shape as the Codex auto-select read.
+    //
+    // Appended only while the checkbox is on: the token is a mark with a
+    // mechanism behind it, and describing the mark to a being whose turns
+    // nothing continues would be an instruction about machinery that is not
+    // running. Skipped for shikigami (a protocol, not an identity).
+    let standingEndToken = '';
+    if (!isAgentInstructionPrompt && folderName) {
+      try {
+        const raw = JSON.parse(await fsp.readFile(beingSettingsFile(folderName), 'utf8'))?.settings;
+        if (raw?.autoContinueUntilEndToken === true) standingEndToken = normalizeEndToken(raw.endToken);
+      } catch { /* no settings file, or unreadable: the note simply does not travel */ }
+    }
+    if (standingEndToken && I.endTokenNote) {
+      systemPrompt = `${systemPrompt}\n\n${I.endTokenNote.replace('{TOKEN}', standingEndToken)}`;
     }
 
 
@@ -5978,9 +6005,18 @@ export async function POST(req: Request) {
     if (continueFromMessage && processedMessages.length > 0) {
       const tail = processedMessages[processedMessages.length - 1];
       if (tail?.role === 'assistant') {
+        // WHICH wording, and why it is not one sentence for both: the default
+        // states the output token limit was reached. On a continuation the END
+        // TOKEN opened that is false in the wire — nothing was truncated, the
+        // author just never signed off — and a being told it was cut off looks
+        // for a sentence that was never lost. The token is carried on the
+        // request, so this branch exists only when the runner put it there.
+        const token = normalizeEndToken(continueEndToken);
         processedMessages.push({
           role: 'user',
-          content: I.continuationInstruction,
+          content: token && I.endTokenContinuation
+            ? I.endTokenContinuation.replace('{TOKEN}', token)
+            : I.continuationInstruction,
           mediaFiles: [],
         });
       }
