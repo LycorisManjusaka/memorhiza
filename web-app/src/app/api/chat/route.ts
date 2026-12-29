@@ -5348,7 +5348,7 @@ export async function POST(req: Request) {
     // nothing continues would be an instruction about machinery that is not
     // running. Skipped for shikigami (a protocol, not an identity).
     let standingEndToken = '';
-    if (!isAgentInstructionPrompt && folderName) {
+    if (audioSession !== true && !isAgentInstructionPrompt && folderName) {
       try {
         const raw = JSON.parse(await fsp.readFile(beingSettingsFile(folderName), 'utf8'))?.settings;
         if (raw?.autoContinueUntilEndToken === true) standingEndToken = normalizeEndToken(raw.endToken);
@@ -6011,7 +6011,7 @@ export async function POST(req: Request) {
         // author just never signed off — and a being told it was cut off looks
         // for a sentence that was never lost. The token is carried on the
         // request, so this branch exists only when the runner put it there.
-        const token = normalizeEndToken(continueEndToken);
+        const token = audioSession === true ? '' : normalizeEndToken(continueEndToken);
         processedMessages.push({
           role: 'user',
           content: token && I.endTokenContinuation

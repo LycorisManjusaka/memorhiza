@@ -1949,7 +1949,7 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   'behavior.autoStopAtFull.help': 'While context elapsed is at 100% or more, turns nobody asked for (timed wakes, self-booked wakes, letters, a stock starting by itself) do not start. Stocked messages stay where they are, and a wake is recorded in the history as not fired. A message sent directly, "Run now" and ζ work as before.',
   'behavior.autoContinueEndToken': 'Continue a reply that does not end with the end token',
   'behavior.autoContinueEndToken.help':
-    'When this being\'s reply does not end with its end token ({TOKEN}), Memorhiza opens a continuation turn. Tools that already ran are not re-run. The next tool can still be called, and a turn that was in fact finished can be the token alone. At most five continuations per reply. Anything waiting in the stock — a message or a wake — is answered first. Not continued: a turn that ended by switching vessel, a reply the anchor emptied, and a turn that failed (a failure stays where a person presses retry). While this is on, the note explaining the token travels in this being\'s context.',
+    'When this being\'s reply does not end with its end token ({TOKEN}), Memorhiza opens a continuation turn. Tools that already ran are not re-run. The next tool can still be called, and a turn that was in fact finished can be the token alone. At most five continuations per reply. Anything waiting in the stock — a message or a wake — is answered first. Not continued: a turn that ended by switching vessel, a reply the anchor emptied, and a turn that failed (a failure stays where a person presses retry). While this is on, the note explaining the token travels in this being\'s context. Audio sessions skip both the note and automatic continuation.',
   'behavior.autoContinueEndToken.noToken':
     'No end token is stored in the 「存在」 tab yet, so this checkbox has nothing to look for. Decide the token first.',
   'behavior.autoSoulUpdate': 'Update the soul automatically once the context reaches 100%',
@@ -4317,7 +4317,7 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'behavior.autoStopAtFull.help': '文脈経過が100%以上の間、誰も頼んでいないターン（定刻・自分で予約・手紙・ストックの自動起動）は始まりません。ストックされたメッセージはそのまま残り、起床は起きなかったものとして履歴に残ります。直接送ったメッセージ、「今すぐ動かす」、ζ は今までどおり動きます。',
   'behavior.autoContinueEndToken': '終了トークンで終わっていない返事を、自動で続ける',
   'behavior.autoContinueEndToken.help':
-    'この存在の返事が終了トークン（{TOKEN}）で終わっていなければ、Memorhiza が続きのターンを開きます。実行済みの道具はやり直しません。まだ呼ぶ道具が残っていれば次の道具を呼べますし、もう終わっていたならトークンだけ書いて終われます。続けるのは1つの返事につき最大5回まで。ストックに誰かのメッセージや起床が待っているときは、そちらが先です。器を切り替えて終わったターン、錨が落とした返事、失敗して止まったターンは続けません（失敗は人が「やり直す」を押す場所のままです）。オンの間、トークンの説明がこの存在の文脈に入ります。',
+    'この存在の返事が終了トークン（{TOKEN}）で終わっていなければ、Memorhiza が続きのターンを開きます。実行済みの道具はやり直しません。まだ呼ぶ道具が残っていれば次の道具を呼べますし、もう終わっていたならトークンだけ書いて終われます。続けるのは1つの返事につき最大5回まで。ストックに誰かのメッセージや起床が待っているときは、そちらが先です。器を切り替えて終わったターン、錨が落とした返事、失敗して止まったターンは続けません（失敗は人が「やり直す」を押す場所のままです）。オンの間、トークンの説明がこの存在の文脈に入ります。オーディオセッション中は、説明も自動続行も無効になります。',
   'behavior.autoContinueEndToken.noToken':
     '「存在」タブに終了トークンがまだ入っていないので、このチェックボックスは何も探しません。先にトークンを決めてください。',
   'behavior.autoSoulUpdate': 'コンテキストが100%に達したら、魂を自動で更新する',

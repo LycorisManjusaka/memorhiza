@@ -376,6 +376,8 @@ export type RunTurnResult =
    * retrying cannot change the answer, so this consumes its item.
    */
   | ({ ok: false; stage: 'target'; reason: string } & Consumed)
+  /** Audio started after an automatic continuation was queued. Consume only that command. */
+  | ({ ok: false; stage: 'audio-skip'; reason: string } & Consumed)
   /**
    * The person pressed Stop. The user's message was saved with NO reply — the
    * browser Stop keeps the user turn and drops the partial the same way — so
@@ -583,7 +585,12 @@ export async function runTurnForQueue(
    */
   let markerPatch: Partial<ResolvedMarker> = {};
 
+  // Same session flag as turnInputFromLog, independent of the optional audio rule.
+  const audioSession = log.vrchatMode === true;
   if (command) {
+    if (audioSession && command.kind === 'continue' && autoContinueDepthOf(command.payload) > 0) {
+      return { ok: false, stage: 'audio-skip', reason: 'Automatic continuation skipped during audio session', consumedIds };
+    }
     const targetMsgId = (command.payload as CommandPayload | null)?.targetMsgId;
     if (typeof targetMsgId !== 'string' || !targetMsgId) {
       return { ok: false, stage: 'target', reason: `${command.kind} item has no targetMsgId`, consumedIds };
@@ -1894,7 +1901,7 @@ export async function runTurnForQueue(
     // Asked of the SAVED bytes, not of anything this function reported about
     // itself. `handoffNote` carries both endings a handoff can have that need
     // no token: the cap and a failed hop.
-    ...(replyIsUnfinished({
+    ...(!audioSession && replyIsUnfinished({
       token: deps.endToken || '',
       reply: endedWith,
       handoffEnded: !!handoffNote,

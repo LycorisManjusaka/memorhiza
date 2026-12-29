@@ -133,6 +133,8 @@ test('the resume wording does not claim a token limit that was not reached', () 
   assert.match(branch, /I\.continuationInstruction/, 'the button keeps the wording it always had');
   // The standing note travels only while the switch is on.
   assert.match(s, /autoContinueUntilEndToken === true\) standingEndToken = normalizeEndToken/);
+  assert.match(s, /if \(audioSession !== true && !isAgentInstructionPrompt && folderName\) \{[^}]*standingEndToken =/);
+  assert.match(branch, /audioSession === true \? '' : normalizeEndToken\(continueEndToken\)/);
   assert.match(s, /standingEndToken && I\.endTokenNote/);
 });
 

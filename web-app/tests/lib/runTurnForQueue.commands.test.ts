@@ -476,3 +476,26 @@ test('send: an ATTACHMENT with no caption is still a message', async () => {
   assert.equal(msgs[0].role, 'user');
   assert.deepEqual(msgs[0].attachments, [{ name: 'a.png' }]);
 });
+
+test('audio suppresses end-token continuation but keeps manual continue and the saved setting', async () => {
+  for (const vrchatMode of [true, false]) {
+    const r = rig({ ...twoTurn(), vrchatMode }, 'TAIL', { endToken: '🜂' });
+    const res = await runTurnForQueue('Default', 'c1', [item('continue', { targetMsgId: 'a1' })], r.deps);
+    assert.ok(res.ok);
+    assert.equal(r.bodies[0].audioSession, vrchatMode);
+    assert.equal(r.bodies[0].continueEndToken, undefined);
+    assert.equal(res.unfinished, vrchatMode ? undefined : true);
+    assert.equal(r.deps.endToken, '🜂');
+  }
+});
+
+test('a queued automatic continue is consumed without a model call if audio has since started', async () => {
+  const r = rig({ ...twoTurn(), vrchatMode: true }, 'TAIL', { endToken: '🜂' });
+  const res = await runTurnForQueue('Default', 'c1', [
+    item('continue', { targetMsgId: 'a1', autoContinueDepth: 1 }),
+    item('user_message', { text: 'hello' }, 'next'),
+  ], r.deps);
+  assert.deepEqual(res.consumedIds, ['item-1']);
+  assert.equal(r.bodies.length, 0);
+  assert.equal(r.saves.length, 0);
+});

@@ -819,6 +819,7 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
       console.log(
         result.ok
           ? `[runner] ran ${t.being}/${t.convoId} — saved ${result.messageId}`
+          : result.stage === 'audio-skip' ? `[runner] ${t.being}/${t.convoId}: ${result.reason}`
           : result.stage === 'stopped'
             ? `[runner] stopped ${t.being}/${t.convoId} — cancelled by request`
             : `[runner] FAILED ${t.being}/${t.convoId} at ${result.stage}: ${result.reason}`,
@@ -836,7 +837,7 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
       // A stop is not an error: the watcher gets a notice, not an error frame.
       closeRelay(
         t.convoId,
-        result.ok ? undefined
+        result.ok || result.stage === 'audio-skip' ? undefined
         : result.stage === 'stopped' ? { type: 'notice', content: 'Stopped.' }
         : { type: 'error', error: result.reason },
       );
