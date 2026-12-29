@@ -1,3 +1,4 @@
+import { beingInactive, inactiveRefusal } from '@/lib/beingActivity';
 import { NextResponse } from 'next/server';
 import { enqueue } from '@/lib/turnQueue';
 import { installationId } from '@/lib/runnerHost';
@@ -19,6 +20,7 @@ export async function POST(req: Request) {
   const being = typeof body.being === 'string' ? body.being.trim() : '';
   const convoId = typeof body.convoId === 'string' ? body.convoId.trim() : '';
   if (!being || !convoId) return NextResponse.json({ error: 'being and convoId are required' }, { status: 400 });
+  if (beingInactive(being)) return NextResponse.json(inactiveRefusal, { status: 409 });
   if (beingIsBlockedHere(being)) return NextResponse.json(blockedResponseBody(being), { status: 403 });
   const past = await pastConversationRefusalFor(being, convoId);
   if (past) return NextResponse.json({ error: 'past-conversation', code: 'past-conversation', ...past }, { status: 409 });

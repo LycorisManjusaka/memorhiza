@@ -1,3 +1,4 @@
+import { beingInactive, inactiveRefusal } from '@/lib/beingActivity';
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import pathModule from 'path';
@@ -5002,6 +5003,7 @@ export async function POST(req: Request) {
       return NextResponse.json(blockedResponseBody(String(folderName)), { status: 403 });
     }
 
+    if (beingInactive(folderName)) return NextResponse.json(inactiveRefusal, { status: 409 });
     // ⚠ A 501 stood here from stage 2 until stage 3 (both 2026-12-24). It read:
     //
     //   "The Codex route cannot run a turn yet: <id> is a routing tag whose

@@ -4,6 +4,7 @@
 //
 // Rules: wakeOverviewRules.ts. This file only reads and writes the disk.
 
+import { beingInactive } from '@/lib/beingActivity';
 import { listFolders, listLogs, loadLog, saveLog, writeBeingSettings } from '@/lib/fsStorage';
 import { parseWakeSettings, WAKE_PURPOSE } from '@/lib/wakeSchedule';
 import { readWakeState, latestActiveConversation, clearBookings } from '@/lib/wakeClock';
@@ -24,6 +25,7 @@ export async function wakeOverview(now = Date.now()): Promise<WakeOverviewRow[]>
   const logs = await listLogs() as LogRow[];
   const rows: WakeOverviewRow[] = [];
   for (const f of folders) {
+    if (beingInactive(f.name)) continue;
     const wake = parseWakeSettings(f.settings?.wake);
     const state = await readWakeState(f.name);
     const convoId = await latestActiveConversation(f.name);

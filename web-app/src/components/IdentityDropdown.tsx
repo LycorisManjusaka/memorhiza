@@ -36,6 +36,7 @@ export default function IdentityDropdown({
   onSelect: (id: string) => void;
 }) {
   const t = useT();
+  const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -60,6 +61,7 @@ export default function IdentityDropdown({
 
   const openMenu = () => {
     if (btnRef.current) setRect(btnRef.current.getBoundingClientRect());
+    setExpanded(false);
     setOpen(true);
   };
 
@@ -147,7 +149,7 @@ export default function IdentityDropdown({
           }}
           className="overflow-auto bg-card border border-border rounded-lg shadow-2xl py-1"
         >
-          {folders.map((f) => {
+          {folders.filter(f => !f.inactive || expanded).map((f) => {
             const c = themeColors[f.id] || {};
             const themed = !!(c.bg || c.fg);
             const isActive = f.id === activeFolderId;
@@ -166,7 +168,7 @@ export default function IdentityDropdown({
                     themed ? 'hover:brightness-125' : 'text-foreground hover:bg-muted'
                   } ${isActive ? 'ring-1 ring-inset ring-indigo-500' : ''}`}
                 >
-                  <span className="truncate flex-1">{f.name}</span>
+                  <span className="truncate flex-1">{f.name}{f.inactive && ' · ' + t('sidebar.inactive')}</span>
                   {isActive && (
                     <Check size={14} className="shrink-0" style={{ color: themed ? c.accent : undefined }} />
                   )}
@@ -174,6 +176,14 @@ export default function IdentityDropdown({
               </li>
             );
           })}
+          {folders.some(f => f.inactive) && (
+            <li className="border-t border-border">
+              <button type="button" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}
+                className="w-full px-3 py-2 text-sm text-muted-foreground hover:bg-muted">
+                {expanded ? t('sidebar.hideInactive') + ' ▲' : t('sidebar.showInactive') + ' ▼'}
+              </button>
+            </li>
+          )}
         </ul>,
         document.body,
       )}

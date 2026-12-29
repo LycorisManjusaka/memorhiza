@@ -1,3 +1,4 @@
+import { beingInactive, setBeingInactive } from '@/lib/beingActivity';
 import { NextResponse } from 'next/server';
 import { listFolders, writeBeingSettings, renameFolder, deleteFolder } from '@/lib/fsStorage';
 import { blockedBeings, isBeingBlocked, blockedResponseBody } from '@/lib/blockedBeings';
@@ -12,7 +13,7 @@ export async function GET() {
     const visible = blocked.length
       ? folders.filter((f: any) => !isBeingBlocked(f?.name, blocked))
       : folders;
-    return NextResponse.json(visible);
+    return NextResponse.json(visible.map(f => beingInactive(f.name) ? { ...f, inactive: true } : f));
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -38,6 +39,13 @@ export async function POST(req: Request) {
     }
     if (isBeingBlocked(data?.name, blockedBeings())) {
       return NextResponse.json(blockedResponseBody(String(data.name)), { status: 403 });
+    }
+    if (data.action === 'activity') {
+      if (typeof data.inactive !== 'boolean' || !(await listFolders()).some(f => f.name === data.name)) {
+        return NextResponse.json({ error: 'Invalid being or activity' }, { status: 400 });
+      }
+      await setBeingInactive(data.name, data.inactive);
+      return NextResponse.json({ success: true });
     }
     // Disk is the base; the request only names what it changes. `settings`
     // (a whole object, from a tab still running older code) is laid over the

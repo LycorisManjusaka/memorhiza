@@ -842,6 +842,29 @@ export default function Sidebar({
     }
   };
 
+  const toggleBeingActivity = async () => {
+    if (!activeFolder) return;
+    setFolderMenuOpen(false);
+    const inactive = !activeFolder.inactive;
+    try {
+      const res = await fetch('/api/folders', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'activity', name: activeFolder.name, inactive }),
+      });
+      if (!res.ok) throw new Error(res.statusText);
+      setFolders?.(prev => prev.map(f => f.id === activeFolder.id ? { ...f, inactive } : f));
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel('being-activity');
+        channel.postMessage({ name: activeFolder.name, inactive });
+        channel.close();
+      }
+    } catch {
+      alert(t('sidebar.activityFailed'));
+    } finally {
+      await fetchFolders();
+    }
+  };
+
   const handleRenameFolder = async () => {
     if (!activeFolder) return;
     const oldName = activeFolder.name;
@@ -885,7 +908,7 @@ export default function Sidebar({
     fetchFolders();
     fetchLogs();
     markBusyConfirmAnswered();
-    setActiveFolderId(folders[0]?.id || null);
+    setActiveFolderId(folders.find(f => !f.inactive && f.name !== deleteFolderModal)?.id || null);
   };
 
   return (
@@ -1048,6 +1071,12 @@ export default function Sidebar({
                   >
                     <Edit2 size={14} /> {t('sidebar.menu.rename')}
                   </button>
+                  <button type="button" onClick={toggleBeingActivity}
+                    className="w-full text-left px-3 py-2 text-sm hover:bg-muted flex items-center gap-2 text-muted-foreground hover:text-foreground">
+                    {activeFolder.inactive
+                      ? <><Eye size={14} /> {t('sidebar.menu.markActive')}</>
+                      : <><EyeOff size={14} /> {t('sidebar.menu.markInactive')}</>}
+                  </button>
                   {/* "Auto-Import .md" used to be here. It called the SAME
                       function as "Import Markdown log(s)" below — its handler
                       was literally `handleAutoImport(e)` with one extra line —
@@ -1156,7 +1185,7 @@ export default function Sidebar({
           this panel's width on every screen to expose two rarely-used actions;
           the menu already holds the other once-in-a-while folder operations.
           The hidden file inputs stay here — the menu items click them. */}
-      <div className={isTestBed || filteredConvos.length === 0 ? 'px-4 py-3 flex gap-2' : 'hidden'}>
+      <div className={!activeFolder?.inactive && (isTestBed || filteredConvos.length === 0) ? 'px-4 py-3 flex gap-2' : 'hidden'}>
         {/* "New conversation" belongs to the test bed. An ordinary being gets
             new conversations two ways only — "to the next conversation" and
             importing a log. The button still appears for a being with NO

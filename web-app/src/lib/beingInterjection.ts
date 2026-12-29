@@ -37,6 +37,7 @@
 // globalThis for the reason every other in-memory rendezvous here uses it:
 // Next dev hands each route its own module instance.
 
+import { beingInactive } from '@/lib/beingActivity';
 import { liveTurnStatus } from '@/lib/turnBus';
 
 export const SEND_INTERJECTION = 'send_interjection';
@@ -376,7 +377,9 @@ export async function runInterjectionTool(name: string, args: Record<string, unk
           ? `本文が ${text.length} 文字で、上限 ${TEXT_MAX_CHARS} 文字を超えている。何も送っていない。`
           : `The text is ${text.length} characters; the limit is ${TEXT_MAX_CHARS}. Nothing was sent.`;
       }
-      const sent = sendInterjection(me, names(a.to), text, { live: ctx.live, known });
+      const targets = names(a.to);
+      const inactive = new Set(targets.filter(n => beingInactive(n)));
+      const sent = sendInterjection(me, targets.filter(n => !inactive.has(n)), text, { live: ctx.live, known });
       const wait = Number(a.wait_seconds);
       const waitS = wait > 0 ? clampWait(wait) : 0;
       if (ctx.wake && sent.notRunning.length) {
@@ -388,7 +391,8 @@ export async function runInterjectionTool(name: string, args: Record<string, unk
         }
         sent.notRunning = still;
       }
-      const head = describeSend(sent, ja);
+      const held = inactive.size ? (ja ? '非アクティブのため送れなかった：' : 'Inactive, not sent: ') + [...inactive].join(', ') : '';
+      const head = [held, inactive.size && targets.every(n => inactive.has(n)) ? '' : describeSend(sent, ja)].filter(Boolean).join('\n');
       // A woken being has not STARTED yet: it is awaited, not counted as seen
       // running (see waitForInterjection — an unseen turn has not "ended").
       const awaited = [...sent.delivered, ...(sent.woken || []).map((w) => w.name)];

@@ -1,3 +1,4 @@
+import { beingInactive, inactiveRefusal } from '@/lib/beingActivity';
 import { NextResponse } from 'next/server';
 import { promises as fs } from 'fs';
 import path from 'path';
@@ -137,6 +138,7 @@ export async function POST(req: Request) {
 
     if (action === 'start') {
       // Starting a surgery wakes the being — the same door a send goes through.
+      if (beingInactive(folder)) return NextResponse.json(inactiveRefusal, { status: 409 });
       if (beingIsBlockedHere(folder)) {
         return NextResponse.json(blockedResponseBody(folder), { status: 403 });
       }

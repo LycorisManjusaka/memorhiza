@@ -50,6 +50,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
+import { beingInactive } from '@/lib/beingActivity';
 import { BEINGS_DIR, sanitizeBeingName } from './beingPaths';
 // Replace semantics are WRONG for the lease (see the header above) and RIGHT
 // for stamping an item that already exists: the caller holds the lease, so
@@ -296,6 +297,7 @@ export interface Claim {
 }
 
 export type ClaimResult =
+  | { ok: false; reason: 'inactive-being' }
   | { ok: true; claim: Claim }
   /** Someone holds the lease. `lease` is whatever is on disk, for display. */
   | { ok: false; reason: 'busy'; lease: Lease | null }
@@ -436,6 +438,7 @@ export async function enqueue(
   opts?: Opts
 ): Promise<{ item: QueueItem; position: number }> {
   if (!being || !convoId) throw new Error('turnQueue.enqueue: being and convoId are required');
+  if (beingInactive(being, beingsRoot(opts))) throw new Error('inactive-being');
   const dir = queueDir(being, convoId, opts);
   await fs.mkdir(dir, { recursive: true });
 
@@ -577,6 +580,7 @@ export async function claim(
   holder: string,
   opts?: Opts
 ): Promise<ClaimResult> {
+  if (beingInactive(being, beingsRoot(opts))) return { ok: false, reason: 'inactive-being' };
   const dir = queueDir(being, convoId, opts);
   await fs.mkdir(dir, { recursive: true });
   const leasePath = path.join(dir, LEASE_NAME);

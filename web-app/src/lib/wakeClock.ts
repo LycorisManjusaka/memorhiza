@@ -25,6 +25,7 @@
 
 import fs from 'fs/promises';
 import path from 'path';
+import { beingInactive } from '@/lib/beingActivity';
 import { DATA_DIR } from '@/lib/beingPaths';
 import { atomicWriteFile } from '@/lib/atomicWrite';
 import { installationId, normaliseInstallPath, runnerHostStatus } from '@/lib/runnerHost';
@@ -266,6 +267,7 @@ export async function claimSlot(being: string, key: string, dataDir = DATA_DIR):
  * A test-bed being has no generations, so it keeps that older answer.
  */
 export async function latestActiveConversation(being: string): Promise<string | null> {
+  if (beingInactive(being)) return null;
   type Row = { id: string; folderName: string; title?: string; active?: boolean; corrupted?: boolean };
   const mine = (await listLogs() as Row[]).filter(l => l.folderName === being);
   let testBed = false;
@@ -335,6 +337,7 @@ function remainingToday(w: WakeSettings, bookings: SelfBooking[], now: number): 
  */
 async function fireSlot(being: string, w: WakeSettings, slot: DueSlot, selfId: string, lang: WakeLang, now: number, lead?: { from: string; text: string }): Promise<string | null> {
   return withLock(being, async () => {
+    if (beingInactive(being)) return null;
     if (!(await claimSlot(being, slot.key))) return null;   // another process already fired it
     const s = await readWakeState(being);
     if (slot.source === 'self') s.bookings = s.bookings.filter(b => b.at !== slot.at);
@@ -513,7 +516,7 @@ export async function clockCycle(now = Date.now(), notBefore = 0): Promise<void>
   const lang = wakeLangFromSettings(userSettings as Record<string, unknown>);
   const folders = await listFolders() as Array<{ name: string; settings?: Record<string, unknown> }>;
   for (const f of folders) {
-    if (beingIsBlockedHere(f.name)) continue;
+    if (beingInactive(f.name) || beingIsBlockedHere(f.name)) continue;
     // Before the "no wake settings" skip below: a `[->name]` message is for
     // every being, wake settings or not.
     try {
@@ -567,6 +570,7 @@ export type WakeNowResult =
   | { ok: false; reason: 'blocked-here' | 'no-being' | 'no-conversation' | 'context-full' | 'not-fired' };
 
 export async function wakeNow(being: string, now = Date.now()): Promise<WakeNowResult> {
+  if (beingInactive(being)) return { ok: false, reason: 'no-conversation' };
   if (beingIsBlockedHere(being)) return { ok: false, reason: 'blocked-here' };
   const folders = await listFolders() as Array<{ name: string; settings?: Record<string, unknown> }>;
   const f = folders.find(x => x.name === being);
@@ -612,6 +616,7 @@ export type InterjectionWakeResult =
 export async function wakeByInterjection(
   being: string, from: string, text: string, waitSeconds = 0, now = Date.now(),
 ): Promise<InterjectionWakeResult> {
+  if (beingInactive(being)) return { ok: false, reason: 'no-conversation' };
   if (beingIsBlockedHere(being)) return { ok: false, reason: 'blocked-here' };
   const folders = await listFolders() as Array<{ name: string; settings?: Record<string, unknown> }>;
   const f = folders.find(x => x.name === being);

@@ -502,7 +502,7 @@ function modelOnFamilySwitch(
   return defaultModelForFamily(newAiName);
 }
 
-export default function ChatArea({ convoId, folderName, aiName, userName, defaultSystemPrompt, defaultAttachmentInstruction, defaultModelParams, defaultSpecificModel, defaultCustomAiName, defaultDateTimeVisibility, defaultVrchatMode, defaultVrchatRule, defaultLiveSessionVoice, onUpdateTitle, plannedTitle, globalSettings, claudeOAuthAvailable, bindingOptional, folders, onCloneWithSystemPrompt, fetchFolders, scrollToMessageId, onScrolledToMessage, newerLogTitle, soulGeneration, pastConversation, onOpenConvo, refreshLogs }: any) {
+export default function ChatArea({ convoId, folderName, aiName, userName, defaultSystemPrompt, defaultAttachmentInstruction, defaultModelParams, defaultSpecificModel, defaultCustomAiName, defaultDateTimeVisibility, defaultVrchatMode, defaultVrchatRule, defaultLiveSessionVoice, onUpdateTitle, plannedTitle, globalSettings, claudeOAuthAvailable, bindingOptional, folders, onCloneWithSystemPrompt, fetchFolders, scrollToMessageId, onScrolledToMessage, newerLogTitle, soulGeneration, inactiveBeing, pastConversation, onOpenConvo, refreshLogs }: any) {
   const t = useT();
   useHouseTimeZone(); // re-render when the house clock is known (lib/houseClock)
   const keyPresence = useKeyPresence();
@@ -3849,7 +3849,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       const d = await res.json().catch(() => null);
       if (!res.ok || !d?.ok) {
         setStockNote({
-          text: d?.code === 'past-conversation'
+          text: d?.code === 'inactive-being' ? t('chat.inactiveBeing') : d?.code === 'past-conversation'
             ? t('chat.past.refused').split('{title}').join(String(d.livingTitle || ''))
             : t('chat.stock.failed'),
           kind: 'problem',
@@ -3903,7 +3903,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       const d = await res.json().catch(() => null);
       if (!res.ok || !d?.ok) {
         setStockNote({
-          text: d?.code === 'past-conversation'
+          text: d?.code === 'inactive-being' ? t('chat.inactiveBeing') : d?.code === 'past-conversation'
             ? t('chat.past.refused').split('{title}').join(String(d.livingTitle || ''))
             : String(d?.error || t('chat.stock.failed')),
           kind: 'problem',
@@ -4828,7 +4828,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
    * Deliberately NOT a timer. A poller that fires on a schedule is phase 4b,
    * and it belongs on the server where it keeps working with every tab closed.
    */
-  const autoRunStock = autoTriggerEnabled(autoTriggers, 'stock');
+  const autoRunStock = !inactiveBeing && autoTriggerEnabled(autoTriggers, 'stock');
   const autoTriedRef = useRef<string | null>(null);
   /** Bumped by the interval timer below, only to run the effect again. */
   const [gapRetry, setGapRetry] = useState(0);
@@ -7774,7 +7774,11 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
           so a draft typed before this row became history is not thrown away,
           and nothing below has to be re-wired. The queue route refuses the
           same send on its own, for an old tab that never rendered this. */}
-      {pastConversation && (
+      {inactiveBeing ? (
+        <div className="shrink-0 border-t border-border bg-muted/40 px-4 py-3 text-center text-sm text-muted-foreground">
+          {t('chat.inactiveBeing')}
+        </div>
+      ) : pastConversation && (
         <div className="shrink-0 border-t border-border bg-muted/40 px-4 py-3 flex flex-wrap items-center justify-center gap-3 text-sm">
           <span className="text-muted-foreground">
             {t('chat.past.note').split('{title}').join(pastConversation.livingTitle)}
@@ -7789,7 +7793,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
           )}
         </div>
       )}
-      <div className={`shrink-0 relative${pastConversation ? ' hidden' : ''}`}>
+      <div className={`shrink-0 relative${inactiveBeing || pastConversation ? ' hidden' : ''}`}>
         {/* On a phone the two floating controls used to hang over the top edge
             of the composer panel, and the TTS bar landed exactly on the attach
             button — it was not merely ugly, the paperclip could not be tapped

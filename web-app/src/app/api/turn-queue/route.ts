@@ -1,3 +1,4 @@
+import { beingInactive, inactiveRefusal } from '@/lib/beingActivity';
 import { NextResponse } from 'next/server';
 import { promises as fsp } from 'node:fs';
 import { beingSettingsFile } from '@/lib/beingPaths';
@@ -285,6 +286,7 @@ export async function POST(req: Request) {
     return NextResponse.json(blockedResponseBody(being), { status: 403 });
   }
 
+  if (['enqueue', 'claim', 'adopt'].includes(action) && beingInactive(being)) return NextResponse.json(inactiveRefusal, { status: 409 });
   // A past conversation does not speak (lib/pastConversationGate). Only
   // `enqueue`: an item already queued before this rule existed can still be
   // claimed, removed or released, so nothing is left wedged.

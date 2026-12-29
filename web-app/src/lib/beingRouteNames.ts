@@ -2,6 +2,7 @@
 // chat route (which only needs the list for the note) does not pull the wake
 // clock and the queue in with it.
 
+import { beingInactive } from '@/lib/beingActivity';
 import { promises as fsp } from 'fs';
 import { listFolders } from '@/lib/fsStorage';
 import { beingSettingsFile } from '@/lib/beingPaths';
@@ -15,6 +16,7 @@ export async function routableBeingNames(self: string): Promise<string[]> {
   const folders = await listFolders() as Array<{ name: string }>;
   const out: string[] = [];
   for (const f of folders) {
+    if (beingInactive(f.name)) continue;
     if (f.name === self) continue;
     try { await fsp.stat(beingSettingsFile(f.name)); out.push(f.name); } catch { /* mail-only */ }
   }

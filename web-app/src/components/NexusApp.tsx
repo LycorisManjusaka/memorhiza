@@ -268,6 +268,15 @@ export default function NexusApp({ deepLink = null }: { deepLink?: DeepLink | nu
     });
   }, [globalSettings]);
 
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('being-activity');
+    channel.onmessage = ({ data }) => {
+      setFolders(prev => prev.map(f => f.name === data.name ? { ...f, inactive: data.inactive } : f));
+    };
+    return () => channel.close();
+  }, []);
+
   const fetchFolders = async () => {
     try {
       const res = await fetch('/api/folders');
@@ -291,7 +300,7 @@ export default function NexusApp({ deepLink = null }: { deepLink?: DeepLink | nu
           arrivedViaDeepLink: !!deepLink,
           linkedFolderId: linked?.id ?? null,
           rememberedFolderId: navGet('nexus_lastFolderId'),
-          folderIds: data.map((f: any) => f.id),
+          folderIds: data.filter((f: any) => !f.inactive).map((f: any) => f.id),
         });
         if (pick) setActiveFolderId(pick);
       }
@@ -458,7 +467,7 @@ export default function NexusApp({ deepLink = null }: { deepLink?: DeepLink | nu
   };
 
   const createNewChat = () => {
-    if (!activeFolder) return;
+    if (!activeFolder || activeFolder.inactive) return;
     if (!confirmSwitchIfBusy()) return;
     const newId = uuidv4();
     // `<identity>_<n>` — n is one past the highest number already in use here.
@@ -1052,6 +1061,7 @@ export default function NexusApp({ deepLink = null }: { deepLink?: DeepLink | nu
             // A past conversation does not speak (lib/livingConversation,
             // pastConversationRefusal). The same rule the queue route refuses
             // with, read here so the input can say so before anything is sent.
+            inactiveBeing={activeFolder.inactive === true}
             pastConversation={pastConversationRefusal(
               conversations.filter(c => c.folderName === activeFolder.name),
               activeFolder.name,
@@ -1094,7 +1104,7 @@ export default function NexusApp({ deepLink = null }: { deepLink?: DeepLink | nu
           // The New Chat button is kept only when an identity already exists —
           // then this is a returning user who just has nothing selected.
           <div className="flex-1 min-h-0 flex flex-col">
-            {activeFolder && (
+            {activeFolder && !activeFolder.inactive && (
               <div className="shrink-0 px-8 pt-6 flex justify-end">
                 <button
                   onClick={createNewChat}

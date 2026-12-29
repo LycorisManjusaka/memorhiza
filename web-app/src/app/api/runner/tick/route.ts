@@ -1,3 +1,4 @@
+import { beingInactive } from '@/lib/beingActivity';
 import { NextResponse } from 'next/server';
 import { claim, release, abandon, markReturned, queuedConversations, itemIsForThisInstallation, pending, enqueue, type QueueItem } from '@/lib/turnQueue';
 import { autoContinueDepthOf, MAX_AUTO_CONTINUE, normalizeEndToken, shouldAutoContinue } from '@/lib/endToken';
@@ -243,7 +244,7 @@ type Outcome = {
   // installation CAN run it and this one should say so, while 'blocked-here'
   // means this installation is forbidden to, which is a property of the
   // launcher and not of the queue.
-  skipped?: 'busy' | 'empty' | 'elsewhere' | 'auto-trigger-off' | 'claim-failed' | 'blocked-here' | 'context-full' | 'soul-update' | 'min-gap' | 'quiet-only';
+  skipped?: 'inactive-being' | 'busy' | 'empty' | 'elsewhere' | 'auto-trigger-off' | 'claim-failed' | 'blocked-here' | 'context-full' | 'soul-update' | 'min-gap' | 'quiet-only';
   result?: RunTurnResult;
 };
 
@@ -363,6 +364,11 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
 
   try {
     for (const t of targets) {
+      if (beingInactive(t.being)) {
+        outcomes.push({ being: t.being, convoId: t.convoId, ran: false, skipped: 'inactive-being' });
+        closeRelay(t.convoId, { type: 'notice', content: 'This being is inactive.' });
+        continue;
+      }
       const log = await loadLog(t.convoId);
 
       // The checkbox lives on the CONVERSATION, so it is read from the log
