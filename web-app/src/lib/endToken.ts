@@ -16,11 +16,8 @@
 //
 // WHAT THIS MODULE IS NOT. It does not decide that a turn FAILED. A reply that
 // ends without the token is unfinished in exactly one sense: its author has not
-// said it was done. Whether to act on that is the caller's question, and the
-// three parts of it live in three different places on purpose — the end token
-// and the checkbox are the being's own settings (tick route), the reply body
-// and the anchor's verdict are the turn's own result (runTurnForQueue), and the
-// depth is on the queue item that asked for the continuation.
+// said it was done. The tick resolves the setting; the runner checks the
+// raw reply before the anchor and counts continuations under the same lease.
 
 /**
  * How many times one turn may be auto-continued before the chain stops.
@@ -112,11 +109,8 @@ export function replyIsUnfinished(a: {
 /**
  * How many auto-continuations have already run for this chain.
  *
- * Read off the queue item that opened the pass, so the count travels with the
- * work instead of living in a server-side map that a restart would forget (and
- * that two conversations would have to share). A send or a hand-pressed
- * continue carries no such field and answers 0 — so pressing the button never
- * inherits a machine-made chain's depth.
+ * Old queued continuations can still be present after an update. Inherit
+ * their count; new chains count inline and a manual continue starts at zero.
  */
 export function autoContinueDepthOf(payload: unknown): number {
   const d = (payload as { autoContinueDepth?: unknown } | null)?.autoContinueDepth;
@@ -136,11 +130,11 @@ export function shouldAutoContinue(a: {
   enabled: boolean;
   /** The being's token; '' means the feature has nothing to look for. */
   token: string;
-  /** The turn ran and was saved — a failure is a person's retry, not a loop. */
+  /** The pass ran successfully — a failure is a person's retry, not a loop. */
   ok: boolean;
-  /** runTurnForQueue's verdict on the saved reply. */
+  /** Verdict before anchor processing. */
   unfinished: boolean;
-  /** autoContinueDepthOf(the item that opened this pass). */
+  /** Continuations already attempted in this chain. */
   depth: number;
 }): boolean {
   if (!a.enabled || !a.ok || !a.unfinished) return false;

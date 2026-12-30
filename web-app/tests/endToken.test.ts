@@ -110,18 +110,10 @@ test('the runner asks the saved bytes, and only on the pass that ended the turn'
   assert.match(s, /saved = true;[\s\S]{0,600}endedWith = finalAssistant;/);
 });
 
-test('the tick route continues only when nothing else is waiting, and is held at 100%', () => {
+test('the tick supplies the context hold without scheduling another wake', () => {
   const s = code('app/api/runner/tick/route.ts');
-  // LAST arm of the chain: a person's message and a wake are answered first.
-  const chain = s.indexOf('shouldAutoContinue({');
-  assert.ok(chain > 0, 'the tick route asks the shared judgement');
-  assert.ok(s.lastIndexOf('left.some((it) => accept(it))') < chain, 'stock is answered before self-continuation');
-  assert.match(s.slice(chain), /kind: 'continue'/);
-  assert.match(s.slice(chain), /autoContinueDepth: depth/);
-  // No hand behind this pass → the 100% hold must apply (lib/autoHold.ts).
-  assert.match(s.slice(chain), /auto: false, wake: true/);
-  // The installation that ran the turn is the one that continues it.
-  assert.match(s.slice(chain), /host: opts\.selfId/);
+  assert.match(s, /holdAutoContinue: .*autoTurnsHeldForLog/);
+  assert.doesNotMatch(s, /autoContinueDepth:|shouldAutoContinue\(/);
 });
 
 test('the resume wording does not claim a token limit that was not reached', () => {

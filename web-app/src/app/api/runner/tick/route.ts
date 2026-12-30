@@ -1,7 +1,7 @@
 import { beingInactive } from '@/lib/beingActivity';
 import { NextResponse } from 'next/server';
-import { claim, release, abandon, markReturned, queuedConversations, itemIsForThisInstallation, pending, enqueue, type QueueItem } from '@/lib/turnQueue';
-import { autoContinueDepthOf, MAX_AUTO_CONTINUE, normalizeEndToken, shouldAutoContinue } from '@/lib/endToken';
+import { claim, release, abandon, markReturned, queuedConversations, itemIsForThisInstallation, pending, type QueueItem } from '@/lib/turnQueue';
+import { normalizeEndToken } from '@/lib/endToken';
 import { classifyReturn } from '@/lib/stockPanel';
 import { runTurnForQueue, type RunTurnResult } from '@/lib/runTurnForQueue';
 import { runnerHostStatus, describeRunnerHost, installationId, claimRunnerHostIfUnset, readRunnerHost, type RunnerHostStatus } from '@/lib/runnerHost';
@@ -563,6 +563,7 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
           // BOTH halves of "is this feature on" resolved here, into one string:
           // the runner then never asks the question a second way, and '' means
           // off for either reason (lib/endToken.ts).
+          holdAutoContinue: (snapshot) => autoTurnsHeldForLog(snapshot, t.settings),
           endToken: t.settings.autoContinueUntilEndToken === true
             ? normalizeEndToken(t.settings.endToken)
             : '',
@@ -760,51 +761,6 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
               void runPass({ ...opts, auto: true, wake: false, oneBeing: t.being, oneConvo: t.convoId, assistantMsgId: '', proposedTurnId: '', relayConvoId: null })
                 .catch((e) => console.warn('[runner] follow-up stock pass failed:', e));
             }, 0);
-          } else if (shouldAutoContinue({
-            enabled: t.settings.autoContinueUntilEndToken === true,
-            token: normalizeEndToken(t.settings.endToken),
-            ok: result.ok,
-            unfinished: result.unfinished === true,
-            depth: autoContinueDepthOf(c.claim.items[0]?.payload),
-          })) {
-            // ── The reply did not end with the being's own token ──────────────
-            // LAST in the chain on purpose: anything a person or another being
-            // left waiting is answered first, and only a being with nothing
-            // addressed to it continues its own work. Also the only arm that
-            // can run with an EMPTY stock, which is the state this feature was
-            // asked for — a turn that stopped mid-task used to mean nothing
-            // happened until the next scheduled wake (トカゲくん, 2026-12-29).
-            //
-            // `wake: true`, so the 100%-context hold applies. lib/autoHold.ts
-            // lists "regenerate/continue" among the passes that are NOT held
-            // because each has a hand behind it — this one does not, and five
-            // continuations on a full conversation is the most expensive shape
-            // this house has.
-            //
-            // `host: opts.selfId`: the installation that RAN the turn is the
-            // one that continues it. A bare host would mean "the host answers",
-            // which on a machine where another installation ran the turn hands
-            // the continuation to a process that was not there for the first
-            // half; if this installation is gone, the chain simply stops, which
-            // is the safe direction.
-            const depth = autoContinueDepthOf(c.claim.items[0]?.payload) + 1;
-            try {
-              await enqueue(t.being, t.convoId, {
-                kind: 'continue',
-                from: '',
-                payload: { targetMsgId: result.messageId, autoContinueDepth: depth },
-                host: opts.selfId,
-              });
-              console.log(`[runner] end token missing on ${t.being}/${t.convoId} — continuing (${depth}/${MAX_AUTO_CONTINUE})`);
-              setTimeout(() => {
-                void runPass({ ...opts, auto: false, wake: true, oneBeing: t.being, oneConvo: t.convoId, assistantMsgId: '', proposedTurnId: '', relayConvoId: null })
-                  .catch((e) => console.warn('[runner] end-token continuation pass failed:', e));
-              }, 0);
-            } catch (e) {
-              // The reply is saved either way; a continuation that could not be
-              // queued is a missing follow-up, not a lost turn.
-              console.warn('[runner] could not queue the end-token continuation:', e);
-            }
           }
         } catch { /* the clock retries on its next cycle anyway */ }
       }

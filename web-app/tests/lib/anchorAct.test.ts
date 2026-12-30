@@ -261,3 +261,41 @@ test('runner: Stop pressed before the anchor starts means no anchor call', async
   await runTurnForQueue('Cairn', 'c1', [item('hi')], r.deps);
   assert.equal(r.anchorCalls.length, 0);
 });
+
+test('automatic wake continues before the anchor, keeping one reply and leaving waiting commands alone', async () => {
+  const call = (name: string) => frame({ type: 'tool_call', call: { name, input: {} } });
+  const r = rig(['OK'], [[call('Read'), ...say('work')], [call('Write'), ...say(' done🜂')]], { enabled: true, scope: 'auto' });
+  r.deps.endToken = '🜂';
+  r.deps.startedUnattended = true;
+  const wake = { ...item('wake'), kind: 'system', from: 'MEMORHIZA',
+    payload: { text: 'wake', fullText: 'wake', purpose: 'wake' } } as QueueItem;
+  const waiting = { ...item(''), id: 'later', kind: 'rerun', payload: { targetMsgId: 'a0' } } as QueueItem;
+  const res = await runTurnForQueue('Cairn', 'c1', [wake, waiting], r.deps);
+  assert.ok(res.ok);
+  assert.deepEqual(res.consumedIds, ['item-1']);
+  assert.equal(r.posted.length, 2);
+  assert.equal(r.posted[1].continueEndToken, '🜂');
+  assert.equal(r.posted[1].continueFromMessage, true);
+  assert.deepEqual(last(r).at(-1)!.toolCalls.map((c: M) => c.name), ['Read', 'Write']);
+  const first = (r.saves[0].messages as M[]).at(-1)!;
+  assert.equal(first.content, 'work');
+  assert.equal(first.anchorReport, undefined);
+  assert.equal(r.anchorCalls.length, 1);
+  assert.equal((r.anchorCalls[0].messages.at(-1) as M).content, 'work done🜂');
+  assert.equal(last(r).at(-1)!.id, first.id);
+  assert.equal(last(r).length, 4);
+  assert.equal(res.unfinished, undefined);
+});
+
+test('unfinished replies stop at the context hold or five continuations without going to the anchor', async () => {
+  for (const held of [true, false]) {
+    const r = rig(['OK'], Array.from({ length: 6 }, () => say('x')));
+    r.deps.endToken = '🜂';
+    r.deps.holdAutoContinue = log => held && (log.messages as M[]).at(-1)?.content === 'x';
+    const res = await runTurnForQueue('Cairn', 'c1', [item('go')], r.deps);
+    assert.ok(res.ok && res.unfinished);
+    assert.equal(r.posted.length, held ? 1 : 6);
+    assert.equal(last(r).at(-1)!.content, held ? 'x' : 'xxxxxx');
+    assert.equal(r.anchorCalls.length, 0);
+  }
+});

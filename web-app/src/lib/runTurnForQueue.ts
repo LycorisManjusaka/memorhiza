@@ -55,7 +55,7 @@
 
 import { rebasePublicTimeline } from '@/lib/publicTurnTimeline';
 import { toolReplayCapable } from '@/lib/toolHistory';
-import { autoContinueDepthOf, normalizeEndToken, replyIsUnfinished } from '@/lib/endToken';
+import { autoContinueDepthOf, normalizeEndToken, replyIsUnfinished, shouldAutoContinue } from '@/lib/endToken';
 import { buildSlimHistory, type SlimHistoryMessage } from '@/lib/slimHistory';
 import { buildTurnRequestBody } from '@/lib/turnRequestBody';
 import { turnInputFromLog } from '@/lib/turnInputFromLog';
@@ -188,6 +188,8 @@ export interface RunTurnDeps {
    * lives on the queue item and a runner has no between-turn state.
    */
   endToken?: string;
+  /** Same context cap as an unattended wake, including the current reply. */
+  holdAutoContinue?: (snapshot: Record<string, unknown>) => boolean;
   /** What ChatArea would have had in props. */
   folderDefaults: {
     aiName: string;
@@ -358,8 +360,8 @@ export type RunTurnResult =
        *   · a handoff FAILED, where the last thing on disk is the note asking
        *     for a vessel that never answered.
        *
-       * A judgement about the TEXT, not about success: acting on it is the
-       * caller's decision and needs the checkbox and the depth cap too.
+       * Diagnostic only. The pass loop already decided whether to continue
+       * before the anchor; the caller must not schedule another pass.
        */
       unfinished?: true;
     } & Consumed)
@@ -562,6 +564,16 @@ export async function runTurnForQueue(
   let history: SlimHistoryMessage[];
   let keep: SlimHistoryMessage[];        // what survives in front of the reply
   let base: Record<string, unknown>;
+  const continuationSeed = (target: Record<string, unknown>) => ({
+    continuedSeed: typeof target.content === 'string' ? target.content : '',
+    // Carried for the same reason the browser carries it: every flush
+    // REPLACES thoughtProcess/claudeThinkingBlocks, so an empty seed
+    // erases the first half's thinking on the continuation's first chunk.
+    continuedThought: typeof target.thoughtProcess === 'string' ? target.thoughtProcess : '',
+    continuedBlocks: Array.isArray(target.claudeThinkingBlocks)
+      ? [...(target.claudeThinkingBlocks as Array<{ thinking: string; signature: string }>)]
+      : [],
+  });
   let seed = { continuedSeed: '', continuedThought: '', continuedBlocks: [] as Array<{ thinking: string; signature: string }> };
   let continueFromMessageId: string | null = null;
   /** Set only for a continue the end token opened — see the plan field. */
@@ -656,22 +668,12 @@ export async function runTurnForQueue(
       keep = stored.slice(0, idx);
       base = { ...target };
       continueFromMessageId = targetMsgId;
-      // A depth on the item is the ONE thing that distinguishes a continue the
-      // end token opened from one a person pressed — so the route is told why
-      // only in the first case, and the button's wording never moves.
+      // Only legacy automatic continues carry a depth in stock. New ones
+      // are opened inside the pass loop, never by the button.
       continueEndToken = autoContinueDepthOf(command.payload) > 0
         ? normalizeEndToken(deps.endToken)
         : '';
-      seed = {
-        continuedSeed: typeof target.content === 'string' ? target.content : '',
-        // Carried for the same reason the browser carries it: every flush
-        // REPLACES thoughtProcess/claudeThinkingBlocks, so an empty seed
-        // erases the first half's thinking on the continuation's first chunk.
-        continuedThought: typeof target.thoughtProcess === 'string' ? target.thoughtProcess : '',
-        continuedBlocks: Array.isArray(target.claudeThinkingBlocks)
-          ? [...(target.claudeThinkingBlocks as Array<{ thinking: string; signature: string }>)]
-          : [],
-      };
+      seed = continuationSeed(target);
     }
   } else {
     // The queue batch becomes ONE user message, exactly as the client-side
@@ -1189,7 +1191,13 @@ export async function runTurnForQueue(
         ],
         ...(acc.currentThought ? { thoughtProcess: acc.currentThought } : {}),
       },
-      assertFinalizable(acc),
+      {
+        ...assertFinalizable(acc),
+        // A continuation replaces this bubble. Merge only at finalization:
+        // a result from this pass must never attach to an older call.
+        toolCalls: plan.continueFromMessageId && Array.isArray(plan.base.toolCalls)
+          ? [...plan.base.toolCalls, ...acc.toolCalls] : acc.toolCalls,
+      },
       {
         // This PASS's start, not the turn's: a handoff hop that inherited
         // nowStart would report the first vessel's thinking time as its own.
@@ -1350,6 +1358,8 @@ export async function runTurnForQueue(
     announcedUser,
     announcedUsers,
   };
+  let continuationDepth = autoContinueDepthOf(command?.payload);
+  const token = audioSession ? '' : normalizeEndToken(deps.endToken);
   let saved = false;
   let lastMessageId = '';
   let lastSavedAt = 0;
@@ -1589,6 +1599,10 @@ export async function runTurnForQueue(
     };
 
     if (!pass.ok) {
+      if (!pass.stopped && plan.continueEndToken) {
+        // A failed continuation is not a failed vessel switch.
+        return commitUnfinished(pass.assistant, { stage: pass.stage, reason: pass.reason });
+      }
       if (pass.stopped) {
         // The person pressed Stop: COMMIT THE PARTIAL and report 'stopped', so
         // the tick route CONSUMES the batch instead of abandoning it.
@@ -1737,11 +1751,25 @@ export async function runTurnForQueue(
     // turn, and the vessel taking over may still deliver a queued interjection
     // at its own first tool call — taking the note here would report it lost
     // moments before it arrived.
+    // Stay on this lease: a new wake would block itself on the minimum
+    // interval, and waiting stock could displace the unfinished answer.
+    const unfinished = !!token && !pass.handoff
+      && (plan.keep.at(-1) as { nexus?: { purpose?: string } } | undefined)?.nexus?.purpose !== SURGERY_PURPOSE
+      && replyIsUnfinished({ token, reply: pass.assistant, handoffEnded: false });
+    const resume = unfinished && shouldAutoContinue({
+      enabled: true, token, ok: true, unfinished, depth: continuationDepth,
+    }) && !deps.wasStopped?.() && !deps.stopSignal?.aborted
+      && !deps.holdAutoContinue?.({
+        ...logWithoutVersion, ...markerPatch, messages: [...plan.keep, pass.assistant],
+      });
+    // At the cap or context hold, keep the partial intact. Do not rewrite
+    // it or deliver directives from a reply that never signed off.
+    const complete = !pass.handoff && !unfinished;
     let judged = pass.assistant;
     // A loop-stopped turn skips the anchor: つよ's spec is stop and tell, no
     // retry — and an anchor RETRY/DROP would be exactly that. The loop notice
     // is already on the message.
-    if (!pass.handoff && !pass.loopStopped) {
+    if (complete && !pass.loopStopped) {
       const acted = await applyAnchor(pass.assistant);
       if (acted.retryText !== undefined) {
         // INTERCEPT_RETRY: REPLACE the answer, as "rerun" does. The failed
@@ -1777,7 +1805,7 @@ export async function runTurnForQueue(
     // lib/beingRouteExec.ts for why in that order). Not on a handoff hop (the
     // turn is not over) and not on a reply the anchor emptied.
     let routePlan: { deliver: () => Promise<unknown> } | null = null;
-    if (!pass.handoff && deps.planRoutes && (log as Record<string, unknown>).beingRouteEnabled === true) {
+    if (complete && deps.planRoutes && (log as Record<string, unknown>).beingRouteEnabled === true) {
       const text = String(judged.content ?? '');
       if (text.trim()) {
         try {
@@ -1794,7 +1822,7 @@ export async function runTurnForQueue(
     // `[->wakeup: …]`: applied HERE so its result is in the same single save
     // as the reply (the next turn reads it from there — slimHistory). Not on a
     // handoff hop: the turn is not over.
-    if (!pass.handoff && deps.selfWake) {
+    if (complete && deps.selfWake) {
       const text = String(judged.content ?? '');
       if (text.trim()) {
         try {
@@ -1805,10 +1833,10 @@ export async function runTurnForQueue(
         }
       }
     }
-    const finalAssistant = pass.handoff ? judged : withUndelivered(judged);
+    const finalAssistant = pass.handoff || resume ? judged : withUndelivered(judged);
     const result = await saveMessages(
       [...plan.keep, finalAssistant],
-      publishableSave(finalAssistant, pass.handoff),
+      resume ? undefined : publishableSave(finalAssistant, pass.handoff),
     );
     if (!result.ok) {
       return {
@@ -1822,6 +1850,7 @@ export async function runTurnForQueue(
       };
     }
     saved = true;
+    endedWith = finalAssistant;
     // ⚠ A reading-aloud step used to sit HERE, between the save and the
     // `[->name]` delivery below, and it was AWAITED (see the `speakReply` note
     // in the deps). Removed with the feature on 2026-12-14. Two consequences
@@ -1836,10 +1865,16 @@ export async function runTurnForQueue(
     if (routePlan) { try { await routePlan.deliver(); } catch { /* deliver never throws; belt and braces */ } }
     lastMessageId = String(pass.assistant.id);
     lastSavedAt = deps.nowMs();
-    // Overwritten by every pass, so after the loop this is the LAST reply
-    // saved — which on a handoff chain is the vessel that took over, not the
-    // one that asked to leave.
-    endedWith = finalAssistant;
+    if (resume) {
+      continuationDepth++;
+      plan = {
+        history: [...plan.keep, finalAssistant as unknown as SlimHistoryMessage],
+        keep: plan.keep, base: finalAssistant, seed: continuationSeed(finalAssistant),
+        continueFromMessageId: lastMessageId, continueEndToken: token,
+        vessel: plan.vessel, carryNotices: [],
+      };
+      continue;
+    }
 
     const handoff = pass.handoff;
     if (!handoff) break;
