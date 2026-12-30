@@ -8082,6 +8082,7 @@ export async function POST(req: Request) {
               const checkpoint = new StudioContinuation();
               let aiStudioProseChars = 0;
               let aiStudioRoundsRun = 0;
+              let aiStudioReturnFailed = false;
               let aiStudioEndReason: AiStudioEndReasonCode = 'none';
               // Calls that arrived after this turn stopped answering — the
               // round cap, an abort. Recorded below rather than swallowed; see
@@ -8634,6 +8635,7 @@ export async function POST(req: Request) {
                         continue;
                       }
                       if (!sent.ok) {
+                        aiStudioReturnFailed = true;
                         enqueue({ type: 'notice', content: noticeJa
                           ? `Read が見つけたファイル（${carryNow.path}、${carryNow.files.length === 1 ? '1件' : `${carryNow.files.length}件`}）を Google AI Studio に渡せませんでした: ${sent.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
                           : `The file${carryNow.files.length === 1 ? '' : `s (${carryNow.files.length})`} Read found for ${carryNow.path} could not be handed to Google AI Studio: ${sent.error || 'no reason given'}. The call itself ran, and its result is in this turn's history.` });
@@ -8667,6 +8669,7 @@ export async function POST(req: Request) {
                     const resumed = await resumeOnQuota(sent);
                     if (resumed) { res = resumed; if (!tabKept) break; continue; }
                     if (!sent.ok) {
+                      aiStudioReturnFailed = true;
                       enqueue({ type: 'notice', content: noticeJa
                         ? `道具の結果（${results.map((r) => r.name).join('、')}）を Google AI Studio に渡せませんでした: ${sent.error || '理由は伝えられていません'}。呼び出しは実行済みで、その結果はこのターンの履歴に残っています。`
                         : `The tool results (${results.map((r) => r.name).join(', ')}) could not be handed to Google AI Studio: ${sent.error || 'no reason given'}. The calls themselves ran, and their results are in this turn's history.` });
@@ -8902,7 +8905,7 @@ export async function POST(req: Request) {
                 quotaHit,
                 blank: aiStudioBlankAnswer,
                 pendingCalls: aiStudioPendingCalls,
-                hasSaidOrError: Boolean(said || (!res.ok && res.error)),
+                hasSaidOrError: Boolean(aiStudioReturnFailed || said || (!res.ok && res.error)),
               });
               if (!res.ok || said || (!answer.visibleText && !answer.reasoningText)) {
                 // Two different endings wear the same empty chunk, so the

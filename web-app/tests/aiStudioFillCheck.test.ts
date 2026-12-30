@@ -197,3 +197,41 @@ test('the button list is withheld only when the clicked control is named', () =>
   assert.ok(near.includes('_describe_buttons('),
     'the full list must still be collected for the log');
 });
+
+test('append checks the exact prompt before Run; only fill may retry', (t) => {
+  const exe = python();
+  if (!exe) return t.skip('Python unavailable');
+  const r = spawnSync(exe, ['-I', '-B', '-c', String.raw`
+import sys
+sys.path.insert(0,sys.argv.pop())
+import aistudio as a
+class Box:
+    def __init__(self, values):
+        self.values=iter(values)
+        self.calls=[]
+    def fill(self,text,timeout):
+        self.calls.append(timeout)
+        raise TimeoutError("call log: PRIVATE")
+    def input_value(self,timeout):
+        return next(self.values)
+for values, count, ok in [(["a\nb"],1,True),(["","a\nb"],2,True),(["",""],2,False),(["other"],1,False)]:
+    box=Box(values)
+    try:
+        a._fill_append(box,"a\r\nb",45000)
+        assert ok
+    except RuntimeError as e:
+        assert not ok and "PRIVATE" not in str(e)
+    assert box.calls==[45000,90000][:count]
+a._stop_asked=lambda: True
+box=Box([])
+try:
+    a._fill_append(box,"hello",45000)
+    assert False
+except RuntimeError:
+    assert not box.calls
+`, engineDir], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('PRIVATE'));
+  const body = codeOnly(engine).split('def cmd_append(args):')[1];
+  assert.match(body, /load_wait_for\(args, p\)[\s\S]*?_fill_append\(box, text, act_limit\(args\)\)[\s\S]*?keyboard.press\("Control\+Enter"\)/);
+});

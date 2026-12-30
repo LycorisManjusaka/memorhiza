@@ -2970,6 +2970,38 @@ def wire_shows_text(body):
     return False
 
 
+def _fill_append(box, text, limit):
+    """Recover a busy textarea before Run. Never retry a submission."""
+    expected = text.replace("\r\n", "\n").replace("\r", "\n")
+    for attempt in range(2):
+        if _stop_asked():
+            raise RuntimeError("stopped")
+        wait = limit if not attempt else min(180000, limit * 2)
+        try:
+            box.fill(text, timeout=wait)
+        except Exception as exc:
+            # Playwright's call log includes the whole prompt. Never relay it.
+            if not isinstance(exc, TimeoutError) and type(exc).__name__ != "TimeoutError":
+                raise RuntimeError(f"prompt fill failed ({type(exc).__name__}) before Run") from None
+            out(f"[fill] timeout after {wait}ms; checking textarea before Run")
+        if _stop_asked():
+            raise RuntimeError("stopped")
+        for check in range(2):
+            try:
+                held = box.input_value(timeout=15000)
+                break
+            except Exception:
+                if check:
+                    raise RuntimeError("prompt unreadable before Run; no submission") from None
+        if held == expected:
+            return
+        if held:
+            raise RuntimeError("prompt differs before Run; refusing to overwrite or send it")
+        if attempt:
+            raise RuntimeError(f"prompt empty or unreadable before Run after two fills ({limit}/{wait}ms limits)")
+        out("[fill] no confirmed text; retrying the same fill once")
+
+
 def cmd_append(args):
     """Type one more message into the tab --run --keep left open.
 
@@ -3099,7 +3131,9 @@ def cmd_append(args):
             _dismiss_upload_dialog(page)
         if text:
             tf = time.time()
-            box.fill(text, timeout=act_limit(args))
+            # Unlike a fresh Run, append used to ignore growth of the Drive file.
+            args.load_wait = min(180, load_wait_for(args, p))
+            _fill_append(box, text, act_limit(args))
             out(f"[fill] {len(text)} chars in {time.time() - tf:.1f}s")
 
         # Press until the page PROVES the turn started. An upload still in
@@ -3119,6 +3153,8 @@ def cmd_append(args):
         presses = 0
         while not started and time.time() - t0 < start_limit:
             box.focus(timeout=act_limit(args))
+            if _stop_asked():
+                raise RuntimeError("stopped")
             page.keyboard.press("Control+Enter")
             presses += 1
             t1 = time.time()
