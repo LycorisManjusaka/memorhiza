@@ -8299,18 +8299,24 @@ export async function POST(req: Request) {
                   },
                 });
 
-                const resumeOnQuota = async (reply: AiStudioRunOutcome) => {
+                const resumeStudioTurn = async (reply: AiStudioRunOutcome) => {
                   const resumed = await checkpoint.resume(reply, aiStudioAnsweredVessel || specificModel,
                     noticeJa, turnAbort.signal, async (from, next, history) => {
                       const file = await buildTurnFile(next, history);
                       if (turnAbort.signal.aborted) return { ...reply, ok: false, error: 'stopped', kept: false, fresh: [], wall: [] };
-                      enqueue({ type: 'notice', content: noticeJa
-                        ? `${aiStudioLabel(from)} の利用枠に達したため、実行済みの道具 ${checkpoint.count} 件の結果を ${aiStudioLabel(next)} に渡して続きを試みます。`
-                        : `${aiStudioLabel(from)} reached its quota. Resuming on ${aiStudioLabel(next)} with ${checkpoint.count} completed tool results.` });
-                      enqueue({ type: 'tool_call', call: vesselChangeEvent({
-                        requested: AISTUDIO_PREFIX + specificModel, from: AISTUDIO_PREFIX + from,
-                        to: AISTUDIO_PREFIX + next, reason: 'rate_limit',
-                      }, Date.now()) });
+                      if (from === next) {
+                        enqueue({ type: 'notice', content: noticeJa
+                          ? `AI Studio が内部エラーを返しました。実行済みの道具 ${checkpoint.count} 件の結果を引き継ぎ、同じモデルで一度だけ続きを試みます。`
+                          : `AI Studio reported an internal error. Resuming once on the same model with ${checkpoint.count} completed tool results.` });
+                      } else {
+                        enqueue({ type: 'notice', content: noticeJa
+                          ? `${aiStudioLabel(from)} の利用枠に達したため、実行済みの道具 ${checkpoint.count} 件の結果を ${aiStudioLabel(next)} に渡して続きを試みます。`
+                          : `${aiStudioLabel(from)} reached its quota. Resuming on ${aiStudioLabel(next)} with ${checkpoint.count} completed tool results.` });
+                        enqueue({ type: 'tool_call', call: vesselChangeEvent({
+                          requested: AISTUDIO_PREFIX + specificModel, from: AISTUDIO_PREFIX + from,
+                          to: AISTUDIO_PREFIX + next, reason: 'rate_limit',
+                        }, Date.now()) });
+                      }
                       aiStudioAnsweredVessel = next;
                       const result = await runAiStudioOnce({
                         dataDir: MEMORHIZA_DATA_DIR, conversationName: String(folderName || ''),
@@ -8609,7 +8615,7 @@ export async function POST(req: Request) {
                         signal: turnAbort.signal,
                       });
                       for (const l of sent.log) console.log(`[aistudio] ${l}`);
-                      const resumed = await resumeOnQuota(sent);
+                      const resumed = await resumeStudioTurn(sent);
                       if (resumed) { res = resumed; if (!tabKept) break; continue; }
                       if (sent.ok) {
                         res = { ...sent, kept: true };
@@ -8666,7 +8672,7 @@ export async function POST(req: Request) {
                       signal: turnAbort.signal,
                     });
                     for (const l of sent.log) console.log(`[aistudio] ${l}`);
-                    const resumed = await resumeOnQuota(sent);
+                    const resumed = await resumeStudioTurn(sent);
                     if (resumed) { res = resumed; if (!tabKept) break; continue; }
                     if (!sent.ok) {
                       aiStudioReturnFailed = true;
@@ -8704,7 +8710,7 @@ export async function POST(req: Request) {
                     signal: turnAbort.signal,
                   });
                   for (const l of back.log) console.log(`[aistudio] ${l}`);
-                  const resumed = await resumeOnQuota(back);
+                  const resumed = await resumeStudioTurn(back);
                   if (resumed) { res = resumed; if (!tabKept) break; continue; }
                   if (back.blank) {
                     aiStudioBlankAnswer = true;
@@ -8765,6 +8771,7 @@ export async function POST(req: Request) {
                       : `A tool result did not land on its own call in Google AI Studio (${why}). Read the rest of this turn with that in mind.` });
                   }
                   if (!back.ok) {
+                    aiStudioReturnFailed = true;
                     // The boxes the page was still holding, when the engine
                     // got far enough to read them. Put in the notice and not
                     // only in server.log because the notice is what gets

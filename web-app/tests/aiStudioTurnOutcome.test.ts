@@ -118,7 +118,7 @@ test('route.ts AI Studio branch wiring invariants (comment-stripped code only)',
 
   assert.ok(!branch.includes('aiStudioUnfinishedTurnNote('));
   assert.equal(branch.split("enqueue({ type: 'text',").length - 1, 2);
-  assert.equal(branch.split('await resumeOnQuota(').length - 1, 3);
+  assert.equal(branch.split('await resumeStudioTurn(').length - 1, 3);
   // 4. Shared reason code + single quotaHit value + content-free outcome log.
   assert.ok(branch.includes('aiStudioEndReason = aiStudioEndReasonCodeOf('));
   assert.ok(branch.includes('formatAiStudioOutcomeLine(') && branch.includes("'ai_studio_outcomes.log'"));

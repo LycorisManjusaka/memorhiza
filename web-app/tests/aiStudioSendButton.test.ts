@@ -132,7 +132,10 @@ test('a click that submits nothing leaves the same evidence as a missing button'
   // searched for "never started a turn" and found it in the docstring written
   // the same hour, 660 lines above the branch — the fifth time this week an
   // instrument read a comment of mine instead of the code it was checking.
-  const at = engine.indexOf('return fail("the page never started a turn');
+  const shot = engine.indexOf('shot = debug_shot(page, "fnreply_no_turn")');
+  assert.ok(shot > 0);
+  const at = engine.indexOf('return fail(', shot);
+  assert.ok(at < engine.indexOf('if fresh is None:', shot));
   assert.ok(at > 0, 'the branch must report through fail(), not a bare raise');
   const fn = engine.slice(at);
   // ⚠ Was `engine.slice(at - 1600, at + 400)` — a CHARACTER window, which

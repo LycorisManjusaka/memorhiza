@@ -4,7 +4,7 @@ import {
 } from './aiStudioBridge';
 import { aiStudioUnfinishedTurnNote } from './aiStudioTurnOutcome';
 
-type Reply = { fresh: unknown[]; wall?: string[]; error?: string };
+type Reply = { fresh: unknown[]; wall?: string[]; internalError?: boolean; error?: string };
 type Call = { name: string; args: unknown };
 
 function key(call: Call): string {
@@ -25,6 +25,8 @@ export class StudioContinuation {
   private previous = new Map<string, string>();
   count = 0;
   hops = 0;
+  private quotaHops = 0;
+  private retriedInternal = false;
 
   priorResult(call: Call): string | undefined {
     if (!this.hops) return;
@@ -51,18 +53,27 @@ export class StudioContinuation {
 
   async resume<T extends Reply>(reply: Reply, from: string, ja: boolean, signal: AbortSignal,
     run: (from: string, to: string, messages: AiStudioInputMessage[]) => Promise<T>): Promise<T | null> {
-    if (!this.count || !this.history.length || !studioQuota(reply)) return null;
+    if (!this.count || !this.history.length) return null;
     let last: T | null = null;
-    while (this.hops < 2 && !signal.aborted && reply.error !== 'stopped') {
-      const next = nextAiStudioVessel(from);
+    while (!signal.aborted && reply.error !== 'stopped') {
+      // Keep both quota transitions available, even after a same-model retry.
+      const quota = studioQuota(reply);
+      if (quota) {
+        if (this.quotaHops >= 2) break;
+      } else {
+        if (!reply.internalError || reply.fresh.length || this.retriedInternal) break;
+        this.retriedInternal = true;
+      }
+      const next = quota ? nextAiStudioVessel(from) : from;
       if (!next) break;
       const messages = this.history.slice();
       // The engine compares the first 40 prompt characters with the page.
       // Distinguish successive envelopes even when the last tool is identical.
       // Keep the tool payload out of the engine's short prompt preview.
       messages.push({ role: 'user', content: `[MEMORHIZA ${Date.now()}:${this.hops + 1}]\n`
-        + aiStudioUnfinishedTurnNote(this.count, 'quota', ja) });
+        + aiStudioUnfinishedTurnNote(this.count, quota ? 'quota' : 'error', ja) });
       this.previous = new Map(this.completed);
+      if (quota) this.quotaHops++;
       this.hops++;
       last = await run(from, next, messages);
       if (!studioQuota(last)) break;

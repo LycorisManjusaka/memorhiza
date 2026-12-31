@@ -3609,7 +3609,7 @@ def _fill_suffix(short_fills):
     """
     if not short_fills:
         return ""
-    return " — the page did not keep what was typed: " + "; ".join(short_fills)
+    return " — result-box character count differs: " + "; ".join(short_fills)
 
 
 def _wire_suffix(wire, at_send):
@@ -3675,6 +3675,18 @@ def _button_state(btn, seen=None, name=None):
         return "unreadable"
 
 
+def _internal_error_count(page):
+    """Only visible Studio error cards, never text quoted in tool results."""
+    try:
+        return page.evaluate("""() => Array.from(document.querySelectorAll('.model-error'))
+            .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
+                && Array.from(el.querySelectorAll('span')).concat(el).some(node =>
+                    ['An internal error has occurred.', '内部エラーが発生しました。']
+                    .includes(node.innerText?.trim()))).length""")
+    except Exception:
+        return None
+
+
 def _filled_length(box):
     """How many characters the box actually holds, or None if unreadable.
 
@@ -3683,7 +3695,7 @@ def _filled_length(box):
     needs 132 s to render is a cost with no answer attached to it.
     """
     try:
-        n = box.evaluate("el => (el.value ?? el.textContent ?? '').length")
+        n = box.evaluate("el => Array.from(el.value ?? el.textContent ?? '').length")
         return int(n)
     except Exception:
         return None
@@ -4145,7 +4157,7 @@ def cmd_fnreply(args):
     ent = (_SERVE or {}).get("pages", {}).get(name)
 
     def fail(why, mismatch=None, page_boxes=None, buttons=None, picture=None,
-             button_total=None, box_markup=None, buttons_folded=False):
+             button_total=None, box_markup=None, buttons_folded=False, internal=False):
         out(f"[fnreply] {why}")
         # Read AFTER the message is logged and after every _drop_kept this
         # branch performed, so it reflects the window the person is looking at
@@ -4180,7 +4192,7 @@ def cmd_fnreply(args):
                              # Matching on an English phrase would pin the
                              # spelling, and spelling-pinned checks have failed
                              # eight times this week.
-                             "whiteWindow": blank,
+                             "whiteWindow": blank, "internalError": internal,
                              "picture": picture})
         if blank:
             out("[fnreply] (the browser window is blank now — last tab closed)")
@@ -4357,6 +4369,7 @@ def cmd_fnreply(args):
         # here belongs to earlier rounds (the await_n wait above runs with the
         # listener already attached). The difference is the only thing that
         # answers "did this Send reach the network".
+        errors_before = _internal_error_count(page)
         wire_at_send = wire["n"]
         # ⚠ A SECOND snapshot, of the bodies list rather than the counter.
         # `wire["n"]` counts every finished request; `wire["bodies"]` only
@@ -4633,7 +4646,7 @@ def cmd_fnreply(args):
                 after = _button_state(btn, seen=seen, name=btn_text)
                 cut = ("" if len(seen) >= n_btn else
                        f" ({len(seen)} of them named and visible)")
-                out(f"[fnreply] the click did not submit; the control is now "
+                out(f"[fnreply] no next turn observed; the control is now "
                     f"{after}. {n_btn} clickable element(s) on the page{cut}:")
                 for row in seen:
                     out(f"[fnreply]   {row['text']!r} aria={row['aria']!r} "
@@ -4642,6 +4655,10 @@ def cmd_fnreply(args):
                 # for free; `fail` carries the buttons and the picture into the
                 # result file, which is where a person sees them. Take both.
                 _dump_wire(wire["bodies"], "noturn")
+                errors_after = _internal_error_count(page)
+                internal = (errors_before is not None and errors_after is not None
+                            and errors_after > errors_before and wire["n"] > wire_at_send
+                            and not _SCREEN_WALL_HARD and not _stop_asked())
                 _drop_kept(name)
                 # ⚠ The button list travels only when it can answer something.
                 # It was added 12/18 for a death where the control that got
@@ -4654,15 +4671,15 @@ def cmd_fnreply(args):
                 # no idea what it says", twice. The log keeps every row; the
                 # notice keeps the rows that could still be the answer.
                 known = bool(btn_text and btn_text != "?") or bool(btn_aria)
-                return fail("the page never started a turn after the function "
-                            f"response was sent (clicked {btn_text!r} via {how};"
-                            f" it is now {after})"
+                return fail(("AI Studio: An internal error has occurred." if internal else
+                             "the page never started a turn after the function "
+                             f"response was sent (clicked {btn_text!r} via {how}; it is now {after})")
                             + _wall_suffix() + _fill_suffix(short_fills)
                             + _wire_suffix(wire, wire_at_send),
                             page_boxes=boxes_now,
                             buttons=[] if known else seen,
                             button_total=n_btn, buttons_folded=known,
-                            picture=shot)
+                            internal=internal, picture=shot)
         if fresh is None:
             raise RuntimeError(f"timeout after {args.timeout}s")
 

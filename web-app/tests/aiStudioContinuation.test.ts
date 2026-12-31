@@ -78,3 +78,26 @@ test('Stop, unknown vessel, non-quota error or no completed actions: never resum
   ctl.abort();
   assert.equal(await c.resume(screen, neon, true, ctl.signal, never), null);
 });
+
+test('new Studio internal error after Send: resume once on the same model, retaining the quota path', async () => {
+  const c = fixture();
+  const signal = new AbortController().signal;
+  const internal = { fresh: [], internalError: true, error: 'internal' };
+  const never = async () => assert.fail();
+  assert.equal(await c.resume({ fresh: [], error: 'internal' }, neon, true, signal, never), null);
+  assert.equal(await c.resume({ ...internal, fresh: [{}] }, neon, true, signal, never), null);
+  assert.equal(await c.resume(internal, neon, true, AbortSignal.abort(), never), null);
+  const seen: string[] = [];
+  await c.resume(internal, neon, true, signal, async (from, to, messages) => {
+    seen.push(to);
+    if (from === to) {
+      assert.match(messages.at(-1)!.content, /エラー/);
+      assert.doesNotMatch(messages.at(-1)!.content, /利用枠/);
+      assert.ok(messages.some(m => m.content.includes('saved')));
+      assert.equal(c.priorResult(write), 'saved');
+    }
+    return screen;
+  });
+  assert.deepEqual(seen, [neon, 'gemini-helium', 'gemini-4-hydrogen']);
+  assert.equal(await c.resume(internal, neon, true, signal, never), null);
+});
