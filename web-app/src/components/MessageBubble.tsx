@@ -1385,6 +1385,19 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
     }
   };
 
+  const mediaDownload = (att: any) => {
+    if (att.isText) return null;
+    const src = attachmentSrc(att);
+    if (!src || !(src.startsWith('/api/attachments/') || src.startsWith('data:'))) return null;
+    return (
+      <a href={src} download={att.name || true}
+        className="p-1 rounded-md hover:bg-muted text-muted-foreground hover:text-indigo-500"
+        aria-label={t('bubble.att.download')} title={t('bubble.att.download')}>
+        <Download size={14} />
+      </a>
+    );
+  };
+
   const getAttachmentPreview = (att: any) => {
     // An attachment's bytes live in ONE of two places, and both are supported
     // permanently — not as a migration window:
@@ -1734,6 +1747,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
                     <FileText size={14} />
                   </button>
                 )}
+                {mediaDownload(att)}
                 {att.isText && attachmentHasFullText(att) && (
                   <button
                     onClick={() => downloadTextAttachment(att)}

@@ -46,6 +46,15 @@ export async function GET(
     'ETag': `"${ref}"`,
   };
 
+  // Native media controls also download from the preview URL (including
+  // range responses). The suggested name is never used for filesystem I/O.
+  const name = new URL(req.url).searchParams.get('name');
+  if (name && name.length <= 255 && !/[\/\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(name)
+      && /\.(?:jpe?g|png|gif|bmp|webp|svg|mp4|m4v|webm|mov|mkv|mp3|wav|ogg|oga|opus|m4a|weba|flac|aac|pdf)$/i.test(name)) {
+    const encoded = encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16));
+    baseHeaders['Content-Disposition'] = `inline; filename*=UTF-8''${encoded}`;
+  }
+
   const rangeHeader = req.headers.get('range');
   if (rangeHeader) {
     const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());

@@ -19,7 +19,14 @@
  */
 export function attachmentSrc(att: any): string | null {
   if (!att) return null;
-  if (typeof att.ref === 'string' && att.ref) return `/api/attachments/${att.ref}`;
+  if (typeof att.ref === 'string' && att.ref) {
+    // Identical bytes can be attached under different names. Keep the name
+    // on this preview URL, never on the shared payload.
+    const url = `/api/attachments/${att.ref}`;
+    return typeof att.name === 'string' && att.name && !att.isText
+      ? url + '?' + new URLSearchParams({ name: att.name })
+      : url;
+  }
   if (typeof att.dataUrl === 'string' && att.dataUrl) return att.dataUrl;
   return null;
 }
