@@ -101,9 +101,13 @@ test('the runner notes the start after the claim and the end before the follow-u
   const start = tick.indexOf("recordAutoTurn(t.being, t.convoId, 'start')");
   const end = tick.indexOf("recordAutoTurn(t.being, t.convoId, 'end')");
   const followUp = tick.indexOf('follow-up Memorhiza pass failed');
-  assert.ok(claim < start && start < end && end < followUp);
-  assert.match(tick, /if \(passIsUnattended\(opts\)\) await recordAutoTurn\(t\.being, t\.convoId, 'start'\)/);
-  assert.match(tick, /if \(passIsUnattended\(opts\)\) await recordAutoTurn\(t\.being, t\.convoId, 'end'\)/);
+  const dispatch = tick.indexOf('chatPost: async (req) =>', claim);
+  const post = tick.indexOf('return chatPost(req)', dispatch);
+  const release = tick.indexOf('await release(', post);
+  assert.ok(claim > 0 && claim < dispatch && dispatch < start && start < post && post < end && end < release && release < followUp);
+  assert.ok(tick.slice(dispatch, start).includes('if (!autoStarted && passIsUnattended(opts))'));
+  assert.ok(tick.includes("if (autoStarted) await recordAutoTurn(t.being, t.convoId, 'end')"));
+  assert.ok(tick.slice(release, followUp).includes('if (result.ok || skippedCommand)'));
 });
 
 test('a stock the TAB starts by itself reaches the runner as an automatic pass; the button does not', () => {

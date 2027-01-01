@@ -204,6 +204,30 @@ test('target is no longer last: refuse rather than delete what landed after it',
   assert.equal(r.saves.length, 0);
 });
 
+for (const kind of ['rerun', 'continue'] as const) {
+  test(kind + ': stale command before a stocked message and scheduled wake never dispatches', async () => {
+    const log = twoTurn();
+    log.messages.push({ id: 'u2', role: 'user', content: 'later' } as never,
+      { id: 'a2', role: 'assistant', content: 'newer' } as never);
+    const r = rig(log);
+    const batch = [
+      item(kind, { targetMsgId: 'a1' }, 'old'),
+      item('user_message', { text: 'waiting', attachments: [] }, 'msg'),
+      { id: 'wake', at: 2000, kind: 'system', from: 'MEMORHIZA',
+        payload: { text: 'scheduled', fullText: 'wake now', purpose: 'wake' } } as unknown as QueueItem,
+    ];
+    const run = (items: QueueItem[]) => runTurnForQueue('Default', 'c1', items, { ...r.deps, startedUnattended: true });
+    const first = await run(batch);
+    assert.ok(!first.ok && first.stage === 'target');
+    assert.deepEqual(first.consumedIds, ['old']);
+    assert.equal(r.bodies.length, 0);
+    const next = await run(batch.filter(i => !first.consumedIds.includes(i.id)));
+    assert.equal(next.ok, true);
+    assert.deepEqual(next.consumedIds, ['msg', 'wake']);
+    assert.equal(r.bodies.length, 1);
+  });
+}
+
 test('continue pointed at a user message: refuse', async () => {
   const r = rig({ id: 'c1', updatedAt: 5, messages: [{ id: 'u1', role: 'user', content: 'hi' }] });
   const res = await runTurnForQueue('Default', 'c1', [item('continue', { targetMsgId: 'u1' })], r.deps);

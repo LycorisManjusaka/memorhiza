@@ -497,9 +497,9 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
         continue;
       }
 
-      // An automatic turn starts here: note the time (the interval is counted
-      // from this, and again from its end below).
-      if (passIsUnattended(opts)) await recordAutoTurn(t.being, t.convoId, 'start');
+      // A claim can just discard an obsolete command ahead of a wake.
+      // Charge the interval only once we actually dispatch to chat.
+      let autoStarted = false;
 
       // A relay for a turn that is ABOUT to produce frames. Not opened before
       // the claim: a pass that skips must not clear the relay of a turn that
@@ -546,7 +546,13 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
           stopSignal: stopCtl.signal,
           loadLog,
           saveLog,
-          chatPost,
+          chatPost: async (req) => {
+            if (!autoStarted && passIsUnattended(opts)) {
+              autoStarted = true;
+              await recordAutoTurn(t.being, t.convoId, 'start');
+            }
+            return chatPost(req);
+          },
           globalSettings,
           // Who started this pass. The SAME question the hold, the interval
           // and the auto-turn ledger all ask of these two flags (lines 419,
@@ -705,8 +711,12 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
       // (deps.selfWake above), so its result is saved on the reply and read
       // with the next turn. Nothing to do here.
 
+      // Publish the end before another pass can claim the remaining stock.
+      if (autoStarted) await recordAutoTurn(t.being, t.convoId, 'end');
+      let removed = 0;
       if (result.consumedIds.length > 0) {
-        await release(t.being, t.convoId, c.claim.token, result.consumedIds);
+        const released = await release(t.being, t.convoId, c.claim.token, result.consumedIds);
+        if (released.ok) removed = released.removed;
       } else {
         // F20: say WHY it is coming back, on the item, before the lease goes.
         //
@@ -724,9 +734,6 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
         await abandon(t.being, t.convoId, c.claim.token);
       }
       outcomes.push({ being: t.being, convoId: t.convoId, ran: result.ok, result });
-      // …and ends here, however it ended. BEFORE the follow-up passes below,
-      // so a wake or a stocked message left waiting is spaced from this turn.
-      if (passIsUnattended(opts)) await recordAutoTurn(t.being, t.convoId, 'end');
       // A message left "without waking them" WHILE this turn ran could not be
       // written into the log then (the turn had it). The lease is back now, so
       // it goes in — no model call. Before the follow-ups below, which then see
@@ -741,7 +748,11 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
       // starts the next pass itself. NOT `auto`: a NEXUS item ignores the
       // stock-trigger checkbox, exactly as the clock's own kick does. Messages
       // stocked in front of it ride along into the same turn (splitLeadingTurn).
-      if (result.ok) {
+      // Only advance past a rejected command if it actually left the queue.
+      // Never immediately retry a failed chat, a stop, or a lost lease.
+      const skippedCommand = !result.ok && removed > 0
+        && (result.stage === 'target' || result.stage === 'audio-skip');
+      if (result.ok || skippedCommand) {
         try {
           const left = await pending(t.being, t.convoId);
           const sys = left.filter((it) => it.kind === 'system' && accept(it));
@@ -753,7 +764,7 @@ async function runPass(opts: PassOpts): Promise<{ attempted: number; ran: number
               void runPass({ ...opts, auto: false, wake, oneBeing: t.being, oneConvo: t.convoId, assistantMsgId: '', proposedTurnId: '', relayConvoId: null })
                 .catch((e) => console.warn('[runner] follow-up Memorhiza pass failed:', e));
             }, 0);
-          } else if (left.some((it) => accept(it))) {
+          } else if (result.ok && left.some((it) => accept(it))) {
             // Something arrived in the stock WHILE this turn ran (another being's
             // `[->name]`, with no tab open to notice). `auto: true`, so it runs
             // only when this conversation's "stocked messages" reason is on.
