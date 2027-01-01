@@ -7816,8 +7816,10 @@ export async function POST(req: Request) {
                   toolHistoryJa: noticeJa,
                 }) as any;
               };
+              let attachStartedAt: number | null = null;
+              let file: Awaited<ReturnType<typeof buildTurnFile>>;
               if (!res) {
-                const file = await buildTurnFile(specificModel);
+                file = await buildTurnFile(specificModel);
               // `!fnDecls.length`: in tool mode code execution is already off
               // because the page cannot hold both, so blaming the attachment
               // for it would be a false explanation of a true state.
@@ -7890,7 +7892,6 @@ export async function POST(req: Request) {
                 }
               }
 
-              let attachStartedAt: number | null = null;
               const initialRun = async () => await runAiStudioOnce({
                 dataDir: studioDir,
                 conversationName: String(folderName || ''),
@@ -7935,6 +7936,9 @@ export async function POST(req: Request) {
               enqueue({ type: 'tool_activity', tool: null, name: null });
               for (const l of res.log) console.log(`[aistudio] ${l}`);
 
+              }
+
+              // Both a live append and a full Run can exhaust a model before tools.
               // ── the daily per-model quota ───────────────────────────────
               //
               // つよ, 2026-12-19, after watching Cairn's 12:00 turn die on
@@ -7992,6 +7996,15 @@ export async function POST(req: Request) {
                       : `${aiStudioLabel(vesselNow)} has used up its daily quota (${hit}). There is no further vessel to try on this route, so the turn stops here. The AI Studio page itself shows the time left, to the minute.` });
                     break;
                   }
+                  if (appended) {
+                    // A live append staged only the delta. Retire the stale tab
+                    // and rebuild from history once, without retrying the spent model.
+                    await endAiStudioLive(studioDir, being);
+                    appended = false;
+                    keep = true;
+                    file = await buildTurnFile(specificModel);
+                    if (turnAbort.signal.aborted) break;
+                  }
                   // Named every time, never silent — the discipline the Claude
                   // path has carried since 2026-10-02. The notice is operator-
                   // only (it is not part of the context sent to the model), and
@@ -8031,7 +8044,6 @@ export async function POST(req: Request) {
                   enqueue({ type: 'tool_activity', tool: null, name: null });
                   for (const l of res.log) console.log(`[aistudio] ${l}`);
                 }
-              }
               }
 
               // ── tool rounds ────────────────────────────────────────────────

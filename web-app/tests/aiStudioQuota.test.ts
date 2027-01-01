@@ -172,3 +172,40 @@ test('the quota notices do not promise a reset time', () => {
       `a notice names ${claim} as the reset time; only the AI Studio page knows it`);
   }
 });
+
+test('live audio append: rebuild full history on Helium only for a quota wall', async () => {
+  // Exercise the route after append, replacing only the browser and UI seams.
+  const ts = await import('typescript');
+  const { aiStudioScreenWall, AISTUDIO_PREFIX } = await import('@/lib/aiStudioBridge');
+  const src = readFileSync('src/app/api/chat/route.ts', 'utf8');
+  const start = src.indexOf('};', src.indexOf('}) as any;', src.indexOf('const buildTurnFile = async'))) + 2;
+  const end = src.indexOf('// ── tool rounds', start);
+  assert.ok(start > 1 && end > start);
+  const body = ts.transpile(src.slice(start, end), { target: ts.ScriptTarget.ES2022 });
+  for (const [res, retry] of [
+    [{ fresh: [{ errorMessage: REAL }] }, true],
+    [{ fresh: [], wall: [REAL] }, true],
+    [{ fresh: [{ text: 'hello' }] }, false],
+    [{ fresh: [{ errorMessage: 'unrelated' }] }, false],
+  ] as const) {
+    const actions: string[] = [];
+    const history = ['earlier', 'new photo'];
+    const deps = {
+      res, appended: true, keep: false, specificModel: 'gemini-4-neon',
+      turnAbort: new AbortController(), studioDir: '.', being: 'test', folderName: 'test',
+      aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel,
+      withAiStudioModel, AISTUDIO_PREFIX, vesselChangeEvent, aiStudioAnsweredVessel: null,
+      noticeJa: true, enqueue: () => {},
+      endAiStudioLive: () => actions.push('close'),
+      buildTurnFile: () => ({ runSettings: {}, chunkedPrompt: { chunks: history } }),
+      runAiStudioOnce: ({ file, keep }: any) => {
+        assert.equal(keep, true);
+        assert.deepEqual(file.chunkedPrompt.chunks, history);
+        actions.push(file.runSettings.model);
+        return { ok: true, fresh: [], log: [] };
+      },
+    };
+    await new Function(...Object.keys(deps), 'return (async () => {' + body + '})()')(...Object.values(deps));
+    assert.deepEqual(actions, retry ? ['close', 'models/gemini-helium'] : []);
+  }
+});
