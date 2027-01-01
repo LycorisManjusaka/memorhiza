@@ -42,3 +42,45 @@ test('two simultaneous turns get separate engines, never steal, release wakes wa
   assert.equal((await studioSlots(root)).length,1);
   await assert.rejects(take(other,'login',{maxWaitMs:0}),/No AI Studio/);
 });
+
+test('idle audio keeps its browser across turns until OFF or engine replacement', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const second = await addStudioSlot(root);
+  for (const d of [root,second]) await mkdir(aiStudioProfileDir(d), { recursive:true });
+  await writeFile(path.join(aiStudioProfileDir(second),'.login-seen'),'1');
+  const first = await take(root,'other',now);
+  const audio = await take(root,'カナ',now);
+  assert.equal(audio.dataDir,second);
+  const logs = path.join(root,'beings','カナ','logs');
+  const base = path.join(second,'aistudio');
+  for (const d of [logs,path.join(base,'serve'),path.join(base,'live')]) await mkdir(d,{recursive:true});
+  const save = (vrchatMode:boolean) => writeFile(path.join(logs,'a.json'), JSON.stringify({
+    systemPrompt:'x'.repeat(100000),vrchatMode,specificModel:'aistudio/test',messages:[{vrchatMode:false}]
+  },null,2));
+  const engine = (startedAt:number) => writeFile(path.join(base,'serve','server.json'), JSON.stringify({pid:process.pid,startedAt}));
+  await save(true);
+  await engine(1);
+  await writeFile(path.join(base,'live','カナ.json'), JSON.stringify({convoId:'a',settingsKey:'k',lastSentId:'m',at:2}));
+  await audio();
+  assert.equal((await studioSlots(root))[1].reservedBy,'カナ');
+  await assert.rejects(take(root,'third',now), /in use/);
+  await assert.rejects(take(second,'clear',{maxWaitMs:0}), /in use/);
+  await first();
+  const next = await take(root,'カナ',now);
+  assert.equal(next.dataDir,second);
+  await assert.rejects(take(root,'カナ',now), /in use/);
+  const another = await take(root,'third',now);
+  assert.equal(another.dataDir,root);
+  await next();
+  const waiting = await take(root,'waiting',{pool:true,maxWaitMs:3000,onWait:()=>{void save(false);}});
+  assert.equal(waiting.dataDir,second);
+  await waiting();
+  await save(true);
+  assert.equal((await studioSlots(root))[1].heldBy,null);
+  await writeFile(path.join(base,'live','カナ.json'), JSON.stringify({convoId:'a',settingsKey:'k',lastSentId:'m',at:2}));
+  assert.equal((await studioSlots(root))[1].heldBy,'カナ');
+  await engine(3);
+  assert.equal((await studioSlots(root))[1].heldBy,null);
+  await another();
+});

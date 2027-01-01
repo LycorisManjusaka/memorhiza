@@ -2,7 +2,8 @@ import path from 'node:path';
 import { mkdir, readFile, readdir, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { aiStudioLiveFileName } from './aiStudioLive';
+import { createReadStream } from 'node:fs';
+import { aiStudioLiveFileName, parseAiStudioLiveSession } from './aiStudioLive';
 
 export type LockFile = { pid: number; being: string; startedAt: number; token?: string };
 const extra = /^\d{13}-[0-9a-f-]{36}$/;
@@ -24,9 +25,75 @@ async function owner(dir: string): Promise<LockFile | null> {
   try { return JSON.parse(await readFile(lock(dir), 'utf8')); }
   catch (e: any) { if (e.code === 'ENOENT') return null; throw e; }
 }
-export async function aiStudioBrowserHolder(dir: string) {
+const audioCache = new Map<string, { stamp: string; on: boolean }>();
+// A live tab belongs to a conversation, not to the Next worker serving it.
+// Read only top-level settings (serializeLogHeaderFirst puts messages last).
+// This also handles OFF while a turn is finishing, without a second send.
+async function audioStillOn(root: string, being: string, id: string) {
+  if ([being,id].some(x => !x || x === '.' || x === '..' || path.win32.basename(x) !== x || x.includes(':'))) return false;
+  const file = path.join(root, 'beings', being, 'logs', id + '.json');
+  try {
+    // Waiters poll twice a second. Don't parse a large system prompt per poll.
+    const info = await stat(file, { bigint: true });
+    const stamp = [info.ino, info.mtimeNs, info.size].join(':');
+    const cached = audioCache.get(file);
+    if (cached?.stamp === stamp) return cached.on;
+    let header = '';
+    for await (const chunk of createReadStream(file, { encoding: 'utf8' })) {
+      header += chunk;
+      const boundary = header.indexOf('\n  "messages":');
+      if (boundary !== -1) {
+        header = header.slice(0, boundary).trimEnd().replace(/,$/, '') + '}';
+        break;
+      }
+    }
+    const log = JSON.parse(header.replace(/^\uFEFF/, ''));
+    const on = log.active !== false && log.vrchatMode === true &&
+      (!log.specificModel || String(log.specificModel).startsWith('aistudio/'));
+    if (audioCache.size >= 64) audioCache.clear();
+    audioCache.set(file, { stamp, on });
+    return on;
+  } catch (e: any) {
+    if (e.code === 'ENOENT') return false;
+    throw e;
+  }
+}
+
+async function reservation(dir: string) {
+  const base = path.join(dir, 'aistudio');
+  const live = path.join(base, 'live');
+  try {
+    const files = (await readdir(live)).filter(f => f.endsWith('.json'));
+    if (!files.length) return null;
+    const server = JSON.parse(await readFile(path.join(base,'serve','server.json'), 'utf8'));
+    if (!Number.isSafeInteger(server.pid) || server.pid <= 0 || !alive(server.pid)) return null;
+    // Older installations could leave several tabs in one browser.
+    let newest: { being: string; at: number } | undefined;
+    for (const file of files) {
+      let session;
+      try { session = parseAiStudioLiveSession(JSON.parse(await readFile(path.join(live,file),'utf8'))); }
+      catch (e: any) {
+        if (e.code === 'ENOENT' || e instanceof SyntaxError) continue;
+        throw e;
+      }
+      if (!session || session.at < server.startedAt || (newest && session.at <= newest.at)) continue;
+      const being = file.slice(0,-5);
+      if (await audioStillOn(poolRoot(dir), being, session.convoId)) newest = { being, at: session.at };
+    }
+    return newest?.being ?? null;
+  } catch (e: any) {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+async function busyOwner(dir: string) {
   const held = await owner(dir);
   return aiStudioLockIsFree(held, Date.now(), alive) ? null : held?.being || '?';
+}
+
+export async function aiStudioBrowserHolder(dir: string) {
+  return (await busyOwner(dir)) ?? reservation(dir);
 }
 
 // Both Next processes share the disk. Publish a populated directory atomically:
@@ -77,7 +144,9 @@ export async function studioSlots(root: string) {
     const profileDir = path.join(dir, 'aistudio_web', 'profile');
     const profile = await exists(profileDir);
     const enabled = profile && (id === 'main' || await exists(path.join(profileDir, '.login-seen')));
-    return { id, dir, profile, enabled, heldBy: await aiStudioBrowserHolder(dir) };
+    const busy = await busyOwner(dir);
+    const reservedBy = busy ? null : await reservation(dir);
+    return { id, dir, profile, enabled, reservedBy, heldBy: busy ?? reservedBy };
   }));
 }
 export async function addStudioSlot(root: string) {
@@ -109,13 +178,25 @@ export async function acquireAiStudioBrowser(dataDir: string, being: string, opt
       const choices = slots.filter(s => opts?.pool ? s.enabled : s.dir === dataDir);
       if (!choices.length) throw new Error('No AI Studio browser available. Check Preferences → API Keys.');
       // All conversations of a being write the same Drive envelope.
-      const same = opts?.pool && slots.find(s => s.heldBy && s.heldBy.toLowerCase() === being.toLowerCase());
-      const free = choices.filter(s => !s.heldBy);
-      if (same || !free.length) return same ? being : choices.map(s => s.heldBy).join(', ');
+      const same = opts?.pool && slots.find(s => !s.reservedBy && s.heldBy && s.heldBy.toLowerCase() === being.toLowerCase());
+      const own = opts?.pool && choices.find(s => s.reservedBy?.toLowerCase() === being.toLowerCase());
+      const free = own ? [own] : choices.filter(s => !s.heldBy);
+      if (same || !free.length) return same ? being : choices.map(s => s.reservedBy ? s.reservedBy + ' (audio)' : s.heldBy).join(', ');
       const live = (dir: string) => path.join(dir, 'aistudio', 'live', aiStudioLiveFileName(being));
       let dir = free[0].dir;
       if (opts?.pool) {
         for (const s of free) if (await exists(live(s.dir))) { dir = s.dir; break; }
+        // Once reassigned, OFF → ON must not revive a previous owner's tab.
+        const liveDir = path.dirname(live(dir));
+        const markers = await readdir(liveDir).catch((e: NodeJS.ErrnoException) => {
+          if (e.code === 'ENOENT') return [];
+          throw e;
+        });
+        for (const f of markers) {
+          if (f.endsWith('.json') && f !== aiStudioLiveFileName(being)) {
+            await rm(path.join(liveDir, f), { force: true });
+          }
+        }
         for (const s of slots) if (s.dir !== dir) await unlink(live(s.dir)).catch(e => { if (e.code !== 'ENOENT') throw e; });
       }
       const token = randomUUID();

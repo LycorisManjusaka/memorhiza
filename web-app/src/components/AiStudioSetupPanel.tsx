@@ -23,7 +23,7 @@ type Status = {
   driveDir?: string; ready: boolean; probeError?: string;
   noDesktop?: boolean; stateDir?: string;
   job: { phase: string; tail: string[]; error?: string };
-  slots: { id: string; profile: boolean; enabled: boolean; heldBy: string | null; stateDir: string }[];
+  slots: { id: string; profile: boolean; enabled: boolean; heldBy: string | null; reservedBy?: string | null; stateDir: string }[];
   clearError?: string;
 };
 
@@ -101,7 +101,7 @@ export default function AiStudioSetupPanel() {
         const btn = 'inline-flex items-center gap-1 rounded border border-border px-2 py-1 hover:border-indigo-400 disabled:opacity-50';
         return <div key={slot.id} className="flex flex-wrap items-center gap-2 mb-2 text-xs">
           <span className="font-medium">#{index + 1}</span>
-          <span className="text-muted-foreground break-all">{slot.heldBy || t(slot.enabled ? 'settings.aistudio.available' : 'settings.aistudio.needsLogin')}</span>
+          <span className="text-muted-foreground break-all">{slot.reservedBy ? slot.reservedBy + ' · ' + t('settings.aistudio.reserved') : slot.heldBy || t(slot.enabled ? 'settings.aistudio.available' : 'settings.aistudio.needsLogin')}</span>
           <button type="button" className={btn} disabled={busy || running || st.noDesktop || !!slot.heldBy} onClick={() => post('login', slot.id)}>
             {slot.heldBy === '(log-in window)' ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}
             {t('settings.aistudio.login')}
