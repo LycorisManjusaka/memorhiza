@@ -83,3 +83,13 @@ export class StudioContinuation {
     return last;
   }
 }
+
+// One budget shared by live append and full Run, before dispatching any tools.
+export function studioConnectionRetry(signal: AbortSignal) {
+  let used = false;
+  return (reply: Reply & { connectionInterrupted?: boolean }) => {
+    if (used || signal.aborted || !reply.connectionInterrupted || reply.fresh.length || studioQuota(reply)) return false;
+    used = true;
+    return true;
+  };
+}

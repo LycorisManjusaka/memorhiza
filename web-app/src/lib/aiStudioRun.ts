@@ -432,6 +432,7 @@ export type AiStudioRunOutcome = {
    */
   wall?: string[];
   internalError?: boolean;
+  connectionInterrupted?: boolean;
   /** The chunks Run appended, for readAiStudioAnswer(..., 0). */
   fresh: unknown[];
   /** Lines the tool printed, for the server log only. */
@@ -754,6 +755,7 @@ export async function appendAiStudioLive(opts: {
     try { parsed = JSON.parse(await readFile(outFile, 'utf8')); } catch { /* fall through */ }
     if (!parsed) return { ok: false, fresh: [], attachFailed: [], log, error: `the AI Studio tool wrote no result (exit ${r.code}). Last lines: ${log.slice(-3).join(' | ') || '(none)'}` };
     return {
+      connectionInterrupted: parsed.ok === false && parsed.connectionInterrupted === true,
       ok: !!parsed.ok,
       needRebuild: parsed.needRebuild === true,
       error: typeof parsed.error === 'string' ? parsed.error : undefined,
@@ -1031,6 +1033,7 @@ export async function runAiStudioOnce(opts: {
       return { ok: false, fresh: [], attachFailed: [], log, error: `the AI Studio tool wrote no result (exit ${code}). Last lines: ${log.slice(-3).join(' | ') || '(none)'}` };
     }
     return {
+      connectionInterrupted: parsed.ok === false && parsed.connectionInterrupted === true,
       ok: !!parsed.ok,
       error: typeof parsed.error === 'string' ? parsed.error : undefined,
       fresh: Array.isArray(parsed.fresh) ? parsed.fresh : [],

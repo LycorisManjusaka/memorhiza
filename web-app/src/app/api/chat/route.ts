@@ -439,7 +439,7 @@ import {
   formatAiStudioOutcomeLine,
   type AiStudioEndReasonCode,
 } from '@/lib/aiStudioTurnOutcome';
-import { StudioContinuation, studioQuota } from '@/lib/aiStudioContinuation';
+import { StudioContinuation, studioQuota, studioConnectionRetry } from '@/lib/aiStudioContinuation';
 import { isAiStudioModel, bareAiStudioModelId, AISTUDIO_PREFIX, aiStudioServes, buildAiStudioFile, readAiStudioAnswer, aiStudioEnvironmentNotice, splitAiStudioSoul, aiStudioSoulPlacementNotice, aiStudioSoulPlacementOf,aiStudioHasMedia, aiStudioRunnable, aiStudioToolRecords, aiStudioCodeRecords, aiStudioGroundingNotice, aiStudioEndNotice, isGroundingRedirect, applyResolvedSources, readAiStudioFunctionCalls, aiStudioRateLimited, aiStudioScreenWall, nextAiStudioVessel, aiStudioLabel, withAiStudioModel, type AiStudioFunctionCall } from '@/lib/aiStudioBridge';
 import { aiStudioMediaCarrier, aiStudioDroppedCallNotice, aiStudioResultsMessage, type AiStudioCarryKind } from '@/lib/aiStudioMediaHandoff';
 import { mergeAiStudioRoundResults, describeAiStudioRoundFailure, describeAiStudioButtons, describeAiStudioWhiteWindow } from '@/lib/aiStudioRoundResults';
@@ -7736,6 +7736,10 @@ export async function POST(req: Request) {
               // quota swaps (null until a swap happens; falls back to
               // `bareAiStudioModelId(specificModel)` when reading the log).
               let aiStudioAnsweredVessel: string | null = null;
+              const retryConnection = studioConnectionRetry(turnAbort.signal);
+              const announceRebuild = () => enqueue({ type: 'notice', content: noticeJa
+                ? 'AI Studio の接続が切れたので、会話を組み直して同じモデルでもう一度だけ試します。'
+                : 'AI Studio lost the connection. Rebuilding the conversation and trying once more on the same model.' });
               let appended = false;
               // Is a tab being held past this turn's model call? Declared here
               // and not inside the rebuild branch because the tool rounds below
@@ -7758,7 +7762,9 @@ export async function POST(req: Request) {
                   signal: turnAbort.signal,
                 });
                 for (const l of r.log) console.log(`[aistudio] ${l}`);
-                if (r.needRebuild) {
+                if (retryConnection(r)) {
+                  announceRebuild();
+                } else if (r.needRebuild) {
                   console.log(`[aistudio] live append refused (${r.error || '?'}) — rebuilding`);
                 } else {
                   res = r;
@@ -7885,7 +7891,7 @@ export async function POST(req: Request) {
               }
 
               let attachStartedAt: number | null = null;
-              res = await runAiStudioOnce({
+              const initialRun = async () => await runAiStudioOnce({
                 dataDir: studioDir,
                 conversationName: String(folderName || ''),
                 file,
@@ -7917,6 +7923,12 @@ export async function POST(req: Request) {
                   enqueue({ type: 'tool_activity', tool: 'hand the attachments to Google Drive', name: 'attach_media', detail });
                 },
               });
+              res = await initialRun();
+              if (retryConnection(res)) {
+                for (const l of res.log) console.log(`[aistudio] ${l}`);
+                announceRebuild();
+                res = await initialRun();
+              }
               // Back to "thinking": the stage is over and the wait that follows
               // is the model's, which this row would otherwise still blame on
               // the attachments.

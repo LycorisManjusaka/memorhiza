@@ -2270,6 +2270,7 @@ def cmd_run(args):
         # Ctrl+Enter is the documented shortcut (the button's own label says
         # "Run Ctrl keyboard_return"), and it survives Google renaming the
         # button's class. Fall back to clicking if the shortcut does nothing.
+        connection_before = _connection_error_count(page)
         if args.click_run:
             rb = run_button(page)
             if rb is None:
@@ -2299,6 +2300,9 @@ def cmd_run(args):
                 size = os.path.getsize(p)
             except OSError:
                 continue
+            if (not _page_running(page) and
+                    _connection_failed(page, connection_before, args, att_failed)):
+                return
             if size != last_size:
                 last_size = size
                 quiet_since = None
@@ -3193,6 +3197,7 @@ def cmd_append(args):
         t0 = time.time()
         start_limit = max(45 + total_mb * 3, act_limit(args) / 1000.0)
         started = False
+        connection_before = _connection_error_count(page)
         presses = 0
         while not started and time.time() - t0 < start_limit:
             box.focus(timeout=act_limit(args))
@@ -3215,6 +3220,8 @@ def cmd_append(args):
                 if not held and chips == 0:
                     started = True
                 elif time.time() - t1 >= 3:
+                    if _connection_failed(page, connection_before, args, att_failed):
+                        return
                     refused = True    # the page answered: the press was swallowed
         if not started:
             raise RuntimeError(f"the page did not start the turn after {presses} presses "
@@ -3242,6 +3249,8 @@ def cmd_append(args):
                     break
                 out("[wire] the response has a shape this tool does not read — "
                     "waiting for the Drive file")
+            if not running and _connection_failed(page, connection_before, args, att_failed):
+                return
             try:
                 o2 = load(p)
             except Exception:
@@ -3716,6 +3725,30 @@ def _button_state(btn, seen=None, name=None):
         return "enabled" if btn.is_enabled() else "disabled"
     except Exception:
         return "unreadable"
+
+
+def _connection_error_count(page):
+    """Only Studio cards, never a quotation in the transcript."""
+    try:
+        return page.evaluate(r"""() => Array.from(document.querySelectorAll('.model-error'))
+            .filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
+                && el.innerText.replace(/\s+/g, ' ').trim().endsWith(
+                    'Connection interrupted. Keep this app open while waiting for a response, then try again.')).length""")
+    except Exception:
+        return None
+
+
+def _connection_failed(page, before, args, att_failed):
+    if before is None:
+        return False
+    after = _connection_error_count(page)
+    if after is None or after <= before or _stop_asked():
+        return False
+    out("[run] new Connection interrupted card")
+    _result_write(args, {"ok": False, "connectionInterrupted": True,
+                         "error": "AI Studio: Connection interrupted.",
+                         "fresh": [], "attachFailed": att_failed})
+    return True
 
 
 def _internal_error_count(page):

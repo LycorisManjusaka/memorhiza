@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { StudioContinuation } from '@/lib/aiStudioContinuation';
+import { StudioContinuation, studioConnectionRetry } from '@/lib/aiStudioContinuation';
 import { buildAiStudioFile, readAiStudioAnswer, readAiStudioFunctionCalls } from '@/lib/aiStudioBridge';
 
 const neon = 'gemini-4-neon';
@@ -100,4 +100,17 @@ test('new Studio internal error after Send: resume once on the same model, retai
   });
   assert.deepEqual(seen, [neon, 'gemini-helium', 'gemini-4-hydrogen']);
   assert.equal(await c.resume(internal, neon, true, signal, never), null);
+});
+
+test('connection retry: append and full Run share one chance, never on Stop, quota or results', () => {
+  const ctl = new AbortController();
+  const take = studioConnectionRetry(ctl.signal);
+  const lost = { fresh: [], connectionInterrupted: true };
+  assert.equal(take({ fresh: [], error: 'Connection interrupted.' }), false);
+  assert.equal(take({ ...lost, ...screen }), false);
+  assert.equal(take({ ...lost, fresh: [{ text: 'answer' }] }), false);
+  assert.equal(take(lost), true);
+  assert.equal(take(lost), false);
+  ctl.abort();
+  assert.equal(studioConnectionRetry(ctl.signal)(lost), false);
 });
