@@ -7580,7 +7580,7 @@ export async function POST(req: Request) {
       // bypassed them would be the one place a gatekeeper could speak freely.
       if (useAiStudio) {
         if (!aiStudioServes(specificModel)) {
-          return NextResponse.json({ error: `Google AI Studio does not serve "${specificModel}" for free. Carbon and Genie 4 need a Google AI Ultra plan or an API key.` }, { status: 400 });
+          return NextResponse.json({ error: `Unsupported Google AI Studio model: ${specificModel}` }, { status: 400 });
         }
         const readableStream = new ReadableStream({
           async start(controller) {

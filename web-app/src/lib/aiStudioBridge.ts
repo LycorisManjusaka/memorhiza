@@ -124,16 +124,12 @@ export interface AiStudioModel {
   /** The bare id, and what goes in `runSettings.model` as `models/<id>`. */
   id: string;
   label: string;
-  /** From the picker's own list, 2026-12-03. */
   maxOutput: number;
+  /** Requires an entitlement we cannot infer from a saved browser profile. */
+  manualOnly?: boolean;
 }
 
-/**
- * The chat models AI Studio offered on 2026-12-03. Carbon and Genie 4 carry a
- * `Paid` badge and answer "only available with a Google AI Ultra plan, or pay
- * per request with an API key" — selecting them shows an Upgrade button, so
- * they are NOT listed here. The badge means "not included", not "will charge".
- */
+/** The first entry remains the default for every account. */
 export const AISTUDIO_CATALOG: readonly AiStudioModel[] = [
   // gemini-4-argon was here until 2026-12-15. Google's deprecations page said
   // "Effective December 15, 2026, it will no longer be available to select in
@@ -167,6 +163,8 @@ export const AISTUDIO_CATALOG: readonly AiStudioModel[] = [
   // not a measurement: nothing here establishes that the newer vessel is the
   // better next stop when a daily limit is hit.
   { id: 'gemini-helium', label: 'Gemini Helium', maxOutput: 65536 },
+  // Use the Carbon API catalogue ceiling, not a measured Studio limit.
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Google AI Ultra)', maxOutput: 32768, manualOnly: true },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', maxOutput: 65536 },
   // 2026-12-12 — the six below, each measured with one real Run on the chat
   // page (clone `_template`, --set model, "Reply with the single word: pong"):
@@ -261,14 +259,8 @@ export function aiStudioScreenWall(
  * The next vessel to TRY after `bareId` ran out of daily quota, or null when
  * the list is spent.
  *
- * ⚠ THE ORDER OF AISTUDIO_CATALOG IS THE ORDER THIS WALKS. Until today that
- * order was an unwritten assumption — the array was built for the picker and
- * happened to run strongest-first, and nothing said so. An unwritten premise
- * is exactly what killed 先輩's round this morning (`fresh = cs[n_before:]`
- * assumed the array only ever grows), so it is written here instead: the array
- * is declared to be in descending order of preference, a test pins the first
- * two entries, and re-sorting it for the picker's looks changes who answers
- * after a quota wall.
+ * Walk the picker order excluding manual-only models. A manually selected
+ * model can fall back to the default, never the other way round.
  *
  * Note "TRY", not "downgrade". AI Studio's daily ceiling is PER MODEL (official
  * forum notice, and the reason the six older ids were added on 2026-12-12), so
@@ -283,7 +275,8 @@ export function nextAiStudioVessel(bareId: string | null | undefined): string | 
   // retired, say) gets no guess: walking from 0 would hand it the strongest
   // vessel in the list, which is a promotion dressed as a recovery.
   if (i < 0) return null;
-  return i + 1 < AISTUDIO_CATALOG.length ? AISTUDIO_CATALOG[i + 1].id : null;
+  const start = AISTUDIO_CATALOG[i].manualOnly ? 0 : i + 1;
+  return AISTUDIO_CATALOG.slice(start).find((m) => !m.manualOnly)?.id ?? null;
 }
 
 /**

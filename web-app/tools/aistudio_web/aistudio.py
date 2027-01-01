@@ -4996,7 +4996,7 @@ def build_parser():
                                    "JSON (what Memorhiza's chat route passes)")
     ap.add_argument("--out", help="--run: write the result as JSON here "
                                   "(ok / error / fresh chunks), for a non-human caller")
-    ap.add_argument("--model", help="e.g. gemini-4-argon  (NOT gemini-4-carbon: needs Ultra or an API key)")
+    ap.add_argument("--model", help="e.g. gemini-4-neon or gemini-4-carbon (Google AI Ultra)")
     ap.add_argument("--thinking", choices=sorted(THINKING), help="thinking level")
     ap.add_argument("--max-tokens", type=int, help="maxOutputTokens")
     ap.add_argument("--tools", help="comma list of: code,search,url  (empty string = all off)")

@@ -57,13 +57,12 @@ test('the routing tag is stripped, and only where it is present', () => {
   assert.equal(bareAiStudioModelId('gemini-4-argon'), 'gemini-4-argon', 'an untagged id passes through unchanged');
 });
 
-test('the catalog leaves out the models AI Studio refuses to run for free', () => {
-  // Measured 2026-12-03: picking Carbon showed an Upgrade button and "only
-  // available with a Google AI Ultra plan, or pay per request with an API key".
-  // Listing it would offer a seat that cannot be taken.
-  for (const banned of ['gemini-4-carbon', 'genie-4']) {
-    assert.equal(aiStudioServes(banned), false, `${banned} must not be offered`);
-  }
+test('Studio accepts Carbon on the browser route without enabling Genie', () => {
+  assert.equal(aiStudioServes('gemini-4-carbon'), true);
+  assert.equal(aiStudioServes('genie-4'), false);
+  const file = build([{ role: 'user', content: 'pong' }], { model: 'gemini-4-carbon' });
+  assert.equal(file.runSettings.model, 'models/gemini-4-carbon');
+  assert.equal(file.runSettings.maxOutputTokens, 32768);
   // Was Argon until 2026-12-15, the day Google withdrew it from this page.
   assert.equal(aiStudioServes('gemini-4-argon'), false, 'retired 2026-12-15');
   assert.equal(aiStudioServes('gemini-4-neon'), true);

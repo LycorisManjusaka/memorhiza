@@ -256,11 +256,8 @@ test('the per-model allowance wording is gone from both languages', () => {
 });
 
 test('the catalog the picker offers is the one the route can actually serve', () => {
-  // Carbon and Genie 4 carry a Paid badge and answer "only available with a
-  // Google AI Ultra plan, or pay per request with an API key" — a seat for
-  // them would be a seat that cannot be taken.
   const ids = AISTUDIO_CATALOG.map((m) => m.id);
-  assert.ok(!ids.some((i) => i.includes('carbon')));
+  assert.match(AISTUDIO_CATALOG.find((m) => m.id === 'gemini-4-carbon')?.label ?? '', /Google AI Ultra/);
   assert.ok(!ids.some((i) => i.includes('genie')));
   assert.equal(AISTUDIO_PREFIX, 'aistudio/');
   // Argon was asserted present here until 2026-12-15, the date Google's own
@@ -288,8 +285,6 @@ test('a folder saved on Argon says RETIRED instead of showing a bare id', () => 
   // The Go spelling stays undeclared: what OpenCode does with its only Gemini
   // is STILL not measured from here, and that half of the sentence holds.
   assert.equal(retiredModelLabel('opencode/gemini-4-argon'), null);
-  // The successor is NOT offered in its place: Carbon still needs Ultra.
-  assert.ok(!AISTUDIO_CATALOG.some((m) => m.id === 'gemini-4-carbon'));
 });
 
 test('the catalog offers gemini-helium and NOT the sibling id the page rewrites', () => {
@@ -307,7 +302,7 @@ test('the catalog offers gemini-helium and NOT the sibling id the page rewrites'
   assert.ok(!ids.includes('gemini-4-helium'), 'the page rewrites this id to hydrogen');
 });
 
-test('the catalog offers the measured Flash ids, never Carbon, and the engine copies from any conversation', () => {
+test('the catalog offers the measured Flash ids and the engine copies from any conversation', () => {
   // 2026-12-12: six ids answered a real one-word Run; gemini-4-carbon did not
   // (it needs Ultra or a key). The daily limit is per model, so more ids here
   // means somewhere to move a being when one id is spent.
@@ -315,7 +310,6 @@ test('the catalog offers the measured Flash ids, never Carbon, and the engine co
   for (const id of ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']) {
     assert.ok(ids.includes(id), id);
   }
-  assert.ok(!ids.includes('gemini-4-carbon'));
   assert.equal(new Set(ids).size, ids.length);
   // The engine: `_template` wins, otherwise the first conversation, otherwise none.
   const py = read('tools/aistudio_web/aistudio.py');

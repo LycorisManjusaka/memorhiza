@@ -66,6 +66,13 @@ test('the catalogue order IS the order the retry walks', () => {
   assert.equal(nextAiStudioVessel('GEMINI-4-NEON'), 'gemini-helium');
 });
 
+test('Carbon can fall back to Neon, but no automatic switch requires Ultra', () => {
+  assert.equal(nextAiStudioVessel('gemini-4-carbon'), 'gemini-4-neon');
+  for (const { id } of AISTUDIO_CATALOG) {
+    assert.notEqual(nextAiStudioVessel(id), 'gemini-4-carbon');
+  }
+});
+
 test('the walk ends instead of wrapping, and an unknown id gets no guess', () => {
   const last = AISTUDIO_CATALOG[AISTUDIO_CATALOG.length - 1].id;
   assert.equal(nextAiStudioVessel(last), null);
