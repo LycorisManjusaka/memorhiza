@@ -1,3 +1,5 @@
+import { addStudioSlot, studioSlots } from '@/lib/aiStudioPool';
+import { ensureAiStudioLauncherBats } from '@/lib/aiStudioRun';
 // The AI Studio route's set-up panel (Preferences -> API Keys, last section).
 //
 // GET  -> what this install has, so the panel can say which condition is
@@ -34,8 +36,9 @@ async function status() {
   const [engine, venv, profile] = await Promise.all([
     exists(aiStudioEngineScript()), exists(aiStudioPython(DATA_DIR)), exists(aiStudioProfileDir(DATA_DIR)),
   ]);
+  const slots = (await studioSlots(DATA_DIR)).map(({ dir, ...slot }) => ({ ...slot, stateDir: aiStudioStateDir(dir) }));
   return {
-    engine, venv, profile,
+    engine, venv, profile: profile || slots.some(s => s.enabled), slots,
     drive: !!r?.drive,
     template: !!r?.template,
     driveDir: r?.drive ? r.driveDir : undefined,
@@ -56,14 +59,23 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  let action = '';
-  try { action = String((await req.json())?.action || ''); } catch { /* falls through to 400 */ }
-  if (action === 'login') {
-    startAiStudioLogin(DATA_DIR);
+  const body = await req.json().catch(() => null);
+  const action = body?.action;
+  if (action === 'add') {
+    await ensureAiStudioLauncherBats(await addStudioSlot(DATA_DIR));
     return NextResponse.json(await status());
   }
-  if (action === 'clear') {
-    const res = await clearAiStudioProfile(DATA_DIR);
+  const slot = (await studioSlots(DATA_DIR)).find(s => s.id === (body?.id ?? 'main'));
+  if (!slot || (action === 'remove' && slot.id === 'main')) {
+    return NextResponse.json({ error: 'Invalid browser' }, { status: 400 });
+  }
+  if (slot.heldBy) return NextResponse.json({ error: 'Browser in use: ' + slot.heldBy }, { status: 409 });
+  if (action === 'login') {
+    startAiStudioLogin(slot.dir);
+    return NextResponse.json(await status());
+  }
+  if (action === 'clear' || action === 'remove') {
+    const res = await clearAiStudioProfile(slot.dir, action === 'remove');
     forgetAiStudioReadiness();
     return NextResponse.json({ ...(await status()), cleared: res.ok, clearError: res.error }, { status: res.ok ? 200 : 409 });
   }

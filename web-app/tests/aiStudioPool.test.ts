@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import os from 'node:os';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { acquireAiStudioBrowser as take, studioSlots, addStudioSlot, poolRoot } from '../src/lib/aiStudioPool';
+import { aiStudioProfileDir, aiStudioPython, aiStudioSpawnEnv, ensureAiStudioLauncherBats } from '../src/lib/aiStudioRun';
+import { clearAiStudioProfile } from '../src/lib/aiStudioSetup';
+import { readFile } from 'node:fs/promises';
+
+const now = { pool: true, maxWaitMs: 0 };
+test('two simultaneous turns get separate engines, never steal, release wakes waiters', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'studio-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const other = await addStudioSlot(root);
+  assert.equal(poolRoot(other), root);
+  assert.equal(aiStudioPython(root), aiStudioPython(other));
+  assert.notEqual(aiStudioSpawnEnv(root).AISTUDIO_STATE_DIR, aiStudioSpawnEnv(other).AISTUDIO_STATE_DIR);
+  await ensureAiStudioLauncherBats(other);
+  const bat = await readFile(path.join(other,'aistudio_web','aistudio_login.bat'),'utf8');
+  const rel = bat.match(/set "PY=%~dp0([^"]+)"/)![1];
+  assert.equal(path.win32.resolve(other,'aistudio_web',rel), path.win32.resolve(aiStudioPython(root)));
+  for (const dir of [root,other]) await mkdir(aiStudioProfileDir(dir), { recursive: true });
+  const only = await take(root,'one',now);
+  await assert.rejects(take(root,'two',now), /in use/);
+  await writeFile(path.join(aiStudioProfileDir(other),'.login-seen'),'1');
+  await assert.rejects(take(root,'one',now), /in use/);
+  await only();
+  const [a,b] = await Promise.all([take(root,'one',now), take(root,'two',now)]);
+  assert.notEqual(a.dataDir,b.dataDir);
+  await only(); // late release must not unlock the successor
+  await assert.rejects(take(other,'clear',{maxWaitMs:0}), /in use/);
+  await assert.rejects(take(root,'three',now), /in use/);
+  const ctl = new AbortController();
+  await assert.rejects(take(root,'abort',{pool:true,signal:ctl.signal,onWait:()=>ctl.abort()}), /abort/i);
+  const c = await take(root,'three',{pool:true,maxWaitMs:3000,onWait:()=>{void a();}});
+  assert.equal(c.dataDir,a.dataDir);
+  await Promise.all([b(),c()]);
+  assert.equal((await clearAiStudioProfile(other)).ok,true);
+  assert.deepEqual((await studioSlots(root)).map(s=>s.enabled),[true,false]);
+  assert.equal((await clearAiStudioProfile(other,true)).ok,true);
+  assert.equal((await studioSlots(root)).length,1);
+  await assert.rejects(take(other,'login',{maxWaitMs:0}),/No AI Studio/);
+});

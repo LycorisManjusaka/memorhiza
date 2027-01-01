@@ -14,7 +14,7 @@
 // accepted from an automated browser, and a confirmation nobody can test is
 // not one worth shipping.
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, LogIn, Trash2, Check, Minus } from 'lucide-react';
 import { useT, Tx } from '@/lib/i18n';
 
@@ -23,6 +23,7 @@ type Status = {
   driveDir?: string; ready: boolean; probeError?: string;
   noDesktop?: boolean; stateDir?: string;
   job: { phase: string; tail: string[]; error?: string };
+  slots: { id: string; profile: boolean; enabled: boolean; heldBy: string | null; stateDir: string }[];
   clearError?: string;
 };
 
@@ -32,9 +33,9 @@ export default function AiStudioSetupPanel() {
   const t = useT();
   const [st, setSt] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
-  const [armed, setArmed] = useState(false);
+  const [armed, setArmed] = useState<{ id: string; action: 'clear' | 'remove' } | null>(null);
   const [clearError, setClearError] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
 
   const load = useCallback(async () => {
     try {
@@ -45,23 +46,22 @@ export default function AiStudioSetupPanel() {
 
   useEffect(() => { void load(); }, [load]);
 
-  // Poll only while a job is running; an idle panel asks once.
   const running = !!st && RUNNING.has(st.job.phase);
   useEffect(() => {
-    if (!running) return;
-    timer.current = setTimeout(() => { void load(); }, 2000);
-    return () => { if (timer.current) clearTimeout(timer.current); };
-  }, [running, st, load]);
+    if (busy) return;
+    const timer = setInterval(() => { void load(); }, running ? 2000 : 6000);
+    return () => clearInterval(timer);
+  }, [running, busy, load]);
 
-  const post = async (action: 'login' | 'clear') => {
+  const post = async (action: 'login' | 'clear' | 'add' | 'remove', id?: string) => {
     setBusy(true); setClearError(null);
     try {
-      const r = await fetch('/api/aistudio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+      const r = await fetch('/api/aistudio', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id }) });
       const j = await r.json().catch(() => null);
       if (j && typeof j === 'object' && 'job' in j) setSt(j);
-      if (action === 'clear' && j?.clearError) setClearError(String(j.clearError));
-    } catch { /* the next load shows the truth */ }
-    setBusy(false); setArmed(false);
+      if (!r.ok) setClearError(String(j?.clearError || j?.error || r.status));
+    } catch (e) { setClearError(String(e)); }
+    setBusy(false); setArmed(null);
   };
 
   const Row = ({ ok, k }: { ok: boolean; k: string }) => (
@@ -88,43 +88,40 @@ export default function AiStudioSetupPanel() {
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 mb-2">
-        <button
-          type="button"
-          disabled={busy || running || !!st?.noDesktop}
-          onClick={() => post('login')}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs"
-        >
-          {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
-          {t('settings.aistudio.login')}
+      <div className="flex items-center gap-2 text-xs mb-2">
+        <strong>{t('settings.aistudio.count')}: {st?.slots.length ?? '…'}</strong>
+        <button type="button" disabled={busy || !st} onClick={() => post('add')}
+          className="rounded border border-border px-2 py-1 hover:border-indigo-400 disabled:opacity-50">
+          + {t('settings.aistudio.add')}
         </button>
-        {!armed ? (
-          <button
-            type="button"
-            disabled={busy || running || !st?.profile}
-            onClick={() => setArmed(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-border hover:border-red-400 disabled:opacity-50 text-xs text-foreground"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            {t('settings.aistudio.clear')}
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => post('clear')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              {t('settings.aistudio.clearConfirm')}
-            </button>
-            <button type="button" onClick={() => setArmed(false)} className="px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground">
-              {t('settings.aistudio.cancel')}
-            </button>
-          </>
-        )}
       </div>
+      <p className="text-[11px] text-muted-foreground mb-2">{t('settings.aistudio.poolHelp')}</p>
+      {st?.slots.map((slot, index) => {
+        const blocked = busy || running || !!slot.heldBy;
+        const btn = 'inline-flex items-center gap-1 rounded border border-border px-2 py-1 hover:border-indigo-400 disabled:opacity-50';
+        return <div key={slot.id} className="flex flex-wrap items-center gap-2 mb-2 text-xs">
+          <span className="font-medium">#{index + 1}</span>
+          <span className="text-muted-foreground break-all">{slot.heldBy || t(slot.enabled ? 'settings.aistudio.available' : 'settings.aistudio.needsLogin')}</span>
+          <button type="button" className={btn} disabled={busy || running || st.noDesktop || !!slot.heldBy} onClick={() => post('login', slot.id)}>
+            {slot.heldBy === '(log-in window)' ? <Loader2 size={13} className="animate-spin" /> : <LogIn size={13} />}
+            {t('settings.aistudio.login')}
+          </button>
+          {armed?.id === slot.id ? <>
+            <button type="button" disabled={blocked} className={btn + ' bg-red-600 text-white'} onClick={() => post(armed.action, slot.id)}>
+              {t(armed.action === 'clear' ? 'settings.aistudio.clearConfirm' : 'settings.aistudio.removeConfirm')}
+            </button>
+            <button type="button" className={btn} onClick={() => setArmed(null)}>{t('settings.aistudio.cancel')}</button>
+          </> : <>
+            <button type="button" className={btn} disabled={blocked || !slot.profile} onClick={() => setArmed({ id: slot.id, action: 'clear' })}>
+              {t('settings.aistudio.clear')}
+            </button>
+            {slot.id !== 'main' && <button type="button" className={btn} disabled={blocked} onClick={() => setArmed({ id: slot.id, action: 'remove' })}>
+              <Trash2 size={13} />{t('settings.aistudio.remove')}
+            </button>}
+          </>}
+          {st.noDesktop && slot.id !== 'main' && <code className="break-all text-[10px]">{slot.stateDir}istudio_login.bat</code>}
+        </div>;
+      })}
 
       {phase !== 'idle' && (
         <div className={`text-[10px] leading-relaxed mb-2 ${phase === 'error' ? 'text-red-400' : 'text-amber-500'}`}>

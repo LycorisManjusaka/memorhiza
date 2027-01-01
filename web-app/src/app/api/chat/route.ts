@@ -7707,26 +7707,28 @@ export async function POST(req: Request) {
                 toolSurface: `fn:${fnDecls.length}`,
               });
 
-              release = await acquireAiStudioBrowser(MEMORHIZA_DATA_DIR, String(folderName || '?'), {
-                signal: turnAbort.signal,
+              const lease = await acquireAiStudioBrowser(MEMORHIZA_DATA_DIR, String(folderName || '?'), {
+                pool: true, signal: turnAbort.signal,
                 onWait: (heldBy, seconds) => {
                   try {
                     enqueue({ type: 'notice', content: noticeJa
-                      ? `Google AI Studio のブラウザを ${heldBy} が使っています（${seconds}秒待機中）。窓もページも1つしか無いので、順番に走ります。`
-                      : `${heldBy} is using the Google AI Studio browser (waiting ${seconds}s). There is one window and one page, so turns take it in order.` });
+                      ? `Google AI Studio のブラウザを ${heldBy} が使っています（${seconds}秒待機中）。空きができ、同じ存在の処理が終わるまで待ちます。`
+                      : `${heldBy} is using the Google AI Studio browser (waiting ${seconds}s). Waiting for a free browser and exclusive access to this conversation file.` });
                   } catch { /* client gone */ }
                 },
               });
 
+              release = lease;
+              const studioDir = lease.dataDir;
               let plan: AiStudioLivePlan = { mode: 'rebuild', reason: 'not-live' };
               if (liveWanted && aligned) {
-                plan = planAiStudioLiveTurn(await readAiStudioLiveSession(MEMORHIZA_DATA_DIR, being), {
+                plan = planAiStudioLiveTurn(await readAiStudioLiveSession(studioDir, being), {
                   convoId: String(convoId), settingsKey, messages: rawMsgs,
                 });
               } else if (!liveWanted) {
                 // The check came off (or this is not an audio session): close
                 // whatever tab is still being held for this being.
-                await endAiStudioLive(MEMORHIZA_DATA_DIR, being);
+                await endAiStudioLive(studioDir, being);
               }
 
               let res: (AiStudioRunOutcome & { kept?: boolean; needRebuild?: boolean }) | null = null;
@@ -7744,12 +7746,12 @@ export async function POST(req: Request) {
                 const fresh = (processedMessages as any[]).slice(plan.from);
                 const paths: string[] = [];
                 for (const m of fresh) {
-                  const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || [], turnAbort.signal);
+                  const { staged, cleanup } = await stageAiStudioMedia(studioDir, m.mediaFiles || [], turnAbort.signal);
                   if (staged.length) mediaCleanups.push(cleanup);
                   for (const st of staged) paths.push(st.path);
                 }
                 const r = await appendAiStudioLive({
-                  dataDir: MEMORHIZA_DATA_DIR,
+                  dataDir: studioDir,
                   conversationName: being,
                   text: aiStudioAppendText(fresh.map((m) => m.content)),
                   attach: paths,
@@ -7772,7 +7774,7 @@ export async function POST(req: Request) {
               const aiStudioMessages: any[] = [];
               const buildTurnFile = async (model: string, extra: readonly import('@/lib/aiStudioBridge').AiStudioInputMessage[] = []) => {
                 if (!aiStudioMessages.length) for (const m of processedMessages as any[]) {
-                  const { staged, cleanup } = await stageAiStudioMedia(MEMORHIZA_DATA_DIR, m.mediaFiles || [], turnAbort.signal);
+                  const { staged, cleanup } = await stageAiStudioMedia(studioDir, m.mediaFiles || [], turnAbort.signal);
                   if (staged.length) mediaCleanups.push(cleanup);
                   aiStudioMessages.push({
                     role: String(m.role || ''),
@@ -7841,7 +7843,7 @@ export async function POST(req: Request) {
               // browser; costs no model call. This is why the Model tab can
               // offer the route without a file being made by hand first.
               const env = await ensureAiStudioEnvelope({
-                dataDir: MEMORHIZA_DATA_DIR,
+                dataDir: studioDir,
                 name: String(folderName || ''),
                 signal: turnAbort.signal,
               });
@@ -7870,7 +7872,7 @@ export async function POST(req: Request) {
               // model can be driven to a call and then never answered, so the
               // turn says so instead of ending on a silent half-round.
               if (liveWanted || fnDecls.length) {
-                const up = await startAiStudioServer(MEMORHIZA_DATA_DIR);
+                const up = await startAiStudioServer(studioDir);
                 keep = up.ok;
                 if (!up.ok) {
                   console.warn(`[aistudio] kept tab unavailable: ${up.error}`);
@@ -7884,7 +7886,7 @@ export async function POST(req: Request) {
 
               let attachStartedAt: number | null = null;
               res = await runAiStudioOnce({
-                dataDir: MEMORHIZA_DATA_DIR,
+                dataDir: studioDir,
                 conversationName: String(folderName || ''),
                 file,
                 being: String(folderName || '?'),
@@ -7998,7 +8000,7 @@ export async function POST(req: Request) {
                   vesselNow = next;
                   aiStudioAnsweredVessel = next;
                   res = await runAiStudioOnce({
-                    dataDir: MEMORHIZA_DATA_DIR,
+                    dataDir: studioDir,
                     conversationName: String(folderName || ''),
                     file: withAiStudioModel(file, next),
                     being: String(folderName || '?'),
@@ -8319,7 +8321,7 @@ export async function POST(req: Request) {
                       }
                       aiStudioAnsweredVessel = next;
                       const result = await runAiStudioOnce({
-                        dataDir: MEMORHIZA_DATA_DIR, conversationName: String(folderName || ''),
+                        dataDir: studioDir, conversationName: String(folderName || ''),
                         file, being: String(folderName || '?'), keep: true, signal: turnAbort.signal,
                       });
                       for (const l of result.log) console.log(`[aistudio] ${l}`);
@@ -8596,7 +8598,7 @@ export async function POST(req: Request) {
                         : '',
                     });
                     const { staged, cleanup } = await stageAiStudioMedia(
-                      MEMORHIZA_DATA_DIR,
+                      studioDir,
                       // No mimeType: stageAiStudioMedia takes the extension
                       // from the name first, and Drive decides the type from
                       // the extension. Nothing downstream reads the field.
@@ -8608,7 +8610,7 @@ export async function POST(req: Request) {
                       [...boundaryParts, carryNow.text || ''].filter(Boolean), staged);
                     {
                       const sent = await appendAiStudioLive({
-                        dataDir: MEMORHIZA_DATA_DIR,
+                        dataDir: studioDir,
                         conversationName: String(folderName || ''),
                         text: carrier,
                         attach: staged.map((s) => s.path),
@@ -8665,7 +8667,7 @@ export async function POST(req: Request) {
                       results, cap: RESULT_CAP, ja: noticeJa, boundaryParts,
                     });
                     const sent = await appendAiStudioLive({
-                      dataDir: MEMORHIZA_DATA_DIR,
+                      dataDir: studioDir,
                       conversationName: String(folderName || ''),
                       text: msg,
                       attach: [],
@@ -8704,7 +8706,7 @@ export async function POST(req: Request) {
                   }
 
                   const back = await replyAiStudioFunctions({
-                    dataDir: MEMORHIZA_DATA_DIR,
+                    dataDir: studioDir,
                     conversationName: String(folderName || ''),
                     results,
                     signal: turnAbort.signal,
@@ -8807,7 +8809,7 @@ export async function POST(req: Request) {
                 if (!aiStudioAnsweredVessel && res.ok && (appended || tabKept) && aligned && !aiStudioBlankAnswer
                     && !aiStudioWireAnswer && !aiStudioHandedOverMedia
                     && typeof lastId === 'string' && lastId) {
-                  await writeAiStudioLiveSession(MEMORHIZA_DATA_DIR, being, {
+                  await writeAiStudioLiveSession(studioDir, being, {
                     convoId: String(convoId), settingsKey, lastSentId: lastId, at: Date.now(),
                   });
                   if (!appended) {
@@ -8816,7 +8818,7 @@ export async function POST(req: Request) {
                       : 'Audio session is on, so the Google AI Studio browser is being kept open. From the next message on, the conversation is not rebuilt: the message is added to the open page (it closes when the audio session is turned off or the conversation moves on). Until then, edits, deletions and attachment visibility changes in the conversation log do not reach the open page.' });
                   }
                 } else {
-                  await endAiStudioLive(MEMORHIZA_DATA_DIR, being);
+                  await endAiStudioLive(studioDir, being);
                 }
               }
 
@@ -9004,7 +9006,7 @@ export async function POST(req: Request) {
               try { controller.enqueue(`data: ${JSON.stringify({ error: e?.message || String(e) })}\n\n`); } catch {}
               try { controller.close(); } catch {}
             } finally {
-              if (release) { try { await release(); } catch {} }
+              if (release) { try { await release(); } catch (e) { console.error('[aistudio] lease release failed', e); } }
               // The staged copies, not the ones in Drive: those ARE the
               // attachment now (the file references their ids) and deleting
               // them would break every past turn that points at them.

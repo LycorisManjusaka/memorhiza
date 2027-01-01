@@ -1,3 +1,4 @@
+import { removeStudioSlot } from './aiStudioPool';
 // Set up and sign in to the AI Studio route from the settings window
 // (2026-12-05, 津代: "a button at the end of API Keys; if the folder does not
 // exist yet, build it from nothing, and the user signs in themselves").
@@ -144,8 +145,8 @@ export function startAiStudioLogin(dataDir: string): AiStudioSetupJob {
       if (!(await exists(py))) {
         const sys = await systemPython();
         if (!sys) { fail('Python was not found on this PC. Install Python 3.10 or newer (python.org, or "winget install Python.Python.3.12"), then press again.'); return; }
-        say(`creating ${path.join(state, 'venv')} ...`);
-        const code = await run(sys[0], [...sys.slice(1), '-m', 'venv', path.join(state, 'venv')], {}, say);
+        say(`creating ${path.dirname(path.dirname(py))} ...`);
+        const code = await run(sys[0], [...sys.slice(1), '-m', 'venv', path.dirname(path.dirname(py))], {}, say);
         if (code !== 0 || !(await exists(py))) { fail(`could not create the Python environment (exit ${code}).`); return; }
       }
 
@@ -187,7 +188,7 @@ export function startAiStudioLogin(dataDir: string): AiStudioSetupJob {
  * venv is not personal, and the two id caches carry the Drive account's
  * fingerprint and drop themselves when the account changes.
  */
-export async function clearAiStudioProfile(dataDir: string): Promise<{ ok: boolean; existed: boolean; error?: string }> {
+export async function clearAiStudioProfile(dataDir: string, remove = false): Promise<{ ok: boolean; existed: boolean; error?: string }> {
   if (aiStudioSetupRunning(aiStudioSetupJob().phase)) {
     return { ok: false, existed: true, error: 'the log-in window is still open. Close it first.' };
   }
@@ -206,6 +207,7 @@ export async function clearAiStudioProfile(dataDir: string): Promise<{ ok: boole
     await adoptLegacyAiStudioState(dataDir);
     const profile = aiStudioProfileDir(dataDir);
     const existed = await exists(profile);
+    if (remove) { await removeStudioSlot(dataDir); return { ok: true, existed }; }
     if (existed) await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     if (await exists(profile)) return { ok: false, existed, error: 'some profile files are still in use and could not be deleted.' };
     return { ok: true, existed };

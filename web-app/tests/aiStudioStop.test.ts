@@ -45,10 +45,8 @@ test('a live holder keeps the browser, so two turns still take it in order', () 
   assert.equal(aiStudioLockIsFree(lock(), NOW + 542_000, alive), false);
 });
 
-test('the stale timer still frees a holder that is alive but stuck', () => {
-  // The older guard, unchanged: a process that is up but will never release
-  // (hung, or holding across a reload) must not own the browser forever.
-  assert.equal(aiStudioLockIsFree(lock(), NOW + FIFTEEN_MIN + 1, alive), true);
+test('a long running turn never loses the browser to the timer', () => {
+  assert.equal(aiStudioLockIsFree(lock(), NOW + FIFTEEN_MIN + 1, alive), false);
   assert.equal(aiStudioLockIsFree(null, NOW, alive), true);
 });
 

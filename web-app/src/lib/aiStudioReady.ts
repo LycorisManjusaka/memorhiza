@@ -1,3 +1,4 @@
+import { studioSlots } from './aiStudioPool';
 // Can this install reach the AI Studio route at all? (2026-12-03)
 //
 // WHY THIS FILE EXISTS: for one day this route was reachable only by hand —
@@ -132,6 +133,10 @@ export async function aiStudioReadiness(dataDir: string): Promise<AiStudioReadin
   if (cached && Date.now() - cached.at < TTL_MS) return cached.value;
   if (inflight) return inflight;
   inflight = probe(dataDir)
+    .then(async v => {
+      if (v.profile || !v.drive || !v.template) return v;
+      return (await studioSlots(dataDir)).some(s => s.enabled) ? { ...v, profile: true, ok: true } : v;
+    })
     .then((v) => { cached = { at: Date.now(), value: v }; return v; })
     .finally(() => { inflight = null; });
   return inflight;

@@ -458,7 +458,7 @@ test('a blank tool round does not leave its tab for the next turn', () => {
   const route = src('app/api/chat/route.ts');
   assert.match(route, /&& aligned && !aiStudioBlankAnswer/);
   // The close branch it falls into has to still be the one that exists.
-  assert.match(route, /await endAiStudioLive\(MEMORHIZA_DATA_DIR, being\);/);
+  assert.match(route, /await endAiStudioLive\(studioDir, being\);/);
 });
 
 test('the shared declaration builders keep the shapes both wires require', () => {

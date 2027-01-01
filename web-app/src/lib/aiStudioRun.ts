@@ -1,14 +1,9 @@
-// Server half of the AI Studio route: spawn the python tool, hold the one
+// Server half of the AI Studio route: spawn the python tool, lease a
 // browser, read the machine-readable result back. The data transform lives in
 // lib/aiStudioBridge.ts (pure); everything that touches disk or a process is
 // here, so the transform stays testable.
 //
-// WHY A LOCK: there is one Chrome profile and one page. Two beings waking at
-// the same minute would drive the same window — つよ's call 2026-12-03 was
-// "then they have to wait", the same shape as the ComfyUI reservation slip. The
-// lock is a FILE, not module state: 3000 and 3001 are separate processes, and a
-// dev server hands different route modules different module instances
-// (measured 2026-11; that is why turnBus lives on globalThis).
+// aiStudioPool leases each profile and the being's Drive envelope across processes.
 //
 // WHY NO `--headless`: measured 2026-12-03, three runs, two models, two
 // conversations. Headless loads the file, reports the right signed-in account,
@@ -23,6 +18,8 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, unlink, stat, rename, readdir, open as fsOpen } from 'node:fs/promises';
 import path from 'node:path';
+import { poolRoot } from './aiStudioPool';
+export { acquireAiStudioBrowser, aiStudioBrowserHolder, aiStudioLockIsFree, type LockFile } from './aiStudioPool';
 import { aiStudioLiveFileName, parseAiStudioLiveSession, type AiStudioLiveSession } from './aiStudioLive';
 import { parseProgressLine } from './attachProgress';
 
@@ -68,7 +65,7 @@ export function aiStudioLegacyDir(dataDir: string): string {
 export function aiStudioPython(dataDir: string): string {
   // The venv's python — playwright is installed there and NOT in the system
   // one.
-  return path.join(aiStudioStateDir(dataDir), 'venv', 'Scripts', 'python.exe');
+  return path.join(aiStudioStateDir(poolRoot(dataDir)), 'venv', 'Scripts', 'python.exe');
 }
 
 export function aiStudioProfileDir(dataDir: string): string {
@@ -162,7 +159,9 @@ export function aiStudioLauncherBats(paths: {
     'REM UTF-8 would arrive as mojibake and "not found".',
     'set "STATE=%~dp0"',
     'set "AISTUDIO_STATE_DIR=%STATE:~0,-1%"',
-    'set "PY=%~dp0venv\\Scripts\\python.exe"',
+    poolRoot(path.dirname(paths.stateDir)) !== path.dirname(paths.stateDir)
+      ? 'set "PY=%~dp0..\\..\\..\\venv\\Scripts\\python.exe"'
+      : 'set "PY=%~dp0venv\\Scripts\\python.exe"',
     'set "PYTHONIOENCODING=utf-8"',
     'if not exist "%PY%" (',
     '  echo This PC is not set up yet: no Python environment.',
@@ -446,99 +445,6 @@ export type AiStudioRunOutcome = {
   attachFailed: { name: string; error: string }[];
 };
 
-export type LockFile = { pid: number; being: string; startedAt: number };
-
-/**
- * How long a lock may be trusted. A turn that dies without releasing (the dev
- * server restarting mid-run, a kill) must not block the route forever — the
- * same hole the runner lease has, and the same answer.
- */
-const LOCK_STALE_MS = 15 * 60 * 1000;
-
-async function readLock(file: string): Promise<LockFile | null> {
-  try {
-    const raw = JSON.parse(await readFile(file, 'utf8'));
-    if (raw && typeof raw.startedAt === 'number') return raw as LockFile;
-  } catch { /* missing or unreadable reads as "free" */ }
-  return null;
-}
-
-/**
- * Is this lock free to take? Separated from the file read so it can be tested
- * without a real process: `isAlive` is `pidAlive` in the one real caller.
- *
- * TWO ways free, and the second one is the point. The timer alone made a holder
- * that DIED hold the browser for a further 15 minutes, and the being that waited
- * was usually the same one that had died — so the screen said, truthfully and
- * uselessly, "カナ is using the browser" to カナ (ふわふわ, 2026-12-13: a turn was
- * stopped, Memorhiza was restarted, and the next turn sat for 542 seconds behind
- * its own corpse). A lock whose process is gone has no one left to release it.
- *
- * pid REUSE is the residual hole: Windows recycles pids, so a dead holder whose
- * number now belongs to some unrelated live process reads as held — and then the
- * timer, still here, frees it. Worse than the truth, never worse than before.
- *
- * A lock with no usable pid falls back to the timer rather than reading as free:
- * if the format ever changes, the failure should be a slow lock, not no lock.
- */
-export function aiStudioLockIsFree(
-  held: LockFile | null,
-  nowMs: number,
-  isAlive: (pid: number) => boolean,
-): boolean {
-  if (!held) return true;
-  if (nowMs - held.startedAt > LOCK_STALE_MS) return true;
-  const pid = (held as any).pid;
-  if (typeof pid !== 'number' || !Number.isFinite(pid) || pid <= 0) return false;
-  return !isAlive(pid);
-}
-
-/** Who holds the browser right now, or null. Free locks read as nobody. */
-export async function aiStudioBrowserHolder(dataDir: string): Promise<string | null> {
-  const held = await readLock(path.join(workDir(dataDir), 'browser.lock'));
-  if (!held || aiStudioLockIsFree(held, Date.now(), pidAlive)) return null;
-  return held.being || '?';
-}
-
-/**
- * Take the browser, waiting while someone else has it. Returns a release
- * function. `onWait` is called once per minute of waiting so the turn can say
- * something instead of going silent.
- */
-export async function acquireAiStudioBrowser(
-  dataDir: string,
-  being: string,
-  opts?: { signal?: AbortSignal; onWait?: (heldBy: string, seconds: number) => void; maxWaitMs?: number },
-): Promise<() => Promise<void>> {
-  const dir = workDir(dataDir);
-  await mkdir(dir, { recursive: true });
-  const file = path.join(dir, 'browser.lock');
-  const started = Date.now();
-  const maxWait = opts?.maxWaitMs ?? 20 * 60 * 1000;
-  let told = 0;
-
-  for (;;) {
-    if (opts?.signal?.aborted) throw new Error('aborted while waiting for the AI Studio browser');
-    const held = await readLock(file);
-    if (!held || aiStudioLockIsFree(held, Date.now(), pidAlive)) {
-      const mine: LockFile = { pid: process.pid, being, startedAt: Date.now() };
-      await writeFile(file, JSON.stringify(mine), 'utf8');
-      // Re-read: two processes can write in the same instant, and the file is
-      // the only arbiter. Last writer wins and the other one keeps waiting —
-      // the same "there is always a winner" property as the atomic log save.
-      const now = await readLock(file);
-      if (now && now.pid === mine.pid && now.startedAt === mine.startedAt) {
-        return async () => { try { await unlink(file); } catch { /* already gone */ } };
-      }
-      continue;
-    }
-    const waited = Date.now() - started;
-    if (waited > maxWait) throw new Error(`the AI Studio browser is still held by ${held.being} after ${Math.round(waited / 1000)}s`);
-    if (opts?.onWait && waited - told >= 60_000) { told = waited; opts.onWait(held.being, Math.round(waited / 1000)); }
-    await new Promise((r) => setTimeout(r, 3000));
-  }
-}
-
 /**
  * Run the tool once, in its own process, and collect its lines. One place for
  * the Windows detail: handing `signal` to spawn lets node kill the parent while
@@ -581,8 +487,7 @@ function spawnTool(
 // profile in use fails — so every engine command goes through runEngine(),
 // which hands it to the server when there is one and spawns otherwise.
 //
-// The browser LOCK is unchanged and still taken per turn: it now serialises
-// requests to the one server instead of launches of the one browser.
+// A turn keeps one slot until its last command. Each slot has its own server.
 
 function serveDir(dataDir: string): string {
   return path.join(workDir(dataDir), 'serve');

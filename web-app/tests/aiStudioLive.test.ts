@@ -125,7 +125,7 @@ test('the route only keeps a tab for an audio session, and forgets it on anythin
   const src = read(path.join(process.cwd(), 'src', 'app', 'api', 'chat', 'route.ts'));
   assert.match(src, /const liveWanted = audioSession === true && !!convoId && !!being;/);
   // Off (or not an audio session) closes whatever is held for this being.
-  assert.match(src, /else if \(!liveWanted\) \{[\s\S]{0,400}?await endAiStudioLive\(MEMORHIZA_DATA_DIR, being\);/);
+  assert.match(src, /else if \(!liveWanted\) \{[\s\S]{0,400}?await endAiStudioLive\(studioDir, being\);/);
   // A refused append falls through to the rebuild; it is never resent blind.
   assert.match(src, /if \(r\.needRebuild\) \{[\s\S]{0,300}?\} else \{\s*res = r;/);
   // Recorded only when the turn provably left a good tab behind. `tabKept`
@@ -156,7 +156,7 @@ test('the route only keeps a tab for an audio session, and forgets it on anythin
   const announce = src.indexOf('Audio session is on, so the Google AI Studio browser');
   assert.ok(announce > keepIdx && announce < src.indexOf('await endAiStudioLive(', keepIdx));
   assert.ok(src.slice(keepIdx, announce).includes('if (!appended)'));
-  assert.match(src, /\} else \{\s*await endAiStudioLive\(MEMORHIZA_DATA_DIR, being\);\s*\}/);
+  assert.match(src, /\} else \{\s*await endAiStudioLive\(studioDir, being\);\s*\}/);
 });
 
 test('every engine command goes through runEngine — a second launch on a held profile fails', () => {

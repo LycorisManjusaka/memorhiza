@@ -11,6 +11,7 @@ real conversation file on 2026-12-03. Google can change any of it without notice
 
 See README.md. Run `aistudio.py --help` with the venv python for the full argument list.
 """
+from contextlib import contextmanager
 import argparse
 import glob
 import hashlib
@@ -302,6 +303,20 @@ def _folder_children(con, folder_name):
                 return kids
             best = kids
     return best
+
+
+# Only name creation is exclusive: clone looks for a new file in Drive.
+# SQLite drops the reservation even if a worker dies.
+@contextmanager
+def _drive_writer():
+    parent = os.path.dirname(os.path.dirname(STATE))
+    root = os.path.dirname(parent) if os.path.basename(parent) == "browsers" else STATE
+    con = sqlite3.connect(os.path.join(root, "drive-writer.sqlite"), timeout=300)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        yield
+    finally:
+        con.close()
 
 
 ID_CACHE = os.path.join(STATE, "ids.json")
@@ -717,12 +732,15 @@ def resolve_attachment(args, raw, wait=90, sha=None):
             hit, how = ids[twin], f"re-used {twin!r} (same sha256)"
             base = twin
     if hit is None:
-        dst = os.path.join(d, base)
-        if os.path.exists(dst):
-            stem, ext = os.path.splitext(base)
-            base = f"{stem}_{sha[:8]}{ext}"
+        with _drive_writer():
             dst = os.path.join(d, base)
-        shutil.copy2(src, dst)
+            stem, ext = os.path.splitext(base)
+            suffix = 0
+            while os.path.exists(dst):
+                suffix += 1
+                base = f"{stem}_{sha[:8]}_{suffix}{ext}"
+                dst = os.path.join(d, base)
+            shutil.copy2(src, dst)
         out(f"[attach] uploaded {base} ({os.path.getsize(dst)} bytes), waiting for an id")
         deadline = time.time() + wait
         while time.time() < deadline:
@@ -1148,10 +1166,23 @@ def cmd_login(args):
     pw, ctx, page = browser()
     page.goto(f"{BASE}/prompts/new_chat", wait_until="domcontentloaded")
     out("[login] Sign in to Google in the window, then close it.")
+    # A cancelled login creates a profile too. Only opt extra browsers
+    # in after observing a Google session. Store no cookie or identifier.
+    deadline = time.monotonic() + 900
+    marker = os.path.join(PROFILE, ".login-seen")
+    if os.path.isfile(marker):
+        os.unlink(marker)
     try:
-        page.wait_for_event("close", timeout=15 * 60 * 1000)
+        while not page.is_closed() and time.monotonic() < deadline:
+            if any(c["name"] in ("SID", "__Secure-1PSID", "__Secure-3PSID")
+                   for c in ctx.cookies([BASE])):
+                with open(marker, "w") as f:
+                    f.write("1")
+                page.wait_for_event("close", timeout=max(1, (deadline - time.monotonic()) * 1000))
+                break
+            page.wait_for_timeout(400)
     except Exception:
-        pass
+        pass  # window closed
     try:
         ctx.close()
     finally:
@@ -1330,7 +1361,8 @@ def cmd_ensure(args):
     args.clone = source
     args.as_name = name
     try:
-        cmd_clone(args)
+        with _drive_writer():
+            cmd_clone(args)
     except SystemExit as e:
         payload = {"ok": False, "created": False, "error": str(e)}
         _result_write(args, payload)
@@ -1587,8 +1619,16 @@ def cmd_clone(args):
     deadline = time.time() + 120
     while time.time() < deadline:
         fresh = {f for f in set(os.listdir(d)) - before if not f.endswith(".tmp")}
+        if len(fresh) == 1:
+            made = next(iter(fresh))
+            break
         if fresh:
-            made = sorted(fresh)[0]
+            matches = [n for n, row in cloud_ids(fresh, drive_path=d).items()
+                       if row.get("by") == "name" and row.get("id") == new_id]
+            if len(matches) != 1:
+                time.sleep(2)
+                continue
+            made = matches[0]
             break
         time.sleep(2)
     if not made:
