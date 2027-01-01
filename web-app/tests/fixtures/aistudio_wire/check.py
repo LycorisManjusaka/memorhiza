@@ -45,6 +45,12 @@ def cmutated(fn):
     t = copy.deepcopy(cbase); fn(t)
     return A.wire_calls(json.dumps(t)) is None
 fn_of = lambda t: t[0][1][0][0][0][0][0][10]          # the call node itself
+empty = copy.deepcopy(cbase)
+fn_of(empty)[:] = ["list_recipients", [], "call_zero"]
+zero = A._recover_after_dead_save(None, [json.dumps(empty)], allow_screen=False) if A.wire_calls(json.dumps(empty)) else None
+res["zero_args"] = bool(zero and zero[2] and zero[0][-1]["resolvedFunctionCall"]["functionCall"] ==
+                        {"name": "list_recipients", "args": {}, "id": "call_zero"})
+res["bad_empty"] = all(cmutated(lambda t: fn_of(t).__setitem__(1, v)) for v in (None, {}, "", [None], [[[]]]))
 def carg(v):
     t = copy.deepcopy(cbase); fn_of(t)[1][0][0].__setitem__(1, v)
     cs = A.wire_calls(json.dumps(t))

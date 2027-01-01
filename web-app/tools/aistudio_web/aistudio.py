@@ -2865,6 +2865,9 @@ def _wire_call_args(blob):
     not run, and the caller going back to waiting for the file is the cheaper
     of the two.
     """
+    # The wire omits the entries field for an empty argument map.
+    if isinstance(blob, list) and not blob:
+        return {}
     if not (isinstance(blob, list) and len(blob) == 1 and isinstance(blob[0], list)):
         return None
     args = {}

@@ -44,6 +44,8 @@ test('wire_answer returns the same chunks the Drive file holds, and nothing for 
   // file received no chunk at all, the wait ran out its 120 s and reported "the
   // Drive file still has no answer" — true about the file, false about the
   // answer. Both dumps held a finished Bash call that nothing here could read.
+  assert.equal(res.zero_args, true, 'recover a no-argument call when Drive misses the reply');
+  assert.equal(res.bad_empty, true, 'malformed arguments must not become empty calls');
   assert.equal(res.calls_shape, true, 'a call round must come back with name, args and id');
   assert.equal(res.calls_not_prose, true, 'wire_answer must not half-read a call round');
   assert.equal(res.prose_not_calls, true, 'wire_calls must not invent a call out of prose');
