@@ -262,17 +262,19 @@ export function expandFeature(cfg: FeatureConfig, paths: FeaturePaths): ServiceD
   ];
   if (cfg.kind !== 'voicechanger-ears') return rows;
 
+  const outsideLanguage = cfg.outsideLanguage?.trim() || language;
   rows.push({
     id: 'feature-ear-service',
     label: `Outside-voice logger → ${SINK_PORT_OTHERS}`,
     kind: 'python',
     path: paths.earService,
-    args: [],
+    // Pass the outside language so ear_service.py loads the matching block in
+    // hallucinations.json alongside the cross-language subtitle boilerplate.
+    args: ['--lang', outsideLanguage],
     probe: { type: 'tcp', port: SINK_PORT_OTHERS },
     enabled: true,
     showConsole: true,
   });
-  const outsideLanguage = cfg.outsideLanguage?.trim() || language;
   rows.push(nativeEarServiceDef(paths.earEngine, {
     id: 'feature-ear-others',
     label: `耳・外 (${outsideLanguage}) → ${SINK_PORT_OTHERS}`,

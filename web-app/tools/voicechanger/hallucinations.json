@@ -46,6 +46,7 @@
     "line. Commas are NOT stripped: trimming them would make",
     "'Спасибо, за просмотр' match an entry it is not."
   ],
+  "_boilerplate_common": "The top-level 'boilerplate_common' block is separate from 'ja'/'en'/'ru': only filters that opt in (ear_service.py and loopback ear_engine.py, i.e. the outside-voice channel) load it, and it applies in every language because a VRChat room mixes English and Japanese audio.",
 
   "ru": {
     "exact": [
@@ -106,5 +107,28 @@
       "_all": "documented en whisper boilerplate. NOT measured here."
     },
     "regex": []
+  },
+
+  "boilerplate_common": {
+    "_comment": "Cross-language subtitle/channel boilerplate applied by the loopback/outside-voice filter ([人]) in EVERY language, alongside the target language's exact block. ONLY short non-conversational fragments belong here. Full YouTube memes that real VRChat people joke out loud ('ご視聴ありがとうございました', 'チャンネル登録お願いします') are deliberately NOT here and lang regexes are NOT applied on [人] -- on loopback we hear other humans, not microphones of subtitle readers.",
+    "exact": [
+      "ご視聴",
+      "Thanks for watching!",
+      "Thank you for watching!"
+    ],
+    "exact_source": {
+      "ご視聴": "measured 2027-01-02 on VRChat [人] loopback (rain and outdoor BGM, 謡's report) and reproduced offline on kotoba-whisper-v2.0-faster with music-box audio (segment no_speech_prob=0.106, avg_logprob=-0.649)",
+      "_thanks": "documented en boilerplate; observed doubled as 'Thanks for watching! Thanks for watching!' on [人] loopback silence 2027-01-02 17:11"
+    },
+    "regex": [
+      "^ご視聴(?:[\\s、]+ご視聴)*[。．.!！]?$",
+      "^(?:Thanks for watching|Thank you for watching)(?:[\\s!！.。]+(?:Thanks for watching|Thank you for watching))*[\\s!！.。]*$",
+      "^.{1,6}[\\s、]+ご視聴[。．.!！]?$"
+    ],
+    "regex_source": {
+      "^ご視聴(?:[\\s、]+ご視聴)*[。．.!！]?$": "measured 2027-01-02 'ご視聴 ご視聴' from rain on [人] loopback. Restricted to the boilerplate token ご視聴 so real repetitions ('はい はい', 'うん うん') never match.",
+      "^(?:Thanks for watching|Thank you for watching)(?:[\\s!！.。]+(?:Thanks for watching|Thank you for watching))*[\\s!！.。]*$": "measured 2027-01-02 'Thanks for watching! Thanks for watching!' on [人] loopback silence. Full-anchored so 'Thank you' or 'Thanks' alone never matches.",
+      "^.{1,6}[\\s、]+ご視聴[。．.!！]?$": "measured 2027-01-02 'ごちそう ご視聴' from a clock tick on [人] loopback. Requires a separator + bare ご視聴 tail, so 'ごちそうさま' or 'ごちそう' alone never matches."
+    }
   }
 }

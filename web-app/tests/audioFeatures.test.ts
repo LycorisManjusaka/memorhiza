@@ -270,23 +270,45 @@ test('the collision check is shared, not copied', () => {
     'the panel no longer uses the shared check');
 });
 
-test('the engine accepts every flag the composition sends it', () => {
+test('every row accepts the flags the composition sends it, checked against ITS OWN script', () => {
   // ⚠ TS writes these; Python decides whether they exist. No compiler looks at
-  // this boundary, and a flag the engine does not know makes argparse exit 2 —
+  // this boundary, and a flag the script does not know makes argparse exit 2 —
   // in a console window, after the panel has reported a successful start.
-  const engine = fs.readFileSync(
-    path.join(process.cwd(), 'tools', 'ears', 'ear_engine.py'), 'utf-8');
-  const rows = expandFeature(
-    { kind: 'voicechanger-ears', language: 'ja', micName: 'M', outsideDevice: 'H',
-      dbThreshold: 85, vadLevel: 1 },
-    PATHS,
-  );
-  const flags = new Set<string>();
-  for (const r of rows) for (const a of r.args || []) if (a.startsWith('--')) flags.add(a);
-  assert.ok(flags.has('--loopback'), 'the fixture stopped exercising the loopback path');
-  for (const f of flags) {
-    assert.ok(engine.includes(`"${f}"`), `ear_engine.py has no ${f}`);
+  //
+  // 2027-01-02: this used to pool every row's flags and check them all against
+  // ear_engine.py alone. That both failed on flags belonging to a sibling sink
+  // (ear_service.py's --lang) and would have waved through a missing flag on a
+  // sink that happened to share names with the ear. Check each row against the
+  // file that row actually launches.
+  const scriptFile = (p: string): string => {
+    const base = path.basename(p);
+    if (base === 'ear_engine.py') return path.join('tools', 'ears', base);
+    return path.join('tools', 'voicechanger', base);
+  };
+  const rows = [
+    ...expandFeature(
+      { kind: 'voicechanger-ears', language: 'ja', micName: 'M', outsideDevice: 'H',
+        dbThreshold: 85, vadLevel: 1 }, PATHS),
+    ...expandFeature({ kind: 'mic-transcribe', language: 'en', confirm: true }, PATHS),
+    ...expandFeature({ kind: 'mic-transcribe', language: 'ja' }, PATHS),
+  ];
+  const sources = new Map<string, string>();
+  let checkedFlags = 0;
+  for (const r of rows) {
+    const file = path.join(process.cwd(), scriptFile(r.path));
+    if (!sources.has(file)) sources.set(file, fs.readFileSync(file, 'utf-8'));
+    const src = sources.get(file)!;
+    for (const a of r.args || []) {
+      if (!a.startsWith('--')) continue;
+      checkedFlags += 1;
+      assert.ok(src.includes(`"${a}"`), `${path.basename(r.path)} has no ${a} (row ${r.id})`);
+    }
   }
+  assert.ok(checkedFlags >= 8, `only ${checkedFlags} flags checked — the fixture went blind`);
+  // Pin explicitly: the outside logger receives the outside language via --lang.
+  const outsideSvc = rows.find(r => r.id === 'feature-ear-service')!;
+  const i = outsideSvc.args!.indexOf('--lang');
+  assert.ok(i >= 0 && outsideSvc.args![i + 1] === 'ja', 'outside logger must receive --lang ja');
 });
 
 test('the ear reports how much silence it supplied, even when none', () => {

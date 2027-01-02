@@ -64,6 +64,23 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+# Shared text-level hallucination filter (lives beside hallucinations.json in
+# tools/voicechanger so recognizer and websocket sink read ONE rulebook).
+# Optional by contract: if absent, the ear still runs — it just keeps yesterday's
+# behaviour and logs one line saying why filtering is off. Imported lazily-safe
+# at module load with no audio/network side effects.
+_VC_DIR = HERE.parent / "voicechanger"
+if _VC_DIR.is_dir() and str(_VC_DIR) not in sys.path:
+    sys.path.insert(0, str(_VC_DIR))
+try:
+    from transcript_filter import TranscriptFilter, filter_segments_by_no_speech
+except Exception as _tf_err:  # pragma: no cover - fallback tested via injection
+    TranscriptFilter = None
+    filter_segments_by_no_speech = None
+    _TF_IMPORT_ERROR = f"{type(_tf_err).__name__}: {_tf_err}"
+else:
+    _TF_IMPORT_ERROR = ""
+
 # Models land beside Memorhiza's own data, not beside some other program.
 # recognize.exe hardcodes its download root (__main__.py:251) and cannot be told
 # otherwise; this engine can, so it puts them where a person can delete them.
@@ -637,6 +654,11 @@ class State:
         # broken capture: heard=0, blank=0, dropped=400 is a stream ending over
         # and over, which no amount of speaking into the microphone will fix.
         self.dropped = 0
+        # Hallucinations dropped AFTER transcription (by no_speech_prob segment
+        # gate or by TranscriptFilter). Distinct from `blank` (model produced
+        # nothing) and `dropped` (too short to transcribe): this number says
+        # how many non-speech phrases would otherwise have been SENT.
+        self.filtered = 0
         self.sending = False         # the websocket to the house is open
         self.started_at = time.time()
 
@@ -659,6 +681,7 @@ class State:
                 "heard": self.heard,
                 "blank": self.blank,
                 "dropped": self.dropped,
+                "filtered": self.filtered,
                 "sending": self.sending,
                 "last_text": self.last_text,
                 "elapsed": round(time.time() - self.started_at, 1),
@@ -1370,6 +1393,37 @@ def run(args) -> int:
     def on_audio(_recognizer, audio) -> None:
         audio_q.put(audio)
 
+    # ── hallucination defences (2027-01-02) ──────────────────────────────────
+    # Scope: ON by default for --loopback (the outside-voice [人] channel, which
+    # hears rain/BGM/clock ticks on speakers), OFF by default on the microphone
+    # (whose sinks already filter, and whose behaviour people already trust).
+    # Both have explicit flags so either side can be switched deliberately.
+    no_speech_threshold = float(getattr(args, "no_speech_drop", -1.0))
+    if no_speech_threshold < 0:
+        no_speech_threshold = 0.90 if loopback else 0.0
+    boilerplate_enabled = (loopback and not getattr(args, "no_boilerplate_filter", False))
+    transcript_filter = None
+    if boilerplate_enabled:
+        if TranscriptFilter is not None:
+            lang_for_filter = (args.language or "ja").strip() or "ja"
+            # include_lang_regex=False: loopback hears real humans, who joke out
+            # loud with 'チャンネル登録お願いします' / 'ご視聴ありがとうございました'.
+            transcript_filter = TranscriptFilter(
+                lang=lang_for_filter, use_common_boilerplate=True, include_lang_regex=False)
+            log(f"boilerplate filter on ({lang_for_filter} + common subtitle boilerplate,"
+                f" {len(transcript_filter.exact)} exact / {len(transcript_filter.patterns)} patterns)")
+            for err in transcript_filter.load_errors:
+                log(f"  boilerplate filter load warning: {err}")
+        elif _TF_IMPORT_ERROR:
+            log(f"boilerplate filter unavailable ({_TF_IMPORT_ERROR}); continuing with segment gate only")
+    if no_speech_threshold > 0:
+        if filter_segments_by_no_speech is not None:
+            log(f"segment no_speech_prob gate at {no_speech_threshold:g} (applies even when avg_logprob is high)")
+        else:
+            log(f"segment no_speech_prob gate requested at {no_speech_threshold:g} but filter helper is missing")
+    elif loopback:
+        log("segment no_speech_prob gate off (--no-speech-drop 0)")
+
     stop_listening = rec.listen_in_background(
         mic, on_audio, phrase_time_limit=args.max_phrase
     )
@@ -1462,7 +1516,7 @@ def run(args) -> int:
                     vad_parameters=vad_options(args.vad_level),
                     condition_on_previous_text=False,
                 )
-                text = "".join(s.text for s in segments).strip()
+                seg_list = list(segments)
                 took = time.time() - t
             except Exception as e:
                 # ⚠ A TRANSCRIBE FAILURE THAT REPEATS IS NOT A HICCUP.
@@ -1508,6 +1562,32 @@ def run(args) -> int:
                     STATE.set(phase="listening", detail="")
                 fails = 0
                 bad_transcribe.reset()
+
+            # Apply defences AFTER transcription succeeds and BEFORE `if not
+            # text` (whose `blank` counter means "the model produced nothing",
+            # which is a different diagnosis from "we threw away noise").
+            had_segments = bool(seg_list)
+            if filter_segments_by_no_speech is not None and no_speech_threshold > 0 and seg_list:
+                kept_segs, dropped_segs = filter_segments_by_no_speech(seg_list, no_speech_threshold)
+                if dropped_segs:
+                    with STATE.lock:
+                        STATE.filtered += len(dropped_segs)
+                    sample = "".join(s.text for s in dropped_segs).strip()
+                    log(f"filtered segment (no_speech_prob >= {no_speech_threshold:g}): {sample or '(empty)'}")
+                seg_list = kept_segs
+            text = "".join(s.text for s in seg_list).strip()
+            if had_segments and not seg_list:
+                # Segments existed but all were dropped by the segment gate and
+                # already counted/logged above; do not also count them as `blank`.
+                continue
+            if text and transcript_filter is not None:
+                kept_text, why = transcript_filter.check(text)
+                if kept_text is None:
+                    with STATE.lock:
+                        STATE.filtered += 1
+                    log(f"filtered hallucination ({why}): {text}")
+                    continue
+                text = kept_text
 
             if not text:
                 # ⚠ RETRACTED 2026-12-21, kept verbatim because it was the
@@ -1619,6 +1699,14 @@ def build_parser() -> argparse.ArgumentParser:
                         "is not the library's 2)")
     p.add_argument("--calibrate", type=float, default=1.0,
                    help="seconds of ambient noise calibration at start; 0 = skip")
+    p.add_argument("--no-speech-drop", type=float, default=-1.0,
+                   help="drop segments whose Whisper no_speech_prob is >= this value even "
+                        "when avg_logprob is high (faster-whisper's own 0.6 check is vetoed "
+                        "by high avg_logprob). Default -1 = auto: 0.90 on --loopback, "
+                        "0 (off) on microphone. 0 explicitly disables.")
+    p.add_argument("--no-boilerplate-filter", action="store_true",
+                   help="turn off subtitle/channel boilerplate filtering (on by default "
+                        "for --loopback, off by default for microphone)")
     p.add_argument("--no-meter", action="store_true",
                    help="do not draw the live microphone level in the console")
     p.add_argument("--list-devices", action="store_true")

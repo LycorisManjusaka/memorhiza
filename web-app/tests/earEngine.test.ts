@@ -56,6 +56,17 @@ function normalise(s: string): string {
   return s.trim().toLowerCase().replace(/-/g, '_');
 }
 
+function isFirstPartyModule(top: string): boolean {
+  // A module shipped inside this repo (tools/ears/*.py or the neighbouring
+  // tools/voicechanger/*.py) is first-party code, not a PyPI package. Before
+  // 2027-01-02 this scanner could only tell stdlib from non-stdlib, so sharing
+  // transcript_filter.py between the ear and ear_service.py would have been
+  // reported as an undeclared pip dependency.
+  const earsLocal = path.join(ENGINE_DIR, `${top}.py`);
+  const vcLocal = path.resolve(ENGINE_DIR, '..', 'voicechanger', `${top}.py`);
+  return fs.existsSync(earsLocal) || fs.existsSync(vcLocal);
+}
+
 function thirdPartyImports(file: string): string[] {
   const src = fs.readFileSync(path.join(ENGINE_DIR, file), 'utf8');
   const names = new Set<string>();
@@ -66,7 +77,7 @@ function thirdPartyImports(file: string): string[] {
     const raw = m[1] ?? m[2] ?? '';
     for (const part of raw.split(',')) {
       const top = part.trim().split(/[.\s]/)[0];
-      if (top && !STDLIB.has(top)) names.add(top);
+      if (top && !STDLIB.has(top) && !isFirstPartyModule(top)) names.add(top);
     }
   }
   return [...names];
@@ -547,4 +558,31 @@ test('the CPU cost is reported per utterance, not as a ratio to its length', () 
   // 8.94/9.10/9.01s on the same clip, because the encoder dominates either way.
   assert.match(src, /Beam size is NOT the dial here/,
     'nothing warns that lowering --beam does nothing, so it will be tried and believed');
+});
+
+// ── 2027-01-02: shared hallucination filter wiring ([人] loopback) ──────────
+// Pinned against the failure that started it: [人] received
+// "ご視聴 ご視聴", "ごちそう ご視聴" and "Thanks for watching! Thanks for watching!"
+// while mic side stayed clean.
+test('first-party helper is not mistaken for a PyPI package, and the scanner still catches unknown packages', () => {
+  assert.equal(isFirstPartyModule('transcript_filter'), true,
+    'tools/voicechanger/transcript_filter.py exists and must count as first-party');
+  assert.equal(isFirstPartyModule('definitely_not_a_real_package_xyz'), false,
+    'unknown package names must still be reported as third-party');
+  const imported = thirdPartyImports('ear_engine.py');
+  assert.ok(!imported.includes('transcript_filter'), 'shared filter leaked into requirements check');
+});
+
+test('loopback ear wires both defences and never lets an optional filter kill capture', () => {
+  const src = fs.readFileSync(ENGINE, 'utf8');
+  assert.match(src, /except Exception as _tf_err:/,
+    'TranscriptFilter import must be guarded so a missing helper cannot crash the ear');
+  assert.match(src, /no_speech_threshold = 0\.90 if loopback else 0\.0/,
+    'no_speech gate default must be loopback-only (mic behaviour stays untouched)');
+  assert.match(src, /transcript_filter\.check\(text\)/,
+    'transcribed loopback text must pass through the shared boilerplate filter before sending');
+  assert.match(src, /filter_segments_by_no_speech\(seg_list, no_speech_threshold\)/,
+    'segment no_speech_prob gate must be called on transcribed segments');
+  assert.match(src, /"filtered": self\.filtered/,
+    'filtered count must be published in status JSON alongside blank/dropped');
 });
