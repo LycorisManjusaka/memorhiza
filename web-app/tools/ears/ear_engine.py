@@ -448,6 +448,50 @@ def audio_backend(loopback: bool):
         )
 
 
+class MonoLoopbackStream:
+    """Keep PortAudio reads in native frames; expose one int16 per frame to SR.
+
+    On Steam Streaming Speakers requesting channels=1 returned alternating
+    L/R samples at half pitch. Downmix before the meter, splitter and resampler.
+    """
+    def __init__(self, stream, channels):
+        self.stream = stream
+        self.channels = channels
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+    def read(self, size, **kwargs):
+        import numpy as np
+        data = self.stream.read(size, **kwargs)
+        if self.channels == 1:
+            return data
+        frames = np.frombuffer(data, dtype=np.int16).reshape(-1, self.channels)
+        return frames.mean(axis=1).astype(np.int16).tobytes()
+
+
+def loopback_microphone(sr, index, rate):
+    class LoopbackMicrophone(sr.Microphone):
+        def __enter__(self):
+            assert self.stream is None
+            self.audio = self.pyaudio_module.PyAudio()
+            try:
+                info = self.audio.get_device_info_by_index(self.device_index)
+                channels = int(info["maxInputChannels"])
+                stream = self.audio.open(
+                    input_device_index=self.device_index, channels=channels,
+                    format=self.format, rate=self.SAMPLE_RATE,
+                    frames_per_buffer=self.CHUNK, input=True,
+                )
+                self.stream = self.MicrophoneStream(MonoLoopbackStream(stream, channels))
+            except Exception:
+                self.audio.terminate()
+                raise
+            return self
+
+    return LoopbackMicrophone(device_index=index, sample_rate=rate)
+
+
 def install_loopback_pacer(sr_module, rate: int) -> bool:
     """Make an idle loopback endpoint look like a quiet microphone.
 
@@ -515,7 +559,12 @@ def install_loopback_pacer(sr_module, rate: int) -> bool:
             chunk_secs = max(0.005, float(size) / float(max(1, rate)))
             now = time.monotonic()
             deadline = due["at"] or (now + chunk_secs)
-            while available < size and time.monotonic() < deadline:
+            # WASAPI delivers packets, not individual samples. At 48 kHz
+            # a 1024-frame read can need three 10 ms packets. Don't insert
+            # silence between those packets. Allow one extra chunk on a
+            # live stream, but stay on the original clock during idle reads.
+            wait_until = deadline if due["at"] else deadline + chunk_secs
+            while available < size and time.monotonic() < wait_until:
                 time.sleep(0.002)
                 try:
                     available = stream.get_read_available()
@@ -531,7 +580,7 @@ def install_loopback_pacer(sr_module, rate: int) -> bool:
             # after it actually came out — that is the self-correction.
             due["at"] = deadline + chunk_secs
             METER.padded += 1
-            # 16-bit mono: Microphone.__enter__ opens paInt16 with channels=1,
+            # 16-bit mono: MonoLoopbackStream returns one int16 per frame,
             # and `size` is in FRAMES, so one frame is two bytes.
             return b"\x00" * (size * 2)
 
@@ -1269,7 +1318,8 @@ def run(args) -> int:
     # how that open fails. Whisper still receives 16 kHz either way — the chunk
     # is resampled on its way to the model, see get_raw_data(convert_rate=...)
     # below — so this rate is a fact about the device and not about the model.
-    mic = sr.Microphone(device_index=dev_index, sample_rate=capture_rate)
+    mic = (loopback_microphone(sr, dev_index, capture_rate) if loopback else
+           sr.Microphone(device_index=dev_index, sample_rate=capture_rate))
     if args.db_threshold > 0:
         # A FIXED threshold, named in dB, which is how recognize.exe has always
         # solved this: `--mic_db_threshold`, "設定した値より小さい音を無言として
