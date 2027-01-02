@@ -9895,6 +9895,13 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       </label>
                     ))}
                     <div className="text-[10px] text-muted-foreground leading-relaxed mt-1">{t('model.aistudio.soulPlacement.help')}</div>
+                    <label className="flex items-center gap-2 cursor-pointer text-sm mt-3">
+                      <input type="checkbox" checked={saveThinkingToLog}
+                        onChange={(e) => setSaveThinkingToLog(e.target.checked)}
+                        className="rounded border-border text-indigo-500 focus:ring-indigo-500 bg-background" />
+                      <span>{t('model.aistudio.resumeSummary')}</span>
+                    </label>
+                    <div className="text-xs text-muted-foreground mt-1">{t('model.aistudio.resumeSummaryHelp')}</div>
                   </div>
                 )}
 
