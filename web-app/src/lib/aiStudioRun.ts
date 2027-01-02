@@ -432,6 +432,7 @@ export type AiStudioRunOutcome = {
    */
   wall?: string[];
   internalError?: boolean;
+  missingResponseBoxes?: boolean;
   connectionInterrupted?: boolean;
   /** The chunks Run appended, for readAiStudioAnswer(..., 0). */
   fresh: unknown[];
@@ -831,6 +832,7 @@ export async function replyAiStudioFunctions(opts: {
       wall: wallOf(parsed),
       attachFailed: [],
       internalError: parsed.ok === false && parsed.internalError === true,
+      missingResponseBoxes: parsed.ok === false && parsed.missingResponseBoxes === true,
       mismatch: Array.isArray(parsed.mismatch) ? parsed.mismatch : [],
       // The Drive file ended with a model chunk carrying no text, finishReason
       // or errorMessage, and stayed that way for 20 s. There is no retry: the

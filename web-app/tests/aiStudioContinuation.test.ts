@@ -114,3 +114,24 @@ test('connection retry: append and full Run share one chance, never on Stop, quo
   ctl.abort();
   assert.equal(studioConnectionRetry(ctl.signal)(lost), false);
 });
+
+test('missing response boxes: carry both completed results once on Helium, without replay', async () => {
+  const c = new StudioContinuation();
+  const calls = [write, { name: 'Edit', args: { path: 'two' } }];
+  const results = [{ text: 'first saved' }, { text: 'second saved' }];
+  calls.forEach((call, i) => c.record(call, results[i].text));
+  c.round('', calls, results, []);
+  const missing = { fresh: [], missingResponseBoxes: true };
+  const resume = (signal: AbortSignal) => c.resume(missing, 'gemini-helium', true, signal,
+    async (from, to, messages) => {
+      assert.equal(from, to);
+      assert.match(messages[1].content, /first saved.*second saved/);
+      return missing;
+    });
+  assert.equal(await resume(AbortSignal.abort()), null);
+  assert.equal(await resume(new AbortController().signal), missing);
+  assert.equal(c.priorResult(write), 'first saved');
+  assert.equal(c.priorResult(calls[1]), 'second saved');
+  assert.equal(await resume(new AbortController().signal), null);
+  assert.equal(c.hops, 1);
+});

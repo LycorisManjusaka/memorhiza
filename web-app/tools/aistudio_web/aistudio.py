@@ -4233,7 +4233,7 @@ def cmd_fnreply(args):
     ent = (_SERVE or {}).get("pages", {}).get(name)
 
     def fail(why, mismatch=None, page_boxes=None, buttons=None, picture=None,
-             button_total=None, box_markup=None, buttons_folded=False, internal=False):
+             button_total=None, box_markup=None, buttons_folded=False, internal=False, missing_boxes=False):
         out(f"[fnreply] {why}")
         # Read AFTER the message is logged and after every _drop_kept this
         # branch performed, so it reflects the window the person is looking at
@@ -4269,6 +4269,7 @@ def cmd_fnreply(args):
                              # spelling, and spelling-pinned checks have failed
                              # eight times this week.
                              "whiteWindow": blank, "internalError": internal,
+                             "missingResponseBoxes": missing_boxes,
                              "picture": picture})
         if blank:
             out("[fnreply] (the browser window is blank now — last tab closed)")
@@ -4356,8 +4357,21 @@ def cmd_fnreply(args):
 
         usable = _usable_fn_boxes(page)
         if not usable:
-            _drop_kept(name)
-            return fail("the page is not waiting for a function response")
+            # The Drive save can be visible before the response cards render.
+            for _ in range(12):
+                if _stop_asked():
+                    _drop_kept(name)
+                    return fail("stopped")
+                page.wait_for_timeout(250)
+                usable = _usable_fn_boxes(page)
+                if usable:
+                    break
+            if not usable:
+                shot = debug_shot(page, "missing_response_boxes")
+                _report_screen_wall(page, "fnreply", shot=shot)
+                _drop_kept(name)
+                return fail("the page is not waiting for a function response",
+                            picture=shot, missing_boxes=True)
         if len(usable) != len(results):
             # Do not fail on two numbers. 先輩, 2026-12-16 10:00: round 1 ran
             # three calls through one merged response (the design), round 2

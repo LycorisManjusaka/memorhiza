@@ -4,7 +4,7 @@ import {
 } from './aiStudioBridge';
 import { aiStudioUnfinishedTurnNote } from './aiStudioTurnOutcome';
 
-type Reply = { fresh: unknown[]; wall?: string[]; internalError?: boolean; error?: string };
+type Reply = { fresh: unknown[]; wall?: string[]; internalError?: boolean; missingResponseBoxes?: boolean; error?: string };
 type Call = { name: string; args: unknown };
 
 function key(call: Call): string {
@@ -61,7 +61,7 @@ export class StudioContinuation {
       if (quota) {
         if (this.quotaHops >= 2) break;
       } else {
-        if (!reply.internalError || reply.fresh.length || this.retriedInternal) break;
+        if ((!reply.internalError && !reply.missingResponseBoxes) || reply.fresh.length || this.retriedInternal) break;
         this.retriedInternal = true;
       }
       const next = quota ? nextAiStudioVessel(from) : from;

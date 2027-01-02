@@ -8330,7 +8330,11 @@ export async function POST(req: Request) {
                     noticeJa, turnAbort.signal, async (from, next, history) => {
                       const file = await buildTurnFile(next, history);
                       if (turnAbort.signal.aborted) return { ...reply, ok: false, error: 'stopped', kept: false, fresh: [], wall: [] };
-                      if (from === next) {
+                      if (from === next && reply.missingResponseBoxes) {
+                        enqueue({ type: 'notice', content: noticeJa
+                          ? `AI Studio に道具の結果を返す欄が見つかりません。実行済みの ${checkpoint.count} 件の結果を引き継ぎ、新しいページで一度だけ続きを試みます。`
+                          : `AI Studio has no usable response boxes. Resuming once on a new page with ${checkpoint.count} completed tool results.` });
+                      } else if (from === next) {
                         enqueue({ type: 'notice', content: noticeJa
                           ? `AI Studio が内部エラーを返しました。実行済みの道具 ${checkpoint.count} 件の結果を引き継ぎ、同じモデルで一度だけ続きを試みます。`
                           : `AI Studio reported an internal error. Resuming once on the same model with ${checkpoint.count} completed tool results.` });
@@ -8830,7 +8834,7 @@ export async function POST(req: Request) {
               // so the next turn rebuilds instead of appending to the unknown.
               if (liveWanted) {
                 const lastId = rawMsgs.length ? rawMsgs[rawMsgs.length - 1]?.id : undefined;
-                if (!aiStudioAnsweredVessel && res.ok && (appended || tabKept) && aligned && !aiStudioBlankAnswer
+                if (!aiStudioReturnFailed && !aiStudioAnsweredVessel && res.ok && (appended || tabKept) && aligned && !aiStudioBlankAnswer
                     && !aiStudioWireAnswer && !aiStudioHandedOverMedia
                     && typeof lastId === 'string' && lastId) {
                   await writeAiStudioLiveSession(studioDir, being, {
@@ -8856,7 +8860,8 @@ export async function POST(req: Request) {
                   : `${res.attachFailed.length} attachment(s) could not be handed to Google AI Studio: ${list}. A line saying so is in the conversation instead.` });
               }
 
-              const answer = readAiStudioAnswer({ chunkedPrompt: { chunks: res.fresh } }, 0);
+              // On a failed hand-back res still holds the pre-tool text, already emitted.
+              const answer = readAiStudioAnswer({ chunkedPrompt: { chunks: aiStudioReturnFailed ? [] : res.fresh } }, 0);
               // Search sources come as opaque Google redirects that open on a
               // warning page; swap in the real addresses (lib/aiStudioRun).
               if (answer.grounding.length) {
@@ -8940,7 +8945,7 @@ export async function POST(req: Request) {
                 pendingCalls: aiStudioPendingCalls,
                 hasSaidOrError: Boolean(aiStudioReturnFailed || said || (!res.ok && res.error)),
               });
-              if (!res.ok || said || (!answer.visibleText && !answer.reasoningText)) {
+              if (!aiStudioReturnFailed && (!res.ok || said || (!answer.visibleText && !answer.reasoningText))) {
                 // Two different endings wear the same empty chunk, so the
                 // notice says which one the page itself showed. With a box
                 // still waiting, the answer existed and only the save died —
