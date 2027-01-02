@@ -19,6 +19,7 @@ import { applyTtsDict } from '@/lib/ttsDictionary';
 import { ensureEngineRunning, ENGINES } from '@/lib/ttsEngines';
 import { TTS_ENGINES, ttsEngineByKey, ttsEngineByNum } from '@/lib/ttsEngineCatalog';
 import { fetchCoeiroinkSpeakers } from '@/lib/coeiroinkSpeakers';
+import { applyInterrogativePitchLift } from '@/lib/coeiroinkInterrogative';
 
 // A segment produces ZERO phonemes — and crashes the OpenJTalk-based engines —
 // when it contains no kana, kanji, or alphanumeric characters. Coeiroink fails
@@ -136,7 +137,7 @@ function resolveByName(list: any[], idx: number, name?: string): any {
 // on the same identity, and adding an engine in one place cannot leave the
 // other throwing "Invalid engine" for a voice the picker happily offers.
 
-export async function synthesizeSegment(text: string, engine: number | string, char_idx: number, style_idx: number, speed: number = 1.0, pitch: number = 0.0, dictPairs: [string, string][] = [], meta?: SynthMeta, char_name?: string, style_name?: string): Promise<ArrayBuffer | null> {
+export async function synthesizeSegment(text: string, engine: number | string, char_idx: number, style_idx: number, speed: number = 1.0, pitch: number = 0.0, dictPairs: [string, string][] = [], meta?: SynthMeta, char_name?: string, style_name?: string, opts?: { coeiroinkInterrogative?: boolean; coeiroinkInterrogativeRise?: number }): Promise<ArrayBuffer | null> {
     // Resolve engine names to numeric ids so the `if (engine === N)` branches
     // below still discriminate correctly. The caller (MessageBubble → TTS context)
     // passes whatever the identity system hands it, which is now always a name.
@@ -286,8 +287,25 @@ export async function synthesizeSegment(text: string, engine: number | string, c
           styleId: style?.styleId, textChars: text.length,
         });
       }
-      
-      return await synthRes.arrayBuffer();
+
+      const stockWav = await synthRes.arrayBuffer();
+      // Question-tail pitch lift (opt-out via Preferences; on by default).
+      // Uses COEIROINK's public HTTP API only and falls back to stockWav on any
+      // failure — see lib/coeiroinkInterrogative.ts. Non-questions make zero
+      // extra requests inside applyInterrogativePitchLift.
+      if (opts?.coeiroinkInterrogative !== false) {
+        return await applyInterrogativePitchLift({
+          stockWav,
+          speakerUuid: char.speakerUuid,
+          styleId: style.styleId,
+          text,
+          speed,
+          pitch,
+          riseSemitones: opts?.coeiroinkInterrogativeRise,
+          onFallback: (why) => console.warn(`[tts] COEIROINK question lift skipped (${why})`),
+        });
+      }
+      return stockWav;
     }
     else if (engine === 2) {
       // AivisSpeech (Style-Bert-VITS2). VOICEVOX-compatible HTTP API on :10101.

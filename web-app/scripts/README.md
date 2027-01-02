@@ -44,6 +44,19 @@ installer, not a default). A `-WithTtsEngines` extension is plausible once
 the three exact download URLs are confirmed; until then this stays a
 documented manual step.
 
+## COEIROINK question intonation lift (2027-01-02)
+
+COEIROINK voices without BERT (e.g. リリン `のーまる`) do not reliably raise pitch
+on `？`. `src/lib/coeiroinkInterrogative.ts` (Preferences TTS + `/api/tts/synthesize`)
+and `tools/voicechanger/coeiroink_prosody.py` (VoiceChanger, stdlib only) add a
+smooth question tail lift using ONLY COEIROINK's public HTTP endpoints
+(`/v1/synthesis`, `/v1/predict_with_duration`, `/v1/estimate_f0`, `/v1/process`).
+
+An INSTALL.bat user only needs to point Preferences at `COEIROINK.exe` as before:
+nothing inside COEIROINK is read or modified, non-questions make zero extra calls,
+and any failure in the lift falls back silently to normal `/v1/synthesis` audio.
+Set `COEIROINK_INTERROGATIVE_LIFT=0` in env to disable it for VoiceChanger.
+
 ## recognize.exe / recognize-main
 
 Not automated, and not just because it's slow (20-30 min build from source).

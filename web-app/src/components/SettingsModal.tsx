@@ -1255,6 +1255,21 @@ export default function SettingsModal({ onClose, globalSettings, setGlobalSettin
               </p>
             </div>
 
+            <div className="p-3 rounded-lg border border-border bg-muted/30">
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={globalSettings.coeiroinkInterrogative !== false}
+                  onChange={e => setGlobalSettings({ ...globalSettings, coeiroinkInterrogative: e.target.checked })}
+                  className="w-4 h-4 accent-indigo-500"
+                />
+                <span className="text-sm text-foreground">{t('settings.coeiroinkInterrogative.label')}</span>
+              </label>
+              <p className="text-xs text-muted-foreground mt-1 ml-6">
+                <Tx k="settings.coeiroinkInterrogative.help" />
+              </p>
+            </div>
+
           </div>
           )}
 

@@ -672,7 +672,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
       const res = await fetch('/api/tts/synthesize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ segments: [segment], folderName }),
+        body: JSON.stringify({ segments: [segment], folderName, coeiroinkInterrogative: globalSettings?.coeiroinkInterrogative !== false }),
         signal,
       });
       // The engine's own account of itself, sent back on every response.
@@ -1279,7 +1279,7 @@ function MessageBubble({ msg, onEdit, onDelete, onToggleAttachment, onDeleteAtta
         const res = await fetch('/api/tts/synthesize', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ segments: [sentences[i]], folderName }),
+          body: JSON.stringify({ segments: [sentences[i]], folderName, coeiroinkInterrogative: globalSettings?.coeiroinkInterrogative !== false }),
           signal
         });
         const engHdr = res.headers.get('X-Tts-Engine');

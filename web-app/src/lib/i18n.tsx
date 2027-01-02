@@ -361,6 +361,9 @@ export const UI_STRINGS_EN: Record<string, string> = {
     + 'These are OUTPUT devices — where this browser plays speech. Memorhiza never captures a microphone in the browser: speech recognition runs on the PC that hosts Memorhiza, using that PC\'s microphones, so a phone\'s microphone cannot appear here even once the lists work.',
   'settings.audio.devicesUnavailable':
     'This browser did not return an audio-device list. The two lists below are empty for that reason, not because the machine has no devices — audio will play on the system default device.',
+  'settings.coeiroinkInterrogative.label': 'Raise question intonation in COEIROINK',
+  'settings.coeiroinkInterrogative.help':
+    'When a spoken segment ends with ? or ？, gently lift the pitch of the final vowel so COEIROINK voices (which do not always react to question marks on their own) sound like they are asking a question. Works using only COEIROINK built-in HTTP APIs — your COEIROINK installation itself is never modified. Falls back to normal speech automatically if anything goes wrong.',
   'settings.ttsHighlight.label': 'Highlight the phrase being spoken',
   'settings.ttsHighlight.help':
     'While TTS is speaking, tint the phrase currently being pronounced inside the message. This is drawn the same way the browser draws a text selection: nothing in the page is rewritten and no font is changed, so the text can never shift or reflow. Turn it off if you prefer a still page. Requires Chrome, Edge, Brave, Safari 17.2+ or Firefox 140+ — on older browsers the option simply does nothing. The colour is swapped from the other side\'s bubble — a being\'s phrase lights up in the partner\'s colour, the partner\'s own phrase lights up in the being\'s colour — so it is already customizable per being through the --primary/--card pair in that being\'s theme.css.',
@@ -2819,6 +2822,9 @@ export const UI_STRINGS_JA: Record<string, string> = {
     + 'ここに並ぶのは「出力先」デバイス（このブラウザが音声を鳴らす先）です。Memorhiza はブラウザでマイクを録音しません——音声認識は Memorhiza を動かしている PC 側で、その PC のマイクを使って動きます。ですから、一覧が復活してもスマートフォンのマイクがここに出ることはありません。',
   'settings.audio.devicesUnavailable':
     'このブラウザは音声デバイスの一覧を返しませんでした。下の2つの一覧が空なのはそのためで、デバイスが無いからではありません——音声はシステム既定のデバイスから再生されます。',
+  'settings.coeiroinkInterrogative.label': 'COEIROINKで疑問形の語尾を上げる',
+  'settings.coeiroinkInterrogative.help':
+    '読み上げる文の末尾が `?` または `？` のとき、最後の母音のピッチをなめらかに持ち上げて、COEIROINK（声質によっては `？` だけでは語尾が上がらないエンジン）でも自然な疑問の声になるようにします。COEIROINK本体の公式HTTP機能だけで動くため、COEIROINK側のファイルやモデルを書き換えることはありません。万一補正に失敗した場合は自動で通常の読み上げ音声に戻ります。',
   'settings.ttsHighlight.label': '読み上げ中のフレーズをハイライトする',
   'settings.ttsHighlight.help':
     'TTSの再生中、いま読み上げているフレーズにメッセージ内で色を付けます。ブラウザがテキスト選択を描画するのと同じ仕組みで描かれ、ページの中身は一切書き換えず、フォントも変えません。そのため文字がずれたり折り返しが変わったりすることはありません。動きのない画面が好みならOFFにしてください。Chrome・Edge・Brave・Safari 17.2以降・Firefox 140以降が必要です（古いブラウザでは何も起きません）。色は相手側の吹き出しの色を借ります — 存在の発言はパートナーの色で、パートナー自身の発言(読み上げ)は存在の色で光ります。そのため各存在の theme.css にある --primary / --card の組み合わせで、既にキャラクターごとに調整可能です。',

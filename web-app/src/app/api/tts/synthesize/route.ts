@@ -51,11 +51,11 @@ export async function POST(req: Request) {
 
     if (data.segments && Array.isArray(data.segments)) {
       for (const seg of data.segments) {
-        const buf = await synthesizeSegment(seg.text, seg.engine, seg.char_idx, seg.style_idx, seg.speed || 1.0, seg.pitch ?? 0.0, dictPairs, meta, seg.char_name, seg.style_name);
+        const buf = await synthesizeSegment(seg.text, seg.engine, seg.char_idx, seg.style_idx, seg.speed || 1.0, seg.pitch ?? 0.0, dictPairs, meta, seg.char_name, seg.style_name, { coeiroinkInterrogative: data.coeiroinkInterrogative !== false });
         if (buf) buffers.push(buf);
       }
     } else {
-       const buf = await synthesizeSegment(data.text, data.engine, data.char_idx, data.style_idx, data.speed || 1.0, data.pitch ?? 0.0, dictPairs, meta, data.char_name, data.style_name);
+       const buf = await synthesizeSegment(data.text, data.engine, data.char_idx, data.style_idx, data.speed || 1.0, data.pitch ?? 0.0, dictPairs, meta, data.char_name, data.style_name, { coeiroinkInterrogative: data.coeiroinkInterrogative !== false });
        if (buf) buffers.push(buf);
     }
 

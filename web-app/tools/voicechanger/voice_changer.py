@@ -11,6 +11,7 @@ import websockets
 from pathlib import Path
 
 import nexus_identity
+import coeiroink_prosody
 
 # ==========================================
 # 設定・定数クラス
@@ -391,7 +392,15 @@ class EngineManager:
         try:
             style_id = target.style_data["styleId"]
             speaker_uuid = target.char_data["speakerUuid"]
-            name = self.generate_hashed_filename(text, target.engine, f"uuid_{speaker_uuid}_style_{style_id}")
+            # Cache key must distinguish question-lifted audio from stock so
+            # toggling the lift (or changing its strength) never serves a stale
+            # flat file.
+            lift_tag = (
+                f"_qlift{coeiroink_prosody.DEFAULT_RISE_SEMITONES}"
+                if (coeiroink_prosody.is_lift_enabled_from_env() and coeiroink_prosody.is_question_text(text))
+                else ""
+            )
+            name = self.generate_hashed_filename(text, target.engine, f"uuid_{speaker_uuid}_style_{style_id}{lift_tag}")
             output_path = Config.AUDIO_FOLDER / f"{name}.wav"
 
             if output_path.exists(): return str(output_path)
@@ -403,9 +412,11 @@ class EngineManager:
                 "intonationScale": 1.0, "prePhonemeLength": 0.1, "postPhonemeLength": 0.1,
                 "outputSamplingRate": 24000,
             }
-            res = requests.post(f"{Config.ENGINE_URLS['coeiroink']}/v1/synthesis", json=payload, timeout=20)
-            if res.status_code == 200:
-                output_path.write_bytes(res.content)
+            wav_bytes = coeiroink_prosody.synthesize_with_question_lift(
+                Config.ENGINE_URLS["coeiroink"], payload, timeout=20
+            )
+            if wav_bytes:
+                output_path.write_bytes(wav_bytes)
                 return str(output_path)
         except Exception as e:
             print(f"   [Voice] coeiroink 合成失敗: {e}")
