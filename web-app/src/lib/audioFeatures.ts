@@ -99,6 +99,8 @@ export interface FeatureConfig {
    * is playing through" — the default output's loopback.
    */
   outsideDevice?: string;
+  /** Older choices used the microphone language for both inputs. */
+  outsideLanguage?: string;
 }
 
 /** Fixed by the engines themselves — voice_service.py takes no --port at all. */
@@ -270,11 +272,12 @@ export function expandFeature(cfg: FeatureConfig, paths: FeaturePaths): ServiceD
     enabled: true,
     showConsole: true,
   });
+  const outsideLanguage = cfg.outsideLanguage?.trim() || language;
   rows.push(nativeEarServiceDef(paths.earEngine, {
     id: 'feature-ear-others',
-    label: `耳・外 (${language}) → ${SINK_PORT_OTHERS}`,
-    language,
-    model: modelForLanguage(language),
+    label: `耳・外 (${outsideLanguage}) → ${SINK_PORT_OTHERS}`,
+    language: outsideLanguage,
+    model: modelForLanguage(outsideLanguage),
     sinkPort: SINK_PORT_OTHERS,
     // ⚠ A SECOND STATUS PORT. Two ear processes sharing one would make the
     // second one's probe answer for the first, so Start would report "already
@@ -334,6 +337,8 @@ export function normalizeFeature(raw: any, fallbackLanguage = 'ja'): FeatureConf
     // the house already knows which language this install speaks.
     language: String(raw.language || fallbackLanguage || 'ja').trim() || 'ja',
     ...(raw.micName ? { micName: String(raw.micName) } : {}),
+    ...(spec.needsOutsideDevice && String(raw.outsideLanguage || '').trim()
+      ? { outsideLanguage: String(raw.outsideLanguage).trim() } : {}),
     ...(spec.needsOutsideDevice && raw.outsideDevice
       ? { outsideDevice: String(raw.outsideDevice) }
       : {}),

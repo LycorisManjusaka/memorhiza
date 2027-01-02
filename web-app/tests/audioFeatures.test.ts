@@ -299,3 +299,15 @@ test('the ear reports how much silence it supplied, even when none', () => {
   assert.ok(engine.includes('"padded_reads"'), 'the status snapshot dropped padded_reads');
   assert.ok(/METER\.padded \+= 1/.test(engine), 'nothing increments the padded counter');
 });
+
+test('the two ears select their languages and models independently after saving', () => {
+  for (const [mic, outside] of [['ja', 'en'], ['en', 'ja'], ['ru', '']]) {
+    const cfg = normalizeFeature({ kind: 'voicechanger-ears', language: mic, outsideLanguage: outside || undefined })!;
+    const rows = expandFeature(cfg, PATHS);
+    for (const [index, lang] of [[1, mic], [3, outside || mic]] as const) {
+      const args = rows[index].args!;
+      assert.equal(args[args.indexOf('--language') + 1], lang);
+      assert.equal(args[args.indexOf('--model') + 1], lang === 'ja' ? EAR_MODEL_JA : EAR_MODEL_OTHER);
+    }
+  }
+});

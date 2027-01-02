@@ -113,6 +113,7 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
   // both files: no compiler looks at the two sides of this boundary.
   // Why 0: measured on 1000W and 180W, 2026-12-21 — see VAD_THRESHOLDS.
   const vadLevel = Number.isFinite(Number(feature?.vadLevel)) ? Number(feature.vadLevel) : 0;
+  const outsideLanguage = feature?.outsideLanguage || language;
   const outsideDevice = feature?.outsideDevice || '';
 
   const uiLang = useLanguage();
@@ -120,8 +121,33 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
   const others = all.filter(l => !HOUSE_LANGUAGES.includes(l as any));
 
   const set = (changes: any) => props.onChange({
-    kind, language, micName, confirm, dbThreshold, vadLevel, outsideDevice, ...changes,
+    kind, language, micName, confirm, dbThreshold, vadLevel, outsideDevice, outsideLanguage, ...changes,
   });
+
+  const languagePicker = (field: 'language' | 'outsideLanguage', language: string, label: string) => (
+    <>
+      <span className="text-[10px] text-muted-foreground shrink-0">{t(label)}</span>
+      <select
+        aria-label={t(label)}
+        value={language}
+        onChange={e => set({ [field]: e.target.value })}
+        disabled={!!busy}
+        className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500"
+      >
+        {HOUSE_LANGUAGES.map(l => (
+          <option key={l} value={l}>{t(`audio.feature.lang.${l}`)}</option>
+        ))}
+        {others.length > 0 && <option disabled>──────────</option>}
+        {others.map(l => (
+          <option key={l} value={l}>{languageName(l, uiLang)}</option>
+        ))}
+        {/* A saved code the served list does not contain is shown as itself
+            rather than dropped — silently selecting a different language is
+            the one outcome this control must never produce. */}
+        {language && !all.includes(language) && <option value={language}>{language}</option>}
+      </select>
+    </>
+  );
 
   // ── The output endpoint the second ear captures ────────────────────────────
   // Asked for only by the feature that has one, and only when it is selected:
@@ -257,25 +283,7 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
       {spec && <p className="text-[10px] text-muted-foreground pl-6">{t(`audio.feature.${spec.key}Desc`)}</p>}
 
       <div className="flex items-center gap-2 flex-wrap pl-6">
-        <span className="text-[10px] text-muted-foreground shrink-0">{t('audio.feature.language')}</span>
-        <select
-          value={language}
-          onChange={e => set({ language: e.target.value })}
-          disabled={!!busy}
-          className="px-2 py-1 bg-background border border-border rounded text-xs outline-none focus:ring-1 focus:ring-emerald-500"
-        >
-          {HOUSE_LANGUAGES.map(l => (
-            <option key={l} value={l}>{t(`audio.feature.lang.${l}`)}</option>
-          ))}
-          {others.length > 0 && <option disabled>──────────</option>}
-          {others.map(l => (
-            <option key={l} value={l}>{languageName(l, uiLang)}</option>
-          ))}
-          {/* A saved code the served list does not contain is shown as itself
-              rather than dropped — silently selecting a different language is
-              the one outcome this control must never produce. */}
-          {language && !all.includes(language) && <option value={language}>{language}</option>}
-        </select>
+        {languagePicker('language', language, spec?.needsOutsideDevice ? 'audio.feature.micLanguage' : 'audio.feature.language')}
 
         <span className="text-[10px] text-muted-foreground shrink-0 ml-2">{t('audio.feature.mic')}</span>
         <select
@@ -352,6 +360,7 @@ export default function AudioFeaturePanel(props: AudioFeaturePanelProps) {
       {spec?.needsOutsideDevice && (
         <div className="space-y-1 pl-6">
           <div className="flex items-center gap-2 flex-wrap">
+            {languagePicker('outsideLanguage', outsideLanguage, 'audio.feature.outsideLanguage')}
             <span className="text-[10px] text-muted-foreground shrink-0">{t('audio.feature.outside')}</span>
             <select
               value={outsideDevice}

@@ -145,3 +145,41 @@ test('the visible-console launch goes through the wrapper', () => {
   // And it must still be able to launch when the wrapper could not be written.
   assert.match(branch, /wrapper \? [^\n]*: cmdLineFor\(command, argv\)/);
 });
+
+test('Stop closes the matching Windows wrapper, not a different service console', {
+  skip: process.platform !== 'win32', timeout: 30000,
+}, async () => {
+  const { spawn, execFileSync } = await import('node:child_process');
+  const { tmpdir } = await import('node:os');
+  const { wrapperCommand, serviceStopScript } = await import('@/lib/audioServices');
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'audio wrapper '));
+  const file = path.join(dir, 'test.cmd');
+  const marker = path.join(dir, 'child.pid');
+  const stub = path.join(dir, 'stub.js');
+  fs.writeFileSync(stub, "require('fs').writeFileSync('child.pid', String(process.pid)); setTimeout(() => {}, 20000)");
+  fs.writeFileSync(file, buildLaunchWrapperBody('test', 'test', dir, process.execPath, [stub]));
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+  try {
+    for (const match of [false, true]) {
+      fs.rmSync(marker, { force: true });
+      const child = spawn(wrapperCommand(file), { shell: true, windowsHide: true, cwd: dir });
+      try {
+        for (let i = 0; i < 60 && !fs.existsSync(marker); i++) await sleep(50);
+        const pid = Number(fs.readFileSync(marker, 'utf8'));
+        assert.ok(pid > 0);
+        execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+          serviceStopScript(pid, match ? file : file + '.other')], { windowsHide: true });
+        await sleep(500);
+        assert.equal(child.exitCode !== null, match);
+      } finally {
+        child.stdin.end('x\r\n');
+        if (child.exitCode === null) await sleep(250);
+        if (child.exitCode === null && child.pid) {
+          execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+        }
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

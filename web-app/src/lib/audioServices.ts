@@ -1205,7 +1205,7 @@ export async function startService(def: ServiceDef): Promise<ActionResult> {
         `"${title}"`,
         '/D',
         `"${toWinPath(cwd)}"`,
-        wrapper ? `"${toWinPath(wrapper)}"` : cmdLineFor(command, argv),
+        wrapper ? wrapperCommand(wrapper) : cmdLineFor(command, argv),
       ];
       const line = parts.join(' ');
       console.log(`[audio-session] start "${def.label}": ${line}`);
@@ -1238,6 +1238,33 @@ export async function startService(def: ServiceDef): Promise<ActionResult> {
   return { ...base, ok: true, message: 'launching…' };
 }
 
+// Explicit /c: START otherwise opens a .cmd with /k, leaving a shell behind.
+// CALL keeps paths containing spaces quoted without another /c quote layer.
+export function wrapperCommand(file: string): string {
+  return `cmd.exe /d /c call "${toWinPath(file)}"`;
+}
+
+// Stop only the dedicated wrapper that is an ancestor of this live service.
+// An unrelated console (or an old failed launch waiting at pause) must survive.
+// A venv launcher or bundled executable can sit between the listener and cmd.
+export function serviceStopScript(pid: number, file: string): string {
+  const suffix = wrapperCommand(file).slice('cmd.exe'.length);
+  return `
+$target = ${pid}
+$p = Get-CimInstance Win32_Process -Filter "ProcessId=$target"
+for ($i = 0; $p -and $i -lt 5; $i++) {
+  $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)"
+  if (!$parent -or $parent.CreationDate -gt $p.CreationDate) { break }
+  if ($parent.Name -eq 'cmd.exe' -and $parent.CommandLine -and
+      $parent.CommandLine.EndsWith(${psQuote(suffix)}, [StringComparison]::OrdinalIgnoreCase)) {
+    $target = $parent.ProcessId
+    break
+  }
+  $p = $parent
+}
+taskkill /PID $target /T /F`;
+}
+
 export async function stopService(def: ServiceDef): Promise<ActionResult> {
   const base = { id: def.id, label: def.label };
   const { running, pid } = await probeService(def);
@@ -1246,7 +1273,7 @@ export async function stopService(def: ServiceDef): Promise<ActionResult> {
 
   // /T also kills children — recognize.exe is a PyInstaller bundle that spawns
   // its own worker, and killing only the parent would orphan it.
-  await runPowerShell(`taskkill /PID ${pid} /T /F`);
+  await runPowerShell(serviceStopScript(pid, path.join(LAUNCH_DIR, wrapperNameFor(def.id))));
 
   for (let i = 0; i < 10; i++) {
     await new Promise(r => setTimeout(r, 300));
