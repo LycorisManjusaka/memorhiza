@@ -1,7 +1,9 @@
 import { NextRequest } from 'next/server';
 import fs from 'fs';
 import path from 'path';
-import { claimCapture } from '@/lib/vrchatCaptureClaims';
+import { DATA_DIR } from '@/lib/beingPaths';
+import { installationId, runnerHostStatus } from '@/lib/runnerHost';
+import { claimCapture, captureDirectory, claimSharedCapture, captureGrace } from '@/lib/vrchatCaptureClaims';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +38,16 @@ export async function GET(req: NextRequest) {
   }
   console.log(`[vrchat/watch] connected · watching "${watchPath}"`);
 
+  let sharedDir = '';
+  let grace = 0;
+  if (convo) {
+    try {
+      sharedDir = captureDirectory(DATA_DIR);
+      grace = captureGrace(await runnerHostStatus(await installationId()) === 'not-host', POLL_MS);
+    } catch (e) { console.warn('[vrchat/watch] shared claim setup failed:', e); }
+  }
+
+  if (req.signal.aborted) return new Response(null, { status: 204 });
   const stream = new TransformStream();
   const writer = stream.writable.getWriter();
   const encoder = new TextEncoder();
@@ -61,12 +73,20 @@ export async function GET(req: NextRequest) {
       try {
         const stats = fs.statSync(fullPath);
         if (stats.size === 0) { console.log(`[vrchat/watch] (${source}) size 0, skipping: ${fullPath}`); return; }
+        const base64Data = fs.readFileSync(fullPath, { encoding: 'base64' });
         // Claimed AFTER the settle and the size check, so a connection that
         // skipped a half-written file does not take the claim from one that
         // reads it complete.
         if (!claimCapture(convo, fullPath)) { console.log(`[vrchat/watch] (${source}) another tab on this conversation took it: ${fullPath}`); return; }
+        if (sharedDir) {
+          try {
+            if (!claimSharedCapture(sharedDir, convo, fullPath)) {
+              console.log('[vrchat/watch] skipped capture already claimed by another process');
+              return;
+            }
+          } catch (e) { console.warn('[vrchat/watch] using process-local claim only:', e); }
+        }
         const ext = path.extname(fullPath).toLowerCase();
-        const base64Data = fs.readFileSync(fullPath, { encoding: 'base64' });
         const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
         const dataUrl = `data:${mimeType};base64,${base64Data}`;
         const filename = path.basename(fullPath);
@@ -75,7 +95,7 @@ export async function GET(req: NextRequest) {
       } catch (e) {
         console.error(`[vrchat/watch] (${source}) error reading capture:`, e);
       }
-    }, SETTLE_MS);
+    }, SETTLE_MS + grace);
   };
 
   // ── Baseline: every file that already exists is NEVER a new capture ───────

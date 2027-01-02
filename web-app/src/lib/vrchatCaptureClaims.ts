@@ -24,3 +24,52 @@ export function claimCapture(convo: string, fullPath: string, now = Date.now()):
   claims.set(key, now);
   return true;
 }
+
+// The in-memory map only covers one Next process. Two installations sharing
+// local_data can both watch the same folder. Coordinate BEFORE either browser
+// consumes speech, not after messages have entered separately addressed queues.
+import fs from 'node:fs';
+import os from 'node:os';
+import { createHash } from 'node:crypto';
+
+function digest(value: string) {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+export function captureDirectory(dataDir: string, temp = os.tmpdir()) {
+  const root = fs.realpathSync.native(dataDir);
+  const dir = path.join(temp, 'memorhiza-vrchat', digest(process.platform === 'win32' ? root.toLowerCase() : root));
+  fs.mkdirSync(dir, { recursive: true });
+  // Also clear markers left by a server that exited before its timer fired.
+  for (const name of fs.readdirSync(dir)) {
+    if (!/^[a-f0-9]{64}$/.test(name)) continue;
+    const file = path.join(dir, name);
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > CLAIM_MS) fs.unlinkSync(file);
+    } catch { /* another watcher may have cleaned it */ }
+  }
+  return dir;
+}
+
+export function claimSharedCapture(dir: string, convo: string, fullPath: string): boolean {
+  if (!convo) return true;
+  const file = path.join(dir, digest(convo + '\0' + path.resolve(fullPath).toLowerCase()));
+  try {
+    fs.writeFileSync(file, '', { flag: 'wx' });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw e;
+  }
+  setTimeout(() => {
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs >= CLAIM_MS) fs.unlinkSync(file);
+    } catch { /* already gone */ }
+  }, CLAIM_MS + 1000).unref();
+  return true;
+}
+
+// Give the designated host even a full missed fs.watch / poll cycle first.
+// If only the other installation has a tab open it still receives the photo.
+export function captureGrace(nonHost: boolean, pollMs: number) {
+  return nonHost ? pollMs + 500 : 0;
+}
