@@ -85,7 +85,7 @@ const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenera
   };
   // Identities from local_data/character_map.json, for the speaker dropdown.
   const [charaList, setCharaList] = useState<
-    { name: string; engine?: string; character?: string; defaultStyle?: string; hasVoice?: boolean }[]
+    { name: string; endToken?: string; engine?: string; character?: string; defaultStyle?: string; hasVoice?: boolean }[]
   >([]);
   // Read the registry. Kept as one named function because it is now called from
   // three places (mount, the editor's save event, tab refocus) and a copy per
@@ -118,7 +118,8 @@ const InputArea = React.forwardRef(function InputArea({ onSend, onStop, isGenera
     setText: (t: string) => setText(t ?? ''),
     getText: () => text,
     getUserName: () => userName,
-  }), [text, userName]);
+    getEndToken: (name: string) => charaList.find(c => c.name === name)?.endToken,
+  }), [text, userName, charaList]);
 
   // Auto-grow the textarea whenever text changes. Resets to 'auto' first so
   // the element can also shrink (e.g. after send clears the input).

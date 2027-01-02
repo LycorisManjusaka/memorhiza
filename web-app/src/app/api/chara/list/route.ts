@@ -19,6 +19,7 @@ export async function GET() {
     const map = readCharacterMap();
     const characters = map.rules.map((r) => ({
       name: r.name,
+      endToken: r.endToken,
       engine: r.engine,
       character: r.character,
       defaultStyle: r.defaultStyle,

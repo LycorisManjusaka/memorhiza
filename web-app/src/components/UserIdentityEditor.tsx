@@ -12,6 +12,7 @@ import {
 
 interface Rule extends IdentityVoiceValue {
   name: string;
+  endToken?: string;
 }
 
 const ANONYMOUS = 'Anonymous';
@@ -255,6 +256,13 @@ export default function UserIdentityEditor() {
               {isAnonymous && (
                 <p className="text-[10px] text-muted-foreground">{t('useridentity.anonymousNote')}</p>
               )}
+              <label className="block space-y-1 text-xs">
+                <span>{t('folder.endToken.label')}</span>
+                <input type="text" value={rule.endToken ?? ''}
+                  onChange={e => updateRule(i, { endToken: e.target.value })}
+                  className="block w-full px-2 py-1.5 bg-background border border-border rounded text-sm" />
+                <span className="block text-muted-foreground">{t('useridentity.endTokenHelp')}</span>
+              </label>
               <IdentityVoicePicker
                 value={rule}
                 onChange={v => updateRule(i, v)}

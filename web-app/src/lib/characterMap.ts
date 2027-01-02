@@ -33,6 +33,7 @@ import { TTS_ENGINES } from './ttsEngineCatalog';
  */
 export interface IdentityRule {
   name: string;
+  endToken?: string;
   engine?: string;
   character?: string;
   defaultStyle?: string;
@@ -114,6 +115,7 @@ function legacyCharIdToName(engineName: string, charId: string): string | null {
 export function normalizeRule(raw: any): IdentityRule {
   const out: IdentityRule = { name: String(raw?.name ?? '').trim() };
   if (!raw) return out;
+  if (typeof raw.endToken === 'string' && raw.endToken) out.endToken = raw.endToken;
 
   let engine: string | undefined = raw.engine ? String(raw.engine) : undefined;
   if (engine && LEGACY_ENGINE_BY_NUM[engine]) engine = LEGACY_ENGINE_BY_NUM[engine];

@@ -88,6 +88,7 @@ import {
 import { logCapGeminiFixed, capScaleModel, capScaleIsVessel, effectiveLogCap } from '@/lib/logCapScale';
 import { liveAnsweringModel } from '@/lib/vesselChange';
 import { trimHold, lastReplyEndMs } from '@/lib/trimHold';
+import { appendIdentityEndToken } from '@/lib/identityEndToken';
 import { withSpeakerTag } from '@/lib/audioSpeakerTag';
 import { lastTurnTimes, keepWarmWaitMs, keepWarmMinutes, keepWarmMs, KEEP_WARM_DEFAULT_MIN, KEEP_WARM_MIN_CHOICES } from '@/lib/audioKeepWarm';
 import KeepWarmChip from './KeepWarmChip';
@@ -4882,12 +4883,17 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   }, [stockSig, loading, stockBusy, injectTurnId, drainStock, autoRunStock, autoStopAtFull, autoSoulUpdate, contextElapsed, folderName, gapRetry]);
 
   const emptyLogWrittenRef = useRef<string | null>(null);
+  const signOutgoing = (text: string, name: string) =>
+    appendIdentityEndToken(text, name, inputApiRef.current?.getEndToken?.(name), vrchatMode);
   const handleSend = async (
     text: string,
     attachments: any[],
     opts?: { mode?: 'interject' | 'send' | 'stock' | 'quiet'; from?: string }
   ) => {
     if (!text.trim() && attachments.length === 0) return;
+
+    // Sign once, before send / stock / quiet / interjection diverge.
+    text = signOutgoing(text, opts?.from?.trim() ?? '');
 
     // ── Sending re-attaches the magnet, unconditionally ─────────────────────
     // Asked for by Lizard-kun 2026-11-06: "送るタイミングで真下じゃなければ違和感
@@ -5205,11 +5211,9 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
       const items = vrchatQueue.map(i => ({ ...i, posted: false }));
       setVrchatQueue([]);
       vrchatInFlightRef.current = [...vrchatInFlightRef.current, ...items];
-      const mergedText = withSpeakerTag(
-        items.map(i => i.text).join('\n').trim(),
-        String(inputApiRef.current?.getUserName?.() || '')
-      );
-      void sendInterjectionRef.current(mergedText, items.map(i => i.attachment), { quiet: true }).then(ok => {
+      const sender = String(inputApiRef.current?.getUserName?.() || '').trim();
+      const mergedText = withSpeakerTag(items.map(i => i.text).join('\n').trim(), sender);
+      void sendInterjectionRef.current(signOutgoing(mergedText, sender), items.map(i => i.attachment), { quiet: true }).then(ok => {
         if (ok) for (const it of items) it.posted = true;
       });
       return;

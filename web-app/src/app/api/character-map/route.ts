@@ -68,6 +68,7 @@ export async function POST(req: Request) {
     // dropped rather than stored — it would only fail later, further from here.
     const cleanRules: IdentityRule[] = rules.map(r => {
       const out: IdentityRule = { name: String(r.name).trim() };
+      if (typeof r.endToken === 'string' && r.endToken) out.endToken = r.endToken;
       const engine = r.engine ? String(r.engine).trim() : '';
       // Preserve the engine even when the character hasn't been picked yet.
       // An identity with an engine but no character is a valid intermediate
