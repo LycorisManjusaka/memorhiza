@@ -1129,7 +1129,7 @@ export async function runTurnForQueue(
         log.agentDangerousTools === true,
       ),
       toolHistoryEnabled: canReplay,
-      saveThinkingToLog: log.saveThinkingToLog === true,
+      saveThinkingToLog: !isAiStudioModel(shell.specificModel) && log.saveThinkingToLog === true,
       turnAiName: shell.aiName,
       studioResume: plan.continueFromMessageId && isAiStudioModel(shell.specificModel)
         ? { id: plan.continueFromMessageId, ja: deps.globalSettings?.language === 'ja' }

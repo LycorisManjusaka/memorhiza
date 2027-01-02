@@ -123,7 +123,7 @@ test('with no held browser an append sends nothing and asks for a rebuild', asyn
 
 test('the route only keeps a tab for an audio session, and forgets it on anything but a clean turn', () => {
   const src = read(path.join(process.cwd(), 'src', 'app', 'api', 'chat', 'route.ts'));
-  assert.match(src, /const liveWanted = audioSession === true && !!convoId && !!being;/);
+  assert.match(src, /const liveWanted = !continueFromMessage && audioSession === true && !!convoId && !!being;/);
   // Off (or not an audio session) closes whatever is held for this being.
   assert.match(src, /else if \(!liveWanted\) \{[\s\S]{0,400}?await endAiStudioLive\(studioDir, being\);/);
   // A refused append falls through to the rebuild; it is never resent blind.

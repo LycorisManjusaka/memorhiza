@@ -2164,8 +2164,6 @@ Leave this empty and nothing is injected — the being meets you with no imposed
   // tiers), so the old "(Opus/Sonnet only)" named the wrong set.
   'model.claude.thinkingHelp': '(Opus / Sonnet / Haiku 5.5)',
   'model.claude.saveThinking': 'Save & reuse thinking process',
-  'model.aistudio.resumeSummary': 'Include the previous thinking summary when continuing',
-  'model.aistudio.resumeSummaryHelp': 'Applies to manual and automatic continuations unless the summary was excluded. Shared with Claude thinking reuse; also includes thinking in Markdown exports.',
   'model.claude.saveThinkingHelp':
     '(adds [thinking] to .md export and lets Claude see its own past reasoning)',
   'model.claude.effortLabel': 'Thinking Level (effort)',
@@ -4539,8 +4537,6 @@ Layer 3 — ツールとプロトコル:何ができるか、どのように。
   'model.claude.thinking': '拡張思考を有効にする',
   'model.claude.thinkingHelp': '（Opus / Sonnet / Haiku 5.5）',
   'model.claude.saveThinking': '思考過程を保存して再利用する',
-  'model.aistudio.resumeSummary': '続行時に前回の思考の要約を渡す',
-  'model.aistudio.resumeSummaryHelp': '手動・自動の続行時に、除外していない要約を渡します。Claude の思考再利用と共通の設定で、.md 書き出しにも思考が含まれます。',
   'model.claude.saveThinkingHelp':
     '（.md 書き出しに [thinking] を追加し、Claude が自分の過去の推論を見られるようにします）',
   'model.claude.effortLabel': '思考レベル（effort）',

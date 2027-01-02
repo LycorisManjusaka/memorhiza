@@ -800,7 +800,9 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // every new conversation. Existing conversations are NOT touched — the
   // load-from-log path below still honours whatever they stored.
   const [claudeThinking, setClaudeThinking] = useState(TURN_INPUT_DEFAULTS.claudeThinking);
-  const [saveThinkingToLog, setSaveThinkingToLog] = useState(false);
+  const [storedThinkingReuse, setSaveThinkingToLog] = useState(false);
+  // Preserve the Claude preference without applying it to Studio UI, estimates or exports.
+  const saveThinkingToLog = storedThinkingReuse && !isAiStudioModel(specificModel);
   // When ON, a hidden note is appended to the system prompt each turn telling
   // the entity its own context-elapsed % (the same value on the status bar).
   // {percent} in the instruction is substituted with the value.
@@ -2206,8 +2208,8 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
   // is what keeps the dependency list complete — it caught claudeAuthMode,
   // which the old inline save-effect dep array had silently dropped.
   const buildLogData = useCallback((msgs: unknown[]) => ({
-    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, externalMcpEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
-  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, externalMcpEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
+    id: convoId, folderName, aiName: localAiName, title, messages: msgs, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, externalMcpEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, saveThinkingToLog: storedThinkingReuse, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioSessionRuleEnabled: audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel,
+  }), [convoId, folderName, localAiName, title, systemPrompt, toolUseEnabled, toolInstruction, toolImageInstruction, agentFullSystemAccess, agentDangerousTools, agentLocalDataAccess, hiddenAttachmentsAccessible, toolHistoryEnabled, askUserEnabled, askUserTimeoutMs, subagentEnabled, subagentModel, subagentFamily, lettersEnabled, beingRouteEnabled, beingInterjectEnabled, browserEnabled, browserAllowedHosts, browserAllowAnyHost, computerControlEnabled, appControlEnabled, externalMcpEnabled, cameraEnabled, autoTriggers, anchorSettings, instructionOverrides, modelParams, specificModel, familyModels, dateTimeVisibility, claudeThinking, storedThinkingReuse, showFatigueToEntity, fatigueInstruction, baseBindingMode, vrchatMode, vrchatRule, audioRuleEnabled, audioKeepWarm, audioKeepWarmMin, aiStudioSoulPlacement, autoStopAtFull, autoSoulUpdate, firstOriginalMessageId, firstOriginalIsNext, seedEnabled, seedValue, modelHandoffEnabled, modelHandoffAllowedModels, classifierNoticeVaccine, claudeAgentSessionId, claudeAuthMode, eyesEnabled, eyesPrompt, eyesModel, earsEnabled, earsPrompt, earsModel, watcherEnabled, watcherPrompt, watcherModel]);
 
   useEffect(() => {
     // Skip the disk-save POST WHILE a reply is streaming (loading === true).
@@ -9895,13 +9897,6 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       </label>
                     ))}
                     <div className="text-[10px] text-muted-foreground leading-relaxed mt-1">{t('model.aistudio.soulPlacement.help')}</div>
-                    <label className="flex items-center gap-2 cursor-pointer text-sm mt-3">
-                      <input type="checkbox" checked={saveThinkingToLog}
-                        onChange={(e) => setSaveThinkingToLog(e.target.checked)}
-                        className="rounded border-border text-indigo-500 focus:ring-indigo-500 bg-background" />
-                      <span>{t('model.aistudio.resumeSummary')}</span>
-                    </label>
-                    <div className="text-xs text-muted-foreground mt-1">{t('model.aistudio.resumeSummaryHelp')}</div>
                   </div>
                 )}
 
@@ -10306,7 +10301,7 @@ export default function ChatArea({ convoId, folderName, aiName, userName, defaul
                       aiName: localAiName,
                       claudeAuthMode,
                       claudeThinking,
-                      saveThinkingToLog,
+                      saveThinkingToLog: storedThinkingReuse,
                       showFatigueToEntity,
                       fatigueInstruction,
                       baseBindingMode,

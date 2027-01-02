@@ -164,7 +164,7 @@ test('Studio resume: even without prose or summary, recover recorded actions and
   assert.equal(file.chunkedPrompt.pendingInputs[0].text, 'resume');
 });
 
-test('Studio: only the continued Gemini reply gets its opted-in summary before unfinished prose', () => {
+test('Studio: only the continued Gemini reply gets its automatic summary before unfinished prose', () => {
   const reply = { ...pastTurn(), id: 'last', modelFamily: 'Gemini', thoughtProcess: 'summary-marker' };
   const opts = { hiddenAttachmentsAccessible: false, attachmentPathsVisible: false, toolHistoryEnabled: true,
     turnAiName: 'Gemini', saveThinkingToLog: true, studioResume: { id: 'last', ja: true } };
@@ -177,8 +177,10 @@ test('Studio: only the continued Gemini reply gets its opted-in summary before u
   assert.doesNotMatch(wire(), /old-marker/);
   assert.match(wire({ content: '' }), /summary-marker/);
   assert.match(wire({ content: '' }, { saveThinkingToLog: false }), /line two/);
-  for (const text of [wire({ thinkingExcluded: true }), wire({ modelFamily: 'Claude' }),
-    wire({}, { saveThinkingToLog: false }), wire({}, { studioResume: undefined })]) {
+  assert.match(wire({ thinkingExcluded: true }, { saveThinkingToLog: false }), /summary-marker/);
+  assert.match(wire({ content: '' }, { saveThinkingToLog: false }), /summary-marker/);
+  for (const text of [wire({ modelFamily: 'Claude' }),
+    wire({}, { studioResume: { id: 'older', ja: true } }), wire({}, { studioResume: undefined })]) {
     assert.doesNotMatch(text, /summary-marker/);
   }
   assert.equal(reply.content, pastTurn().content);

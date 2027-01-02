@@ -7689,7 +7689,8 @@ export async function POST(req: Request) {
               // conversation. The plan only reads ids and roles; a wrong guess
               // costs nothing, because the engine refuses an append it cannot
               // vouch for (needRebuild) before anything is sent.
-              const liveWanted = audioSession === true && !!convoId && !!being;
+              // A continuation rewrites the last reply with a temporary summary. Never retain it in a live tab.
+              const liveWanted = !continueFromMessage && audioSession === true && !!convoId && !!being;
               const rawMsgs: any[] = Array.isArray(messages) ? messages : [];
               // processedMessages is index-aligned with `messages` unless a
               // continuation / hand-off note was pushed onto it; those turns
