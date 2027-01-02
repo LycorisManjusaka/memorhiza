@@ -1228,17 +1228,11 @@ test('engine: a file that never received a chunk still gets asked the wire', () 
   assert.match(body.slice(cap, raise), /_dump_wire\(round_bodies, "nofile"\)/);
 });
 
-// Two endings, two sentences. Before today the wire only ever returned prose,
-// so "the answer was read off the wire… the page was closed" was accurate; now
-// it can return a CALL and the round CARRIES ON. One fixed line would have told
-// a being their turn was over while it continued — the same shape as the
-// carrier that said "Read was called" for a tool nobody had called (12-14).
-test('route: a call read off the wire is not announced as a finished answer', () => {
+test('route: recovered wire calls quietly force a rebuild; final prose still notifies', () => {
   const src = readFileSync(new URL('../src/app/api/chat/route.ts', import.meta.url), 'utf8');
   const notice = src.slice(src.indexOf('if (back.viaWire) {'), src.indexOf('if (back.viaScreen) {'));
-  assert.ok(notice.includes('back.viaWireCall'), 'the two endings are told apart');
-  assert.ok(/次の呼び出しは通信から読み取って続けました/.test(notice));
-  assert.ok(/the next call was read off the wire and the round carried on/.test(notice));
+  assert.match(notice, /aiStudioWireAnswer = true;\s*if \(!back\.viaWireCall\) enqueue/);
+  assert.doesNotMatch(notice, /次の呼び出しは通信から|the next call was read off the wire/);
   // ...and the prose wording is still there for the ending it was written for.
   assert.ok(/答えは通信から直接読み取りました/.test(notice));
   // Derived from the chunks, not from a flag set beside them: a boolean kept

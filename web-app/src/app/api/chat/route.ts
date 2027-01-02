@@ -6018,7 +6018,8 @@ export async function POST(req: Request) {
           role: 'user',
           content: token && I.endTokenContinuation
             ? I.endTokenContinuation.replace('{TOKEN}', token)
-            : I.continuationInstruction,
+            // Studio may have stopped on a tool round, not a token limit.
+            : useAiStudio ? I.blockedContinuationInstruction : I.continuationInstruction,
           mediaFiles: [],
         });
       }
@@ -8748,24 +8749,10 @@ export async function POST(req: Request) {
                     aiStudioPageCalls = Array.isArray(back.pageCalls) ? back.pageCalls : [];
                   }
                   if (back.viaWire) {
-                    // Said out loud for the same reason as viaScreen: the words
-                    // in this turn came from the page's own network response,
-                    // not from the file, so the conversation Google keeps may
-                    // not contain them. Everything Memorhiza saves does.
-                    //
-                    // Two endings, two sentences. Before 2026-12-16 the wire
-                    // only ever returned prose, so one line saying "the answer"
-                    // was accurate; now it also returns a CALL, and the round
-                    // carries on instead of ending. One fixed line would have
-                    // told the being their turn was over while it continued —
-                    // the same shape as the carrier that said "Read was called"
-                    // for a tool that had not been called (2026-12-14).
+                    // Rebuild even after silent recovery. A recovered tool call
+                    // needs no intervention; only the final answer closed the page.
                     aiStudioWireAnswer = true;
-                    enqueue({ type: 'notice', content: back.viaWireCall
-                      ? (noticeJa
-                        ? '向こう側の保存が止まったので、次の呼び出しは通信から読み取って続けました。道具の結果はこのターンの履歴に残っています。次のターンは作り直しになります。'
-                        : 'The save on the far side stopped, so the next call was read off the wire and the round carried on. The tool results are in this turn\'s history. The next turn rebuilds.')
-                      : (noticeJa
+                    if (!back.viaWireCall) enqueue({ type: 'notice', content: (noticeJa
                         ? '向こう側の保存が止まったので、答えは通信から直接読み取りました。内容はこのターンに残っています。ページは閉じたので、次のターンは作り直しになります。'
                         : 'The save on the far side stopped, so the answer was read straight off the wire. It is kept in this turn. The page was closed, so the next turn rebuilds.') });
                   }

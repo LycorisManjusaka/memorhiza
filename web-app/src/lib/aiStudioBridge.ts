@@ -497,10 +497,11 @@ export function aiStudioHasMedia(messages: readonly AiStudioInputMessage[]): boo
  */
 export function buildAiStudioFile(opts: AiStudioBuildOpts): Record<string, unknown> {
   // A message with no text but an attachment is a real turn, not an empty one:
-  // the conversation つよ built that way (three driveXxx chunks, no text chunk)
-  // got a full answer out of Argon. So emptiness is judged on text AND media.
+  // so is a reply interrupted after tool execution but before its first word.
+  // Keep it until buildAiStudioToolReplay applies the current tool allowlist.
   const msgs = opts.messages.filter(
-    (m) => (typeof m?.content === 'string' && m.content.length > 0) || mediaOf(m).length > 0,
+    (m) => (typeof m?.content === 'string' && m.content.length > 0) || mediaOf(m).length > 0
+      || (asChunkRole(m?.role) === 'model' && Array.isArray(m?.toolCalls) && m.toolCalls.length > 0),
   );
   const last = msgs.length ? msgs[msgs.length - 1] : null;
   const lastIsUser = !!last && asChunkRole(last.role) === 'user';

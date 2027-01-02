@@ -151,3 +151,35 @@ test('the engine names the vessel on every run, not only in --list', () => {
   assert.ok(i > 0 && j > i, 'cmd_run must still be findable');
   assert.match(src.slice(i, j), /\[vessel\]/, 'cmd_run must print the vessel it is pointed at');
 });
+
+import { buildSlimHistory } from '@/lib/slimHistory';
+
+test('Studio resume: even without prose or summary, recover recorded actions and results without calling them', () => {
+  const file = build([{ ...pastTurn(), content: '' }, { role: 'user', content: 'resume' }]);
+  const chunks = file.chunkedPrompt.chunks;
+  assert.deepEqual(chunks.map((c: any) => c.role), ['model', 'user']);
+  assert.match(chunks[0].text, /a\.md/);
+  assert.match(chunks[1].text, /line two/);
+  assert.ok(chunks.every((c: any) => !c.functionCall));
+  assert.equal(file.chunkedPrompt.pendingInputs[0].text, 'resume');
+});
+
+test('Studio: only the continued Gemini reply gets its opted-in summary before unfinished prose', () => {
+  const reply = { ...pastTurn(), id: 'last', modelFamily: 'Gemini', thoughtProcess: 'summary-marker' };
+  const opts = { hiddenAttachmentsAccessible: false, attachmentPathsVisible: false, toolHistoryEnabled: true,
+    turnAiName: 'Gemini', saveThinkingToLog: true, studioResume: { id: 'last', ja: true } };
+  const wire = (patch = {}, overrides = {}) => {
+    const slim = buildSlimHistory([{ ...reply, id: 'older', thoughtProcess: 'old-marker' },
+      { ...reply, ...patch }], { ...opts, ...overrides });
+    return build([...slim, { role: 'user', content: 'resume' }]).chunkedPrompt.chunks.map((c: any) => c.text).join('\n');
+  };
+  assert.match(wire(), /line two[\s\S]*思考プロセスの要約[\s\S]*summary-marker[\s\S]*wrote the note\.$/);
+  assert.doesNotMatch(wire(), /old-marker/);
+  assert.match(wire({ content: '' }), /summary-marker/);
+  assert.match(wire({ content: '' }, { saveThinkingToLog: false }), /line two/);
+  for (const text of [wire({ thinkingExcluded: true }), wire({ modelFamily: 'Claude' }),
+    wire({}, { saveThinkingToLog: false }), wire({}, { studioResume: undefined })]) {
+    assert.doesNotMatch(text, /summary-marker/);
+  }
+  assert.equal(reply.content, pastTurn().content);
+});

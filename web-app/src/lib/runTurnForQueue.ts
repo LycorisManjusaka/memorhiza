@@ -55,6 +55,7 @@
 
 import { rebasePublicTimeline } from '@/lib/publicTurnTimeline';
 import { toolReplayCapable } from '@/lib/toolHistory';
+import { isAiStudioModel } from '@/lib/aiStudioBridge';
 import { autoContinueDepthOf, normalizeEndToken, replyIsUnfinished, shouldAutoContinue } from '@/lib/endToken';
 import { buildSlimHistory, type SlimHistoryMessage } from '@/lib/slimHistory';
 import { buildTurnRequestBody } from '@/lib/turnRequestBody';
@@ -1130,6 +1131,9 @@ export async function runTurnForQueue(
       toolHistoryEnabled: canReplay,
       saveThinkingToLog: log.saveThinkingToLog === true,
       turnAiName: shell.aiName,
+      studioResume: plan.continueFromMessageId && isAiStudioModel(shell.specificModel)
+        ? { id: plan.continueFromMessageId, ja: deps.globalSettings?.language === 'ja' }
+        : undefined,
     });
     // The chat route only reads `continueFromMessage` as a BOOLEAN: when the
     // history ends on an assistant turn it appends the resume instruction

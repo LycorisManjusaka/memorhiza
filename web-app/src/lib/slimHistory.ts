@@ -130,6 +130,8 @@ export interface SlimHistoryOptions {
    * recorded family by the third thinking gate.
    */
   turnAiName: string;
+  /** Only the interrupted Studio reply, never ordinary history. */
+  studioResume?: { id: string; ja: boolean };
 }
 
 /**
@@ -266,7 +268,16 @@ function buildSlimMessages(
     // vessel produced — see lib/modelHandoff.ts#thinkingBelongsToVessel for
     // why, and why messages with no recorded family pass through.
     if (opts.saveThinkingToLog && !m.thinkingExcluded && thinkingBelongsToVessel(m.modelFamily, opts.turnAiName)) {
-      if (m.claudeThinkingBlocks?.length) {
+      const resume = opts.studioResume;
+      if (resume && m.id === resume.id && idx === history.length - 1 && m.role === 'assistant'
+        && m.modelFamily?.toLowerCase() === 'gemini' && m.thoughtProcess?.trim()) {
+        // Outgoing copy only. Keep the actual unfinished prose last so a
+        // continuation can join mid-sentence. Never project signed blocks.
+        const label = resume.ja
+          ? '[MEMORHIZA] 前回の思考プロセスの要約です。予定と実行済みの作業は、道具の記録と照合してください。'
+          : '[MEMORHIZA] Previous thinking summary. Check tool records to distinguish plans from completed work.';
+        slim.content = label + '\n<thinking_summary>\n' + m.thoughtProcess + '\n</thinking_summary>\n\n' + slim.content;
+      } else if (m.claudeThinkingBlocks?.length) {
         slim.claudeThinkingBlocks = m.claudeThinkingBlocks;
       } else if (m.thoughtProcess) {
         slim.claudeThinkingBlocks = [{ thinking: m.thoughtProcess, signature: '' }];
